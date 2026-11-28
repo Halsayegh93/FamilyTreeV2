@@ -1532,9 +1532,8 @@ struct WomenClassicTreeView: View {
         guard m.isDeceased == true else { return nil }
         let by = year(m.birthDate), dy = year(m.deathDate)
         guard by != nil || dy != nil else { return nil }   // كلاهما مفقود → «متوفى» في الشريط
-        // عزل كل سنة (U+2066…U+2069) لتبقى «م» بجانب رقمها — طلب المالك
-        // الوفاة أولاً ثم الميلاد (معكوس — طلب المالك)
-        return "\u{2066}\(dy ?? "0000")م\u{2069} - \u{2066}\(by ?? "0000")م\u{2069}"   // «م» بعد الرقم — طلب المالك ٢٠٢٦-١١-٢٧
+        // الميلاد يميناً والوفاة يساراً و«م» بعد كل سنة «1920م - 2000م» (قرار المالك ٢٠٢٦-١١-٢٨)
+        return TreeLifeSpanText.span(birthYear: by, deathYear: dy)
     }
     private func year(_ s: String?) -> String? {
         guard let s, let r = s.range(of: "\\d{4}", options: .regularExpression) else { return nil }

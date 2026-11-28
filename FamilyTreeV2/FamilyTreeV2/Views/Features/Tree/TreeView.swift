@@ -2242,16 +2242,8 @@ struct TreeMemberNode: View, Equatable {
         if (birth == nil || birth == "") && (death == nil || death == "") {
             return L10n.t(member.isFemale ? "متوفية" : "متوفى", "Deceased")
         }
-        // سنة الوفاة أولاً ثم الميلاد (طلب المالك)
-        // «م» بعد الرقم (1947م)، والمجهولة «0000م» — طلب المالك (٢٠٢٦-١١-٢٧؛ كانت تسبقه)
-        // كل سنة داخل عزل LTR (U+2066…U+2069) فتبقى «م» ملتصقة بيمين رقمها
-        // ولا تنتقل لجهة السنة الأخرى مهما كان اتجاه الواجهة (طلب المالك)
-        func iso(_ y: String?) -> String {
-            let v = (y == nil || y == "") ? "0000" : y!
-            return "\u{2066}\(v)م\u{2069}"   // «م» بعد الرقم (1947م، والمجهولة 0000م) — طلب المالك ٢٠٢٦-١١-٢٧
-        }
-        // الوفاة أولاً ثم الميلاد (معكوس — طلب المالك)
-        return "\(iso(death.map(String.init))) - \(iso(birth.map(String.init)))"
+        // الميلاد يميناً والوفاة يساراً و«م» بعد كل سنة «1920م - 2000م» (قرار المالك ٢٠٢٦-١١-٢٨)
+        return TreeLifeSpanText.span(birthYear: birth.map(String.init), deathYear: death.map(String.init))
     }
 
     private var displayName: String {
