@@ -28,8 +28,25 @@ let rows = [
     w(7, parent: 1, mother: 1, married: false),// ابنة شهد (طفلة) ← لا، لكن تُعدّ ابناً لشهد
     w(8, parent: 300, mother: 1, married: false, female: false),  // ابن شهد بأمّه
 ]
-check(M.ids(rows), [uid(1), uid(6)], "بنات العائلة المتزوجات بلا زوج فقط، بترتيب الدخل")
+check(M.ids(rows), [uid(1), uid(6)], "بنات العائلة المتزوجات بلا زوج فقط")
 check(M.ids(rows, excluding: [uid(6)]), [uid(1)], "المستبعدون (عقد الرجال المنسوخة) لا يدخلون")
+
+// MARK: الترتيب الكامل كما أندرويد (قرار المالك ٢٠٢٦-١١-٢٨): sort_order ثم الأحدث إضافةً ثم المعرّف
+func o(_ id: Int, _ order: Int, _ added: TimeInterval?) -> M.Woman {
+    var x = w(id, parent: 100)
+    x.sortOrder = order
+    x.added = added.map { Date(timeIntervalSince1970: $0) }
+    return x
+}
+let tie = [
+    o(10, 0, 1_000),      // دلال — أقدم
+    o(11, 0, 5_000),      // كوثر — أحدث → قبل دلال
+    o(13, 0, nil),        // بلا تاريخ → بعد المؤرَّخات
+    o(12, 0, nil),        // المعرّف: 12 قبل 13
+    o(14, -1, 1),         // sort_order أصغر → أولاً
+]
+check(M.ids(tie), [uid(14), uid(11), uid(10), uid(12), uid(13)], "الترتيب: sort_order ثم الأحدث ثم المعرّف")
+check(M.ids(tie.reversed()), M.ids(tie), "مستقلّ عن ترتيب الدخل")
 
 // MARK: لها أبناء
 check(M.childCount(uid(1), in: rows), 2, "أبناؤها بالأصل أو بالأم — مرة لكل ابن")

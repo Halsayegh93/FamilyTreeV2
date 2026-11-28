@@ -167,7 +167,8 @@ struct AdminIssuesData {
 
     static func woman(_ m: FamilyMember) -> AdminMarriedNoHusband.Woman {
         .init(id: m.id, parent: m.fatherId, mother: m.motherId, isFemale: m.isFemale, isMarried: m.isMarried == true,
-              husband: m.husbandId, firstName: m.firstName, fullName: m.fullName)
+              husband: m.husbandId, firstName: m.firstName, fullName: m.fullName,
+              sortOrder: m.sortOrder, added: m.createdAt.flatMap(DateParsing.iso))
     }
 
     /// السجلّ بلا اسم و«معلّق» يُنشأ عند الدخول برمز الدخول — وبعد وصول قوائم الحسابات يُشترط وجوده فيها

@@ -214,15 +214,32 @@ nonisolated enum AdminMarriedNoHusband {
         let husband: UUID?
         let firstName: String
         let fullName: String
+        /// `sort_order` — الترتيب الأول للقائمة
+        var sortOrder: Int = 0
+        /// `created_at` — كسر التعادل: الأحدث إضافةً أولاً
+        var added: Date? = nil
     }
 
-    /// المعرّفات بترتيب الدخل — بنت عائلة (لها أصل) أنثى متزوجة بلا زوج.
-    /// الترتيب الظاهر = ترتيب `WomenStore.fetch()`: `women_members` (`is_web_only = false`) بـ`sort_order` تصاعدياً كما
-    /// يرجعه السيرفر — لا ترتيب بالاسم ولا بالتاريخ.
+    /// المعرّفات — بنت عائلة (لها أصل) أنثى متزوجة بلا زوج — بترتيب واحد في التطبيقين (قرار المالك ٢٠٢٦-١١-٢٨،
+    /// مطابق أندرويد): `sort_order` تصاعدياً، ثم الأحدث إضافةً (`created_at` تنازلياً، بلا تاريخ آخراً)، ثم المعرّف
+    /// (بحروف صغيرة) مفتاحاً ثابتاً — كان ترتيب السيرفر وحده فتتبادل المتعادلات (دلال/كوثر) بين المنصّتين.
     /// - excluding: عقد الرجال المنسوخة (معرّفها في `profiles`)
     static func ids(_ women: [Woman], excluding: Set<UUID> = []) -> [UUID] {
         women.filter { $0.isFemale && $0.isMarried && $0.husband == nil && $0.parent != nil && !excluding.contains($0.id) }
+            .sorted(by: precedes)
             .map(\.id)
+    }
+
+    /// الترتيب الكامل (انظر `ids`)
+    static func precedes(_ a: Woman, _ b: Woman) -> Bool {
+        if a.sortOrder != b.sortOrder { return a.sortOrder < b.sortOrder }
+        switch (a.added, b.added) {
+        case let (da?, db?) where da != db: return da > db
+        case (.some, nil): return true
+        case (nil, .some): return false
+        default: break
+        }
+        return a.id.uuidString.lowercased() < b.id.uuidString.lowercased()
     }
 
     /// أبناؤها: من أصله أو أمّه هي — مرة لكل ابن
