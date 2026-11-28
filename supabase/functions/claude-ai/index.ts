@@ -39,6 +39,7 @@ function json(status: number, body: unknown) {
 }
 
 // ---- Reads use the caller token so RLS also applies to AI context. ----
+// الميلاد يُقرأ من members_masked (يحترم «إخفاء تاريخ الميلاد») لا من profiles.
 function getUserClient(authorization: string) {
   const url = Deno.env.get("SUPABASE_URL") ?? "";
   const key = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -132,7 +133,7 @@ function buildFamilyTreeText(members: ProfileRow[]): string {
 async function handleChat(payload: AIRequest, supabase: ReturnType<typeof getUserClient>) {
 
   const { data: members, error } = await supabase
-    .from("profiles")
+    .from("members_masked")
     .select(
       "id, full_name, first_name, father_id, birth_date, death_date, is_deceased, role, is_married, bio_json, created_at"
     )
@@ -175,8 +176,8 @@ async function handleGenerateBio(payload: AIRequest, supabase: ReturnType<typeof
 
 
   const { data: member, error } = await supabase
-    .from("profiles")
-    .select("*")
+    .from("members_masked")
+    .select("id, full_name, first_name, father_id, birth_date, death_date, is_deceased, is_married, bio_json")
     .eq("id", payload.member_id)
     .single();
 
@@ -184,7 +185,7 @@ async function handleGenerateBio(payload: AIRequest, supabase: ReturnType<typeof
     return json(404, { ok: false, message: "Member not found" });
 
   const { data: children } = await supabase
-    .from("profiles")
+    .from("members_masked")
     .select("first_name, birth_date, is_deceased")
     .eq("father_id", payload.member_id);
 
@@ -365,7 +366,7 @@ ${(pendingNews ?? []).map((n: ProfileRow) => `- [${n.type}] ${n.author_name}: ${
 async function handleAnalyzeTree(payload: AIRequest, supabase: ReturnType<typeof getUserClient>) {
 
   const { data: members, error } = await supabase
-    .from("profiles")
+    .from("members_masked")
     .select(
       "id, full_name, first_name, father_id, birth_date, death_date, is_deceased, is_married, role, created_at"
     )
