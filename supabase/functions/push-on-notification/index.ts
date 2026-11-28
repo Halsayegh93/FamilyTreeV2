@@ -2,7 +2,7 @@ import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { handleCors, json } from "../_shared/cors.ts";
 import { createServiceClient } from "../_shared/auth.ts";
 import { createApnsJwt, getApnsConfig, apnsHostFor } from "../_shared/apns.ts";
-import { getFcmServiceAccount, getFcmAccessToken, sendFcm } from "../_shared/fcm.ts";
+import { getFcmServiceAccount, getFcmAccessToken, sendFcm, fcmTapData } from "../_shared/fcm.ts";
 
 // «صورة الإشعار» (موافقة المالك ٢٠٢٦-١١-٢٥، الخيار ب): مسار رفع الإدارة في مستودع الأخبار فقط — نفس فحص مشغّل الدفع
 const PUSH_IMAGE_PATH = /^push\/[0-9a-f-]{36}\.(jpg|jpeg|png)$/;
@@ -99,8 +99,10 @@ serve(async (req) => {
       } else {
         try {
           const accessToken = await getFcmAccessToken(sa);
+          // نفس مفاتيح الآيفون (request_id / request_type / notification_id) لفتح الطلب عند النقر
+          const tapData = fcmTapData(record);
           for (const token of androidTokens) {
-            const r = await sendFcm(sa, accessToken, token, title, notifBody, kind, imageUrl);
+            const r = await sendFcm(sa, accessToken, token, title, notifBody, kind, imageUrl, tapData);
             if (r.ok) {
               androidSent++;
             } else {

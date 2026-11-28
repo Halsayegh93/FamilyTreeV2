@@ -77,9 +77,49 @@ export async function getFcmAccessToken(sa: ServiceAccount): Promise<string> {
   return cachedToken.value;
 }
 
+/// مفاتيح بيانات النقر التي يقرؤها التطبيق (Android `_openFromPush`: request_id / request_type / kind)
+/// — نفس ما يصل الآيفون في حمولة APNs. قيم FCM `data` نصوص فقط، فما ليس نصاً غير فارغ لا يُرسل.
+export const FCM_TAP_KEYS = ["request_id", "request_type", "notification_id"] as const;
+
+export function fcmTapData(record: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of FCM_TAP_KEYS) {
+    const v = record[key];
+    if (typeof v === "string" && v.length > 0) out[key] = v;
+  }
+  return out;
+}
+
+/// رسالة FCM لجهاز واحد (دالة صافية للاختبار).
+export function buildFcmMessage(
+  token: string,
+  title: string,
+  body: string,
+  kind: string,
+  imageUrl?: string | null,
+  tapData: Record<string, string> = {},
+) {
+  const notification: Record<string, string> = { title, body, ...(imageUrl ? { image: imageUrl } : {}) };
+  const data: Record<string, string> = { ...tapData, kind, ...(imageUrl ? { image_url: imageUrl } : {}) };
+  return {
+    message: {
+      token,
+      notification,
+      data,
+      android: {
+        priority: "HIGH",
+        // نفس القناة التي ينشئها التطبيق (push_service.dart _kChannelId)
+        notification: { channel_id: "family_tree_default", sound: "default" },
+      },
+    },
+  };
+}
+
 /// يرسل إشعاراً لجهاز أندرويد واحد. unregistered = الرمز لم يعد صالحاً (يُحذف).
 /// imageUrl: «صورة الإشعار» (رابط موقّع) — تظهر في الإشعار نفسه (`notification.image`) وتصل للتطبيق في
 /// `data.image_url`؛ بلا صورة تبقى الرسالة كما كانت حرفياً.
+/// tapData: request_id / request_type / notification_id (٢٠٢٦-١١-٢٨) — نقر إشعار الطلب والتطبيق مغلق
+/// يفتح الطلب نفسه كما في الآيفون.
 export async function sendFcm(
   sa: ServiceAccount,
   accessToken: string,
@@ -88,6 +128,7 @@ export async function sendFcm(
   body: string,
   kind: string,
   imageUrl?: string | null,
+  tapData: Record<string, string> = {},
 ): Promise<{ ok: boolean; status: number; reason?: string; unregistered?: boolean }> {
   const res = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
     method: "POST",
@@ -95,18 +136,7 @@ export async function sendFcm(
       authorization: `Bearer ${accessToken}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({
-      message: {
-        token,
-        notification: { title, body, ...(imageUrl ? { image: imageUrl } : {}) },
-        data: { kind, ...(imageUrl ? { image_url: imageUrl } : {}) },
-        android: {
-          priority: "HIGH",
-          // نفس القناة التي ينشئها التطبيق (push_service.dart _kChannelId)
-          notification: { channel_id: "family_tree_default", sound: "default" },
-        },
-      },
-    }),
+    body: JSON.stringify(buildFcmMessage(token, title, body, kind, imageUrl, tapData)),
   });
   if (res.ok) return { ok: true, status: res.status };
   const reason = await res.text();
