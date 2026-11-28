@@ -1192,7 +1192,7 @@ class AdminRequestViewModel: ObservableObject {
         do {
             try await supabase
                 .from("profiles")
-                .update(["phone_number": AnyEncodable(normalizedPhone)])
+                .update(["phone_number": AnyEncodable(normalizedPhone)], returning: .minimal)
                 .eq("id", value: memberId.uuidString)
                 .execute()
 
@@ -1214,7 +1214,7 @@ class AdminRequestViewModel: ObservableObject {
                     }
                     try await supabase
                         .from("profiles")
-                        .update(payload)
+                        .update(payload, returning: .minimal)
                         .eq("id", value: memberId.uuidString)
                         .or("status.is.null,status.eq.pending")
                         .execute()
@@ -1264,7 +1264,7 @@ class AdminRequestViewModel: ObservableObject {
             // 1) Update phone
             try await supabase
                 .from("profiles")
-                .update(["phone_number": AnyEncodable(normalizedPhone)])
+                .update(["phone_number": AnyEncodable(normalizedPhone)], returning: .minimal)
                 .eq("id", value: memberId.uuidString)
                 .execute()
 
@@ -1289,7 +1289,7 @@ class AdminRequestViewModel: ObservableObject {
 
                 try await supabase
                     .from("profiles")
-                    .update(activationPayload)
+                    .update(activationPayload, returning: .minimal)
                     .eq("id", value: memberId.uuidString)
                     .or("status.is.null,status.eq.pending")
                     .execute()
@@ -1739,7 +1739,7 @@ class AdminRequestViewModel: ObservableObject {
 
             try await supabase
                 .from("profiles")
-                .update(payload)
+                .update(payload, returning: .minimal)
                 .eq("id", value: memberId.uuidString)
                 .execute()
 

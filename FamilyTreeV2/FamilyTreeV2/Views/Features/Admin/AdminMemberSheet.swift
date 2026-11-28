@@ -710,7 +710,7 @@ struct AdminMemberSheet: View {
         do {
             try await SupabaseConfig.client
                 .from("profiles")
-                .update(["is_hidden_from_tree": hidden])
+                .update(["is_hidden_from_tree": hidden], returning: .minimal)
                 .eq("id", value: id.uuidString)
                 .execute()
             await memberVM.fetchAllMembers(force: true)

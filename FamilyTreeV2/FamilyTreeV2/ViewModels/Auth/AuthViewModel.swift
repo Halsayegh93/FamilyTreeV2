@@ -1753,7 +1753,7 @@ class AuthViewModel: ObservableObject {
                 updateData.removeValue(forKey: "id")
                 try await supabase
                     .from("profiles")
-                    .update(updateData)
+                    .update(updateData, returning: .minimal)
                     .eq("id", value: user.id.uuidString)
                     .eq("status", value: "pending")
                     .execute()
@@ -1790,7 +1790,7 @@ class AuthViewModel: ObservableObject {
 
                     try await supabase
                         .from("profiles")
-                        .update(["avatar_url": AnyEncodable(urlString)])
+                        .update(["avatar_url": AnyEncodable(urlString)], returning: .minimal)
                         .eq("id", value: user.id.uuidString)
                         .execute()
 

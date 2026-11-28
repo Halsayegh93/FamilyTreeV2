@@ -995,7 +995,7 @@ class MemberViewModel: ObservableObject {
         do {
             try await supabase
                 .from("profiles")
-                .update(["is_married": isMarried])
+                .update(["is_married": isMarried], returning: .minimal)
                 .eq("id", value: memberId.uuidString)
                 .execute()
             Log.info("[Profile] حفظ حالة الزواج: \(isMarried)")
@@ -1374,7 +1374,7 @@ class MemberViewModel: ObservableObject {
 
             try await supabase
                 .from("profiles")
-                .update(avatarUpdate)
+                .update(avatarUpdate, returning: .minimal)
                 .eq("id", value: memberId.uuidString)
                 .execute()
 
@@ -1480,7 +1480,7 @@ class MemberViewModel: ObservableObject {
             
             try await supabase
                 .from("profiles")
-                .update(updateData)
+                .update(updateData, returning: .minimal)
                 .eq("id", value: memberId.uuidString)
                 .execute()
             
@@ -1533,7 +1533,7 @@ class MemberViewModel: ObservableObject {
             
             try await supabase
                 .from("profiles")
-                .update(["cover_url": AnyEncodable(urlString)])
+                .update(["cover_url": AnyEncodable(urlString)], returning: .minimal)
                 .eq("id", value: memberId.uuidString)
                 .execute()
 
@@ -1580,7 +1580,7 @@ class MemberViewModel: ObservableObject {
 
             try await supabase
                 .from("profiles")
-                .update(updateData)
+                .update(updateData, returning: .minimal)
                 .eq("id", value: memberId.uuidString)
                 .execute()
 
@@ -1684,7 +1684,7 @@ class MemberViewModel: ObservableObject {
             // 3. تنفيذ التحديث في Supabase
             try await supabase
                 .from("profiles")
-                .update(updateData)
+                .update(updateData, returning: .minimal)
                 .eq("id", value: memberId.uuidString)
                 .execute()
 
@@ -1770,7 +1770,7 @@ class MemberViewModel: ObservableObject {
         do {
             try await supabase
                 .from("profiles")
-                .update(["bio_json": AnyEncodable(bio)])
+                .update(["bio_json": AnyEncodable(bio)], returning: .minimal)
                 .eq("id", value: memberId.uuidString)
                 .execute()
 
@@ -1793,7 +1793,7 @@ class MemberViewModel: ObservableObject {
         do {
             try await supabase
                 .from("profiles")
-                .update(["is_phone_hidden": AnyEncodable(isHidden)])
+                .update(["is_phone_hidden": AnyEncodable(isHidden)], returning: .minimal)
                 .eq("id", value: userId.uuidString)
                 .execute()
             await fetchSingleMember(id: userId)
@@ -1814,7 +1814,7 @@ class MemberViewModel: ObservableObject {
         do {
             try await supabase
                 .from("profiles")
-                .update(["is_birth_date_hidden": AnyEncodable(isHidden)])
+                .update(["is_birth_date_hidden": AnyEncodable(isHidden)], returning: .minimal)
                 .eq("id", value: userId.uuidString)
                 .execute()
             await fetchSingleMember(id: userId)
@@ -1834,7 +1834,7 @@ class MemberViewModel: ObservableObject {
         do {
             try await supabase
                 .from("profiles")
-                .update(["is_photo_hidden": AnyEncodable(isHidden)])
+                .update(["is_photo_hidden": AnyEncodable(isHidden)], returning: .minimal)
                 .eq("id", value: userId.uuidString)
                 .execute()
             await fetchSingleMember(id: userId)
@@ -1873,7 +1873,7 @@ class MemberViewModel: ObservableObject {
         do {
             try await supabase
                 .from("profiles")
-                .update(["badge_enabled": AnyEncodable(isEnabled)])
+                .update(["badge_enabled": AnyEncodable(isEnabled)], returning: .minimal)
                 .eq("id", value: userId.uuidString)
                 .execute()
             await fetchSingleMember(id: userId)
@@ -1911,7 +1911,7 @@ class MemberViewModel: ObservableObject {
         do {
             try await supabase
                 .from("profiles")
-                .update(["notification_prefs": AnyEncodable(prefs)])
+                .update(["notification_prefs": AnyEncodable(prefs)], returning: .minimal)
                 .eq("id", value: userId.uuidString)
                 .execute()
             return true
@@ -1928,7 +1928,7 @@ class MemberViewModel: ObservableObject {
             for (index, child) in currentMemberChildren.enumerated() {
                 _ = try? await supabase
                     .from("profiles")
-                    .update(["sort_order": AnyEncodable(index)])
+                    .update(["sort_order": AnyEncodable(index)], returning: .minimal)
                     .eq("id", value: child.id.uuidString)
                     .execute()
                 
@@ -1970,7 +1970,7 @@ class MemberViewModel: ObservableObject {
         do {
             try await supabase
                 .from("profiles")
-                .update(nameUpdate)
+                .update(nameUpdate, returning: .minimal)
                 .eq("id", value: memberId.uuidString)
                 .execute()
 
@@ -2121,7 +2121,7 @@ class MemberViewModel: ObservableObject {
             // وترفض حذف من له أبناء أو بنات أو زوجة مرتبطون (حماية روابط العائلة) فلا يُمسّ
             // شيء. كان يحذف المرتبطات قبله، فيضيع جزء منها إذا رُفض الحذف.
             try await supabase.from("profiles")
-                .delete()
+                .delete(returning: .minimal)
                 .eq("id", value: memberId.uuidString)
                 .execute()
 
@@ -2172,7 +2172,7 @@ class MemberViewModel: ObservableObject {
 
             try await supabase
                 .from("profiles")
-                .update(roleUpdate)
+                .update(roleUpdate, returning: .minimal)
                 .eq("id", value: memberId.uuidString)
                 .execute()
 
@@ -2287,7 +2287,7 @@ class MemberViewModel: ObservableObject {
         do {
             try await supabase
                 .from("profiles")
-                .update(["status": AnyEncodable(status.rawValue)])
+                .update(["status": AnyEncodable(status.rawValue)], returning: .minimal)
                 .eq("id", value: memberId.uuidString)
                 .execute()
 
@@ -2362,7 +2362,7 @@ class MemberViewModel: ObservableObject {
             do {
                 try await supabase
                     .from("profiles")
-                    .update(["sort_order": AnyEncodable(index)])
+                    .update(["sort_order": AnyEncodable(index)], returning: .minimal)
                     .eq("id", value: child.id.uuidString)
                     .execute()
             } catch {
@@ -2413,7 +2413,7 @@ class MemberViewModel: ObservableObject {
 
             try await supabase
                 .from("profiles")
-                .update(phoneUpdate)
+                .update(phoneUpdate, returning: .minimal)
                 .eq("id", value: memberId.uuidString)
                 .execute()
             
@@ -2438,7 +2438,7 @@ class MemberViewModel: ObservableObject {
 
                 try await supabase
                     .from("profiles")
-                    .update(activationPayload)
+                    .update(activationPayload, returning: .minimal)
                     .eq("id", value: memberId.uuidString)
                     .or("status.is.null,status.eq.pending") // لو جُمّد في هذه اللحظة لا يُفك
                     .execute()
@@ -2517,7 +2517,7 @@ class MemberViewModel: ObservableObject {
         do {
             try await supabase
                 .from("profiles")
-                .update(emailUpdate)
+                .update(emailUpdate, returning: .minimal)
                 .eq("id", value: memberId.uuidString)
                 .execute()
 
@@ -2536,7 +2536,7 @@ class MemberViewModel: ObservableObject {
         do {
             try await supabase
                 .from("profiles")
-                .update(["avatar_unavailable": AnyEncodable(true)])
+                .update(["avatar_unavailable": AnyEncodable(true)], returning: .minimal)
                 .eq("id", value: memberId.uuidString)
                 .execute()
             if let idx = allMembers.firstIndex(where: { $0.id == memberId }) {
@@ -2554,7 +2554,7 @@ class MemberViewModel: ObservableObject {
         do {
             try await supabase
                 .from("profiles")
-                .update(["death_date_unknown": AnyEncodable(true)])
+                .update(["death_date_unknown": AnyEncodable(true)], returning: .minimal)
                 .eq("id", value: memberId.uuidString)
                 .execute()
             if let idx = allMembers.firstIndex(where: { $0.id == memberId }) {
@@ -2587,7 +2587,7 @@ class MemberViewModel: ObservableObject {
         do {
             try await supabase
                 .from("profiles")
-                .update(genderUpdate)
+                .update(genderUpdate, returning: .minimal)
                 .eq("id", value: memberId.uuidString)
                 .execute()
 
@@ -2631,7 +2631,7 @@ class MemberViewModel: ObservableObject {
         do {
             try await supabase
                 .from("profiles")
-                .update(birthUpdate)
+                .update(birthUpdate, returning: .minimal)
                 .eq("id", value: memberId.uuidString)
                 .execute()
 
@@ -2707,7 +2707,7 @@ class MemberViewModel: ObservableObject {
 
             try await supabase
                 .from("profiles")
-                .update(updateData)
+                .update(updateData, returning: .minimal)
                 .eq("id", value: memberId.uuidString)
                 .execute()
 
@@ -2777,7 +2777,7 @@ class MemberViewModel: ObservableObject {
             // 3. التحديث في قاعدة بيانات Supabase
             try await supabase
                 .from("profiles")
-                .update(updateData)
+                .update(updateData, returning: .minimal)
                 .eq("id", value: memberId.uuidString)
                 .execute()
             
@@ -2860,7 +2860,7 @@ class MemberViewModel: ObservableObject {
         do {
             try await supabase
                 .from("profiles")
-                .update(payload)
+                .update(payload, returning: .minimal)
                 .eq("id", value: rowId.uuidString)
                 .execute()
         } catch {
@@ -2880,7 +2880,7 @@ class MemberViewModel: ObservableObject {
             do {
                 try await supabase
                     .from("profiles")
-                    .update(genderPayload)
+                    .update(genderPayload, returning: .minimal)
                     .eq("id", value: rowId.uuidString)
                     .execute()
             } catch {
@@ -2953,7 +2953,7 @@ class MemberViewModel: ObservableObject {
             do {
                 try await supabase
                     .from("profiles")
-                    .update(bulkUpdate)
+                    .update(bulkUpdate, returning: .minimal)
                     .eq("id", value: id.uuidString)
                     .execute()
                 successCount += 1

@@ -299,7 +299,7 @@ enum WomenStore {
             "death_date": AnyEncodable(isDeceased ? deathDate : Optional<String>.none),
             "birth_date": AnyEncodable(birthDate)
         ]
-        try await SupabaseConfig.client.from("profiles").update(payload).eq("id", value: id.uuidString).execute()
+        try await SupabaseConfig.client.from("profiles").update(payload, returning: .minimal).eq("id", value: id.uuidString).execute()
     }
 
     /// تعليم/إلغاء «متزوجة» — تُستبعد من مرشّحات الزوجة عند التعليم.
@@ -356,7 +356,7 @@ enum WomenStore {
             .eq("id", value: womanId.uuidString).execute()
         if let linkedUserId {
             try await SupabaseConfig.client.from("profiles")
-                .update(["full_name": AnyEncodable(fullName)])
+                .update(["full_name": AnyEncodable(fullName)], returning: .minimal)
                 .eq("id", value: linkedUserId.uuidString).execute()
         }
     }

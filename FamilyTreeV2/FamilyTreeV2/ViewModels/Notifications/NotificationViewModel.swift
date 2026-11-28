@@ -1533,7 +1533,7 @@ class NotificationViewModel: ObservableObject {
                         "role": AnyEncodable("member"),
                         "status": AnyEncodable("active"),
                         "is_hidden_from_tree": AnyEncodable(false)
-                    ])
+                    ], returning: .minimal)
                     .eq("id", value: requestId.uuidString)
                     .execute()
 
