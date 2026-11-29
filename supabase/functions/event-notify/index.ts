@@ -322,6 +322,9 @@ serve(async (req) => {
         (body.type === "status_changed" && body.new_status !== target.status)) {
       return json(409, { ok: false, message: "Event does not match current member state" });
     }
+    // طلبات تجريبية (20261129180000): لا بريد عن سجل تجربة
+    const { data: isTest } = await client.rpc("is_test_record", { p_id: target.id });
+    if (isTest === true) return json(200, { ok: true, skipped: "test_record" });
     // Names, destination and phone come only from the trusted profile.
     const payload = withVerifiedRecipient(body, target) as EventPayload;
     // status_changed (يرسله المراقب أيضاً): لا نص حرّ من المتصل في البريد — الحالة الجديدة = حالة الملف،

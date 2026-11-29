@@ -84,10 +84,16 @@ Deno.serve(async (req) => {
   const { teamId, keyId, bundleId, privateKey } = apnsConfig;
 
   // جلب أعضاء فريق الإدارة (مع استثناء المُرسِل لو هو نفسه أدمن — لتجنب إشعار الذات)
+  // طلبات تجريبية (20261129180000): نصّ يذكر التجربة («تجريبي» / «تجربة —») ما دامت سجلاتها موجودة → للمالكين فقط
+  let ownersOnly = false;
+  if (/تجريبي|تجربة —/.test(`${title} ${body}`)) {
+    const { data: tids } = await supabase.rpc("test_record_ids");
+    ownersOnly = Array.isArray(tids) && tids.length > 0;
+  }
   const { data: admins, error: adminsErr } = await supabase
     .from("profiles")
     .select("id")
-    .in("role", ["owner", "admin", "monitor", "supervisor"])
+    .in("role", ownersOnly ? ["owner"] : ["owner", "admin", "monitor", "supervisor"])
     .eq("status", "active");
 
   if (adminsErr) {
