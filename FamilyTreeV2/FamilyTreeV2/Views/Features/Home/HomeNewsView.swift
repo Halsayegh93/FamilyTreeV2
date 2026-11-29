@@ -773,7 +773,7 @@ struct HomeNewsView: View {
             showingNotifications: $showingNotifications,
             title: L10n.t("عائلة المحمدعلي", "Al-Mohammad Ali"),
             subtitle: L10n.t("تطبيق العائلة", "Family App"),
-            icon: "tree.fill",
+            familyLogo: true,
             section: .home,
             hideNotificationBell: true
         ) {

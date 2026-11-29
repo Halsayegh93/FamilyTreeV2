@@ -24,6 +24,8 @@ struct MainHeaderView<TrailingContent: View>: View {
     let customTitle: String?
     let customSubtitle: String?
     let customIcon: String?
+    /// شعار العائلة المسطّح مكان الأيقونة الدائرية (رأس الرئيسية — طلب المالك ٢٠٢٦-١١-٢٩)
+    let showsFamilyLogo: Bool
     let backgroundGradient: LinearGradient?
     /// قسم الرأس صراحةً (لونه في «الهادئ الفاتح» وتدرّجه في الأصلي) — nil = قسم البيئة
     let explicitSection: AppSection?
@@ -42,6 +44,7 @@ struct MainHeaderView<TrailingContent: View>: View {
         title: String? = nil,
         subtitle: String? = nil,
         icon: String? = nil,
+        familyLogo: Bool = false,
         backgroundGradient: LinearGradient? = nil,
         section: AppSection? = nil,
         hasDropShadow: Bool = true,
@@ -56,6 +59,7 @@ struct MainHeaderView<TrailingContent: View>: View {
         self.customTitle = title
         self.customSubtitle = subtitle
         self.customIcon = icon
+        self.showsFamilyLogo = familyLogo
         self.backgroundGradient = backgroundGradient
         self.explicitSection = section
         self.hasDropShadow = hasDropShadow
@@ -71,7 +75,11 @@ struct MainHeaderView<TrailingContent: View>: View {
             HStack(spacing: DS.Spacing.md) {
                 if let customTitle = customTitle {
                     HStack(spacing: isLandscape ? DS.Spacing.sm : DS.Spacing.md) {
-                        if let icon = customIcon {
+                        if showsFamilyLogo {
+                            familyLogo
+                                .scaleEffect(isAnimating ? 1.0 : 0.8)
+                                .opacity(isAnimating ? 1.0 : 0.0)
+                        } else if let icon = customIcon {
                             leadingIcon(symbol: icon)
                                 .scaleEffect(isAnimating ? 1.0 : 0.8)
                                 .opacity(isAnimating ? 1.0 : 0.0)
@@ -267,6 +275,16 @@ struct MainHeaderView<TrailingContent: View>: View {
                 .font(DS.Font.scaled(isLandscape ? 16 : 20, weight: .bold))
                 .foregroundColor(AppSection.headerInk(for: headerSection))
         }
+    }
+
+    /// شعار «المحمدعلي» الكريمي على الشريط — بلا دائرة ولا ظلّ، وربع ارتفاعه فراغ حوله (قواعد الشعار)
+    private var familyLogo: some View {
+        Image("FamilyLogoCream")
+            .resizable()
+            .scaledToFit()
+            .frame(height: DS.Icon.headerLogo)
+            .padding(DS.Icon.headerLogo / 4)
+            .accessibilityLabel(L10n.t("شعار عائلة المحمدعلي", "Al-Mohammad Ali family logo"))
     }
 
     private func leadingIcon(symbol: String) -> some View {

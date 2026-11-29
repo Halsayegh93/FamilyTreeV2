@@ -2160,6 +2160,8 @@ extension DS.Icon {
     static let splashLogo: CGFloat = 120
     /// الشعار في صفحة الانتظار ووضع العرض
     static let familyLogoCompact: CGFloat = 120
+    /// شعار العائلة في رأس الرئيسية مكان دائرة الشجرة (≥ ٣٢ — قواعد الشعار؛ عرضه ≈ ٤٨ بوزن الدائرة ٥٢)
+    static let headerLogo: CGFloat = 36
     /// قرص الحالة الكبير في شاشات ملء الشاشة (الحساب مجمّد، حد الأجهزة، التحديث الإجباري)
     static let stateHero: CGFloat = 110
     /// رسمة شاشة الانتظار (الساعة الرملية)
