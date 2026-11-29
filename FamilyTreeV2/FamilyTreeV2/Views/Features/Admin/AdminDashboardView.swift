@@ -891,7 +891,11 @@ struct AdminDashboardView: View {
         case .family:
             // v2: «5 قوائم للمراجعة» — قوائم «يحتاج مراجعتك» التي فيها أحد (رقم صفّها في «العائلة») أو «سليمة»؛ يفتح
             // «العائلة» حيث صفّ «يحتاج مراجعتك». قوائم الحسابات تنتظر قوائم الحسابات ما دام جلبها جارياً (لا عدد ناقص)
-            let counts = AdminReviewHubLogic.List.allCases.map { reviewCounts[$0] } + issueTileCounts
+            // «مشكلات الشجرة» و«المكرر» و«متزوجة بلا زوج» مربّع واحد في «يحتاج مراجعتك» (٢٠٢٦-١١-٢٩) — يُعدّ مرة
+            let counts = AdminReviewHubLogic.List.allCases.filter { $0 != .problems }.map { reviewCounts[$0] }
+                + [AdminReviewTilesLogic.mergedIssues(duplicates: issueTileCounts.first ?? nil,
+                                                      problems: reviewCounts[.problems],
+                                                      married: issueTileCounts.count > 1 ? issueTileCounts[1] : nil)]
             let word = AdminTodayBandLogic.reviewListsWord(counts: counts)
             // F4 (V18): حال قوائم الحسابات نفسها — فشلها «تعذّر التحميل ↻» بإعادة المحاولة (كان المربّع فارغاً بلا كلمة)
             let stores = [membersHealth, accountsHealth]

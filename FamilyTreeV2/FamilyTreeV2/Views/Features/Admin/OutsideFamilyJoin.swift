@@ -42,15 +42,37 @@ final class OutsideJoinStore: ObservableObject {
     }
 }
 
+/// أصل طلب الانضمام كما يظهر في «الوارد» (طلب المالك ٢٠٢٦-١١-٢٩): «من العائلة» شجرة بأخضر العائلة، و«من خارج
+/// العائلة» رابط بالعنّابي — الكلمات والرموز والألوان نفسها في الأندرويد (`JoinOriginChip`). المصدر الوحيد: علامة
+/// `SignupOriginRules.outsideMarker` في تفاصيل الطلب (`OutsideJoinStore`)
+enum JoinOriginLook {
+    static func title(outside: Bool) -> String {
+        outside ? L10n.t(SignupOriginRules.Ar.fromOutside, "From outside the family")
+                : L10n.t(SignupOriginRules.Ar.fromFamily, "From the family")
+    }
+    static func icon(outside: Bool) -> String { outside ? "link" : "tree.fill" }
+    static func tint(outside: Bool) -> Color { outside ? DS.Color.sadu : DS.Color.palm }
+}
+
+/// شارة الأصل: «🌳 من العائلة» / «🔗 من خارج العائلة» — مصغّرة في الصفّ، وعادية أعلى التفاصيل
+struct JoinOriginChip: View {
+    let outside: Bool
+    var size: DSStatusChip.Size = .mini
+
+    var body: some View {
+        DSStatusChip(text: JoinOriginLook.title(outside: outside), icon: JoinOriginLook.icon(outside: outside),
+                     tint: JoinOriginLook.tint(outside: outside), size: size)
+    }
+}
+
 /// شارة «من خارج العائلة · العائلة: فلان» على طلب الانضمام
 struct OutsideJoinTag: View {
     let member: FamilyMember
 
     var body: some View {
         let family = (member.familyName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        DSStatusChip(text: L10n.t(SignupOriginRules.Ar.inboxTag, "From outside the family")
-                        + (family.isEmpty ? "" : " · " + family),
-                     icon: "link", tint: DS.Color.palm, size: .mini)
+        DSStatusChip(text: JoinOriginLook.title(outside: true) + (family.isEmpty ? "" : " · " + family),
+                     icon: JoinOriginLook.icon(outside: true), tint: JoinOriginLook.tint(outside: true), size: .mini)
     }
 }
 

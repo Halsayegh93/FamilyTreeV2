@@ -13,11 +13,11 @@ typealias L = AdminReviewTilesLogic
 
 // MARK: الترتيب — مربّعات النموذج أولاً بترتيبه، ثم بقية القوائم الحقيقية
 check(L.columns, 3, "three per row (option «ب»)")
-check(L.kinds(seesWomen: true), [.issues, .problems, .death, .photos, .married, .living, .gaps, .notOpened, .inactive],
-      "owner/admin: mock-up tiles first, then the other real review lists")
-check(L.kinds(seesWomen: false).contains(.married), false, "monitor (no women's tree): no «متزوجة بلا زوج مربوط»")
-check(L.kinds(seesWomen: false).count, 8, "monitor: eight tiles")
-check(Set(L.kinds(seesWomen: true)), Set(AdminReviewTileKind.allCases), "every tile kind shown to owner/admin")
+check(L.kinds, [.issues, .death, .photos, .living, .gaps, .notOpened, .inactive],
+      "seven tiles: «المكرر والأخطاء» (merged) first, then the other real review lists")
+check(Set(L.kinds), Set(AdminReviewTileKind.allCases), "every tile kind shown")
+check(AdminReviewTileKind.allCases.map(\.rawValue).contains("problems"), false, "no separate «مشكلات الشجرة» tile")
+check(AdminReviewTileKind.allCases.map(\.rawValue).contains("married"), false, "no separate «متزوجة بلا زوج» tile")
 
 // MARK: لون الرقم — رمادي للصفر وقبل الوصول
 check(L.tone(0), .grey, "zero → grey")
@@ -45,8 +45,18 @@ check(L.showsFiller(tileCount: 8, columns: 2), false, "two columns (XXXL), 8 til
 check(L.showsFiller(tileCount: 0), false, "no tiles → none")
 check(L.showsFiller(tileCount: 3, columns: 1), false, "one column → never")
 
-// MARK: «المكرر والأخطاء» بلا مشكلات الشجرة والمتزوجات (لهما مربّعاهما)
+// MARK: «المكرر والأخطاء» المدموج (٢٠٢٦-١١-٢٩): المكرر + مشكلات الشجرة + متزوجة بلا زوج
+L10n.isArabic = true
 check(L.issuesCount(duplicates: 12, nameless: 5), 17, "duplicates + nameless numbers")
+check(L.mergedIssues(duplicates: 17, problems: 4, married: 2), 23, "merged = sum of the three")
+check(L.mergedIssues(duplicates: 17, problems: nil, married: nil), 17, "missing parts count as zero (monitor: no married)")
+check(L.mergedIssues(duplicates: nil, problems: 4, married: 2), nil, "duplicates not built yet → «—»")
+check(L.mergedIssues(duplicates: 0, problems: 0, married: 0), 0, "all zero → 0 (grey)")
+check(L.tone(L.mergedIssues(duplicates: 0, problems: 0, married: 0)), .grey, "all zero → grey number")
+check(L.issuesSummary(duplicates: 3, problems: 2, married: 1), "مكرر 3 · مشكلات 2 · بلا زوج 1", "line lists what's inside")
+check(L.issuesSummary(duplicates: 0, problems: 5, married: nil), "مشكلات 5", "line: non-zero parts only")
+check(L.issuesSummary(duplicates: 0, problems: 0, married: 0), nil, "line: nothing inside → no line")
+check(L.showsFiller(tileCount: L.kinds.count), true, "7 tiles → «الباقي سليم» fills the last row")
 
 print(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

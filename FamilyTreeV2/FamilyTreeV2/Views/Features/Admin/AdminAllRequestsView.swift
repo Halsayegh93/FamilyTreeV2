@@ -1916,6 +1916,7 @@ struct AdminAllRequestsView: View {
             time: AdminInboxClock.text(e.date),
             ask: rowAsk(e.item),
             pills: pills,
+            joinOutside: { if case .join(let m) = e.item { return outsideJoins.contains(m.id) } else { return nil } }(),
             stateWord: word,
             stateTone: tone,
             isNew: InboxSeenStore.shared.isNew(requestDetail(for: e.item).id, created: e.date))
@@ -1980,8 +1981,10 @@ struct AdminAllRequestsView: View {
         switch item {
         case .join(let m):
             let base = L10n.t("طلب انضمام", "Join request")
+            // الأصل شارة في سطر الحالة (`joinOutside`) — لا يُكرَّر هنا
             if outsideJoins.contains(m.id) {
-                return base + " · " + L10n.t(SignupOriginRules.Ar.inboxTag, "From outside the family")
+                let family = (m.familyName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                return family.isEmpty ? base : base + " · " + L10n.t("العائلة: \(family)", "Family: \(family)")
             }
             if m.isFemale { return base + L10n.t(" · أنثى · تُربط بشجرة النساء", " · Female · goes in the women's tree") }
             return base + (joinTiers(for: m).suggested != nil
@@ -3078,6 +3081,10 @@ struct AdminAllRequestsView: View {
         let log = boxLog(detail, flow: flow)
         return VStack(alignment: .leading, spacing: DS.Hub.sectionGap) {
             VStack(alignment: .leading, spacing: DS.Hub.stackSpacing) {
+                // طلب الانضمام: أصله واضح أعلى التفاصيل («من العائلة» / «من خارج العائلة»)
+                if case .join(let m) = detail {
+                    JoinOriginChip(outside: outsideJoins.contains(m.id), size: .regular)
+                }
                 AnyView(boxTitleBlock(detail, meta: meta, flow: flow))
                 AnyView(boxStageCard(flow, mine: canApprove(detailTab(detail)) || canReject(detailTab(detail))))
             }

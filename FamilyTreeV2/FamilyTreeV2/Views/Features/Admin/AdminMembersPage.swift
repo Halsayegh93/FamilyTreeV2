@@ -571,7 +571,12 @@ struct AdminMembersPage: View {
                 // تغيب أثناء البحث — النتائج تبقى تحت الحقل مباشرة
                 if trimmedQuery.isEmpty {
                     AnyView(AdminReviewTilesSection(counts: reviewTileCounts,
-                                                    kinds: AdminReviewTilesLogic.kinds(seesWomen: seesOthers)))
+                                                    kinds: AdminReviewTilesLogic.kinds,
+                                                    issuesLine: issuesTileParts.map {
+                                                        AdminReviewTilesLogic.issuesSummary(duplicates: $0.duplicates,
+                                                                                            problems: $0.problems,
+                                                                                            married: $0.married)
+                                                    } ?? nil))
                         .padding(.bottom, DS.Spacing.lg)
                 }
                 AdminSectionLabel(title: AdminAreaGroup.members.title)
@@ -597,13 +602,20 @@ struct AdminMembersPage: View {
                 out[kind] = reviewCounts[list]
             }
         }
-        if index.built {
-            out[.issues] = AdminReviewTilesLogic.issuesCount(duplicates: issues.duplicates, nameless: issues.nameless.count)
-        }
-        if seesOthers && !womenRows.isEmpty {
-            out[.married] = issues.marriedNoHusband.count
+        if let parts = issuesTileParts {
+            out[.issues] = AdminReviewTilesLogic.mergedIssues(duplicates: parts.duplicates, problems: parts.problems,
+                                                              married: parts.married)
         }
         return out
+    }
+
+    /// أجزاء «المكرر والأخطاء» المدموج: المكرر · مشكلات الشجرة · متزوجة بلا زوج مربوط (لمن يرى شجرة النساء) —
+    /// nil قبل بناء الفهرس
+    private var issuesTileParts: (duplicates: Int?, problems: Int?, married: Int?)? {
+        guard index.built else { return nil }
+        return (AdminReviewTilesLogic.issuesCount(duplicates: issues.duplicates, nameless: issues.nameless.count),
+                reviewCounts[.problems],
+                seesOthers && !womenRows.isEmpty ? issues.marriedNoHusband.count : nil)
     }
 
     // MARK: التصفية المفعّلة

@@ -429,6 +429,8 @@ struct AdminInboxRowModel {
     /// ما يطلبه: «يطلب إضافة ابن: محمد»
     var ask: String
     var pills: [Pill] = []
+    /// طلب انضمام: أصله («من العائلة» / «من خارج العائلة») شارة أول سطر الحالة — nil لغير الانضمام
+    var joinOutside: Bool? = nil
     var stateWord: String? = nil
     var stateTone: StateTone = .neutral
     /// وصل خلال يوم ولم يُفتح على هذا الجهاز (`InboxSeenStore`) — نقطة ذهبية بجانب الوقت
@@ -436,7 +438,7 @@ struct AdminInboxRowModel {
 
     /// جملة القارئ الصوتي
     var spoken: String {
-        ([name, ask] + pills.map(\.title) + [stateWord, time.isEmpty ? nil : time, isNew ? L10n.t("جديد", "New") : nil])
+        ([name, ask, joinOutside.map { JoinOriginLook.title(outside: $0) }] + pills.map(\.title) + [stateWord, time.isEmpty ? nil : time, isNew ? L10n.t("جديد", "New") : nil])
             .compactMap { $0 }
             .filter { !$0.isEmpty }
             .joined(separator: L10n.t("، ", ", "))
@@ -479,7 +481,7 @@ struct AdminInboxRow: View {
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if !model.pills.isEmpty || model.stateWord != nil {
+                if !model.pills.isEmpty || model.stateWord != nil || model.joinOutside != nil {
                     stateLine.padding(.top, DS.Spacing.xxs)
                 }
             }
@@ -522,6 +524,7 @@ struct AdminInboxRow: View {
     /// الحبّات ثم كلمة المرحلة — تلتفّ لسطر ثانٍ إن ضاق (لا قصّ)
     private var stateLine: some View {
         DSChipFlow(spacing: DS.Spacing.sm, lineSpacing: DS.Spacing.xs) {
+            if let outside = model.joinOutside { JoinOriginChip(outside: outside) }
             ForEach(Array(model.pills.enumerated()), id: \.offset) { _, pill in
                 AdminStatePill(title: pill.title, tone: pill.tone)
             }

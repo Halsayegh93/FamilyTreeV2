@@ -250,12 +250,17 @@ struct AdminJoinBox: View {
         let tag = originTag
         let sub = applicantSubline
         return VStack(alignment: .leading, spacing: DS.Spacing.sm) {
-            Text(tag.text)
-                .dsFont(.badge)
-                .foregroundColor(DS.Color.textOnPrimary)
-                .padding(.horizontal, DS.Spacing.sm)
-                .padding(.vertical, DS.Spacing.xxs)
-                .background(Capsule().fill(tag.fill))
+            // الأصل واضح أعلى التفاصيل (طلب المالك ٢٠٢٦-١١-٢٩): شارة الصفّ نفسها بمقاسها العادي — شجرة/رابط
+            if kind == .completion {
+                Text(tag.text)
+                    .dsFont(.badge)
+                    .foregroundColor(DS.Color.textOnPrimary)
+                    .padding(.horizontal, DS.Spacing.sm)
+                    .padding(.vertical, DS.Spacing.xxs)
+                    .background(Capsule().fill(tag.fill))
+            } else {
+                JoinOriginChip(outside: kind == .outsideJoin, size: .regular)
+            }
             HStack(spacing: DS.Spacing.md) {
                 // لا صورة لأنثى أبداً — الحرف الأول بدلها
                 DSMemberAvatar(name: applicantName, avatarUrl: female ? nil : member?.avatarUrl,
@@ -650,6 +655,9 @@ struct AdminJoinBox: View {
             }
             if step != .confirm && step != .newMember && step != .askMissing {
                 footerLinks
+                // «إغلاق» واضح كبقية مربّعات الطلبات (طلب المالك ٢٠٢٦-١١-٢٩) — زرّ «إلغاء» الخفيف أسفل المربّع
+                DSButton(L10n.t("إغلاق", "Close"), role: .cancel, action: onClose)
+                    .disabled(busy)
             }
         }
     }
@@ -664,9 +672,6 @@ struct AdminJoinBox: View {
                     reason = ""
                     askReason = true
                 }
-            }
-            if step == .link || (step == .applicant && !canDecide) {
-                textLink(L10n.t("إغلاق", "Close"), tint: DS.Color.textSecondary, action: onClose)
             }
         }
         .frame(maxWidth: .infinity)
