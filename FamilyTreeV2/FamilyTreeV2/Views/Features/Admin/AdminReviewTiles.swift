@@ -22,7 +22,7 @@ import SwiftUI
 
 /// مربّع في «يحتاج مراجعتك» — بالترتيب المعروض
 nonisolated enum AdminReviewTileKind: String, CaseIterable, Hashable {
-    case issues, death, photos, living, gaps, notOpened, inactive
+    case issues, death, living, photos
 
     /// الاسم القصير تحت الرقم
     var title: String {
@@ -31,9 +31,6 @@ nonisolated enum AdminReviewTileKind: String, CaseIterable, Hashable {
         case .death:     return L10n.t("تواريخ وفاة ناقصة", "Missing death dates")
         case .photos:    return L10n.t("مسجّلون بلا صورة", "Registered, no photo")
         case .living:    return L10n.t("هل ما زالوا أحياء؟", "Still alive?")
-        case .gaps:      return L10n.t("بيانات ناقصة", "Missing data")
-        case .notOpened: return L10n.t("لم يفتحوا التطبيق", "Never opened the app")
-        case .inactive:  return L10n.t("غائبون 21 يوماً", "Away 21+ days")
         }
     }
 
@@ -44,9 +41,6 @@ nonisolated enum AdminReviewTileKind: String, CaseIterable, Hashable {
         case .death:     return "moon.fill"
         case .photos:    return "person.crop.circle.badge.exclamationmark"
         case .living:    return "heart.text.square.fill"
-        case .gaps:      return "list.bullet.clipboard.fill"
-        case .notOpened: return "iphone.slash"
-        case .inactive:  return "clock.arrow.circlepath"
         }
     }
 }
@@ -55,7 +49,8 @@ nonisolated enum AdminReviewTilesLogic {
     /// ثلاثة في كل صف (اختيار المالك «ب»)
     static let columns = 3
 
-    /// المربّعات الظاهرة بترتيبها (سبعة — «المكرر والأخطاء» يضمّ مشكلات الشجرة والمتزوجات بلا زوج)
+    /// المربّعات الظاهرة بترتيبها (أربعة — «المكرر والأخطاء» يضمّ مشكلات الشجرة والمتزوجات بلا زوج؛ «بيانات ناقصة» و«لم
+    /// يفتحوا التطبيق» و«غائبون 21 يوماً» صارت فلاتر «يحتاج مراجعة» في «تصفية» القائمة نفسها — ٢٠٢٦-١١-٢٩)
     static var kinds: [AdminReviewTileKind] { AdminReviewTileKind.allCases }
 
     /// لون الرقم: بلون المربّع حين فيه أحد، ورمادي حين صفر أو قبل وصول الرقم
@@ -115,9 +110,6 @@ extension AdminReviewTileKind {
         case .death:     return DS.Color.saduFill
         case .photos:    return DS.Color.seaFill
         case .living:    return DS.Color.palmFill
-        case .gaps:      return DS.Color.navyFill
-        case .notOpened: return DS.Color.slateFill
-        case .inactive:  return DS.Color.slateFill
         }
     }
 
@@ -128,9 +120,6 @@ extension AdminReviewTileKind {
         case .death:     return DS.Color.sadu
         case .photos:    return DS.Color.sea
         case .living:    return DS.Color.palm
-        case .gaps:      return DS.Color.primary
-        case .notOpened: return DS.Color.slate
-        case .inactive:  return DS.Color.slate
         }
     }
 
@@ -140,9 +129,6 @@ extension AdminReviewTileKind {
         case .death:     return .death
         case .photos:    return .photos
         case .living:    return .living
-        case .gaps:      return .gaps
-        case .notOpened: return .notOpened
-        case .inactive:  return .inactive
         case .issues:    return nil
         }
     }

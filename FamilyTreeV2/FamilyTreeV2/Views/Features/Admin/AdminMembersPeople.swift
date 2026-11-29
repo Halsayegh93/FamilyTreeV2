@@ -22,6 +22,7 @@ enum AdminPeopleLogic {
     typealias Population = AdminMembersLanding.Population
     typealias Account = AdminMembersLanding.Account
     typealias Life = AdminMembersLanding.Life
+    typealias Review = AdminMembersLanding.Review
     typealias Tally = AdminMembersLogic.Tally
 
     /// ما تُفتح عليه الصفحة: الرجال (القائمة كما كانت) — شريحة «رجال» تُزال
@@ -38,20 +39,24 @@ enum AdminPeopleLogic {
         var lives: Set<Life>
         var branch: UUID?
         var sub: String?
+        /// «يحتاج مراجعة» (٢٠٢٦-١١-٢٩): «بيانات ناقصة» · «لم يفتحوا التطبيق» · «غائبون 21 يوماً» — اختيار متعدّد (أيّها)،
+        /// للرجال وحدهم (قوائمهم من فهرس الرجال)؛ فارغة = بلا فلتر
+        var reviews: Set<Review>
 
         init(people: Set<Population> = AdminPeopleLogic.pageDefault, accounts: Set<Account> = [], lives: Set<Life> = [],
-             branch: UUID? = nil, sub: String? = nil) {
+             branch: UUID? = nil, sub: String? = nil, reviews: Set<Review> = []) {
             self.people = people
             self.accounts = accounts.subtracting([.all])
             self.lives = lives.subtracting([.all])
             self.branch = branch
             self.sub = sub
+            self.reviews = reviews.intersection(AdminMembersLogic.filterReviews)
         }
 
         /// الروابط القديمة والهبوط: كل اختيار شريحة تُزال (`AdminMembersLogic.picks`)، و«مَن» الغائبة = {رجال}
         init(_ o: AdminMembersLogic.Opening) {
             self.init(people: o.people ?? AdminPeopleLogic.pageDefault, accounts: AdminMembersLogic.picks(o.account),
-                      lives: AdminMembersLogic.picks(o.life), branch: o.branch, sub: o.sub)
+                      lives: AdminMembersLogic.picks(o.life), branch: o.branch, sub: o.sub, reviews: o.reviews)
         }
     }
 
@@ -79,8 +84,25 @@ enum AdminPeopleLogic {
     /// بعد كل لمسة: اختيارات المجموعة المخفية تُمسح — لا شريحة تبقى بلا مجموعة تزيلها، ولا عدد يخالف القائمة
     static func normalize(_ s: inout Filters, seesOthers: Bool) {
         if !showsLife(s.people, seesOthers: seesOthers) { s.lives = [] }
-        if !showsList(s.people, seesOthers: seesOthers) { s.sub = nil }
+        if !showsList(s.people, seesOthers: seesOthers) {
+            s.sub = nil
+            s.reviews = []
+        }
     }
+
+    /// اسم خيار «يحتاج مراجعة» وشريحته
+    static func title(_ r: Review) -> String {
+        switch r {
+        case .gaps:      return L10n.t("بيانات ناقصة", "Missing data")
+        case .notOpened: return L10n.t("لم يفتحوا التطبيق", "Never opened the app")
+        case .inactive:  return L10n.t("غائبون 21 يوماً", "Away 21+ days")
+        case .living:    return L10n.t("هل ما زالوا أحياء؟", "Still alive?")
+        case .death:     return L10n.t("تواريخ وفاة ناقصة", "Missing death dates")
+        case .problems:  return L10n.t("مشكلات الشجرة", "Tree problems")
+        }
+    }
+
+    static var reviewGroupTitle: String { L10n.t("يحتاج مراجعة", "Needs review") }
 
     /// ترتيب الرجال: بالفروع بلا تصفية غير «مَن» ولا بحث (كما كان)، أبجدياً، أو الأقرب للبحث. النساء وخارج العائلة
     /// أبجدياً (أو بالأقرب) دائماً
@@ -273,6 +295,13 @@ enum AdminPeopleLogic {
                                       chooseTitle: L10n.t("اختر فرعاً", "Pick a branch"),
                                       count: s.branch == nil ? nil : result(s), ownsHeader: true,
                                       destination: branchPicker))
+                // «يحتاج مراجعة» (٢٠٢٦-١١-٢٩) — في الورقة الحالية بأقلّ تغيير حتى يُعتمد ترتيبها الجديد
+                if showsList(s.people, seesOthers: seesOthers) {
+                    groups.append(.choices("review", title: reviewGroupTitle, values: \.reviews,
+                                           options: AdminMembersLogic.filterReviews.map { r in
+                        AdminFilterOption(r, title(r), count: probe(s) { $0.reviews = [r] })
+                    }))
+                }
                 if let sub = s.sub, showsList(s.people, seesOthers: seesOthers) {
                     groups.append(.single("list", title: L10n.t("القائمة", "List"), value: \.sub, neutral: nil, options: [
                         AdminFilterOption<String?>(nil, AdminFilterText.all, count: probe(s) { $0.sub = nil }),

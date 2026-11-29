@@ -80,7 +80,7 @@ check(set.groups(F()).first?.selection == .multiple, true, "«مَن» is multi-
 check(set.allCount(set.groups(F())[0], in: F()), 9, "«الكل» in «مَن» = all three")
 let monitorSet = P.filterSet(seesOthers: false, result: { count($0, sees: false) }, branchTitle: { _ in "" },
                              subTitle: { $0 }, branchPicker: { _, _ in "picker" })
-check(monitorSet.groups(F()).map(\.id), ["account", "life", "branch"], "no women page (monitor) → no «مَن» group")
+check(monitorSet.groups(F()).map(\.id), ["account", "life", "branch", "review"], "no women page (monitor) → no «مَن» group")
 check(monitorSet.snapshot(F()).items.count, 0, "monitor: no default chip (men only, as before)")
 check(count(F(people: [.women]), sees: false), 4, "monitor: a women pick still counts men only")
 
@@ -121,12 +121,21 @@ check(rows(F(people: [], branch: a1)).first(where: { $0.population == .women })?
 
 check(set.groups(F(people: [.outside])).map(\.id), ["people", "account", "branch"],
       "{خارج العائلة} alone: «الحالة» hidden (living-only)")
-check(set.groups(F(people: [.men, .outside])).map(\.id), ["people", "account", "life", "branch"],
+check(set.groups(F(people: [.men, .outside])).map(\.id), ["people", "account", "life", "branch", "review"],
       "men with outside: «الحالة» shown")
-check(set.groups(F(people: [.men], sub: "noPush")).map(\.id), ["people", "account", "life", "branch", "list"],
+check(set.groups(F(people: [.men], sub: "noPush")).map(\.id), ["people", "account", "life", "branch", "review", "list"],
       "«القائمة» (old men link) shows while men are picked")
 check(set.groups(F(people: [.women], sub: "noPush")).map(\.id), ["people", "account", "life", "branch"],
       "«القائمة» hidden when men aren't picked")
+// «يحتاج مراجعة» (٢٠٢٦-١١-٢٩): بيانات ناقصة · لم يفتحوا · غائبون — للرجال وحدهم
+check(set.groups(F(people: [.women])).map(\.id).contains("review"), false, "«يحتاج مراجعة» hidden without men")
+var reviewWomen = F(people: [.men, .women], reviews: [.gaps])
+P.normalize(&reviewWomen, seesOthers: true)
+check(reviewWomen.reviews, [.gaps], "review filter kept while men are picked")
+var reviewNoMen = F(people: [.women], reviews: [.gaps, .inactive])
+P.normalize(&reviewNoMen, seesOthers: true)
+check(reviewNoMen.reviews, [], "review filter cleared when men aren't picked (no chip left without its group)")
+check(F(reviews: [.gaps, .living]).reviews, [.gaps], "only the three filter lists are accepted")
 var outsideOnly = F(people: [.men, .outside], lives: [.deceased])
 if let menRow = set.groups(outsideOnly)[0].rows.first {
     outsideOnly = set.applying(menRow.select, to: outsideOnly)

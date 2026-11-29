@@ -126,16 +126,29 @@ nonisolated enum AdminMembersLogic {
         var push: Push? = nil
         /// «مَن» (F5) — nil = افتراض الصفحة {رجال}، والفارغة = الثلاث
         var people: Set<AdminMembersLanding.Population>? = nil
+        /// «يحتاج مراجعة» في «تصفية» (٢٠٢٦-١١-٢٩): «بيانات ناقصة» · «لم يفتحوا التطبيق» · «غائبون 21 يوماً» فلاتر على القائمة
+        /// نفسها بدل مربّعاتها وقوائمها
+        var reviews: Set<Review> = []
 
         init(account: Account = .all, life: Life = .all, branch: UUID? = nil, sub: String? = nil, push: Push? = nil,
-             people: Set<AdminMembersLanding.Population>? = nil) {
+             people: Set<AdminMembersLanding.Population>? = nil, reviews: Set<Review> = []) {
             self.account = account
             self.life = life
             self.branch = branch
             self.sub = sub
             self.push = push
             self.people = people
+            self.reviews = reviews
         }
+    }
+
+    /// قوائم المراجعة التي صارت فلاتر في «تصفية» العائلة (لا مربّعات ولا صفحات) — الروابط القديمة إليها تفتح «العائلة» بها
+    static let filterReviews: [Review] = [.gaps, .notOpened, .inactive]
+
+    /// فتح «العائلة» على قائمة مراجعة: الثلاث فلتر (الرجال وحدهم — قوائمهم من فهرس الرجال)، وغيرها صفحتها فوق الجذر
+    static func opening(review: Review) -> Opening {
+        if filterReviews.contains(review) { return Opening(people: [.men], reviews: [review]) }
+        return review == .death ? Opening(push: .deathDates) : Opening(push: .review(review))
     }
 
     /// معاملات `init` على افتراضها — الهبوط المخزَّن يُطبَّق (المعاملات الصريحة تغلبه)
@@ -155,13 +168,13 @@ nonisolated enum AdminMembersLogic {
         switch chip {
         case "registered":
             switch sub {
-            case "inactive":                    return Opening(account: .with, life: .alive, push: .review(.inactive))
+            case "inactive":                    return opening(review: .inactive)
             case "usingApp", "noPush", "frozen": return Opening(sub: sub)
             default:                            return Opening(account: .with, life: .alive)
             }
         case "treeOnly":
             switch sub {
-            case "notSignedIn": return Opening(account: .without, life: .alive, push: .review(.notOpened))
+            case "notSignedIn": return opening(review: .notOpened)
             case "noPhone":     return Opening(sub: sub)
             default:            return Opening(account: .without, life: .alive)
             }
@@ -172,7 +185,7 @@ nonisolated enum AdminMembersLogic {
             default:                return Opening(life: .deceased)
             }
         case "verifyLiving": return Opening(push: .review(.living))
-        case "gaps":         return Opening(push: .review(.gaps))
+        case "gaps":         return opening(review: .gaps)
         case "problems":     return Opening(push: .review(.problems))
         case "all":
             return sub == "newThisWeek" ? Opening(sub: sub) : Opening()
@@ -193,10 +206,13 @@ nonisolated enum AdminMembersLogic {
     static func opening(landing: AdminMembersLanding) -> Opening {
         var o = Opening(account: landing.account ?? .all, life: landing.life ?? .all, branch: landing.branch,
                         sub: landing.sub, people: landing.population)
-        switch landing.review {
-        case .death?:  o.push = .deathDates
-        case let r?:   o.push = .review(r)
-        case nil:      break
+        if let r = landing.review {
+            let via = opening(review: r)
+            o.push = via.push
+            if !via.reviews.isEmpty {
+                o.reviews = via.reviews
+                o.people = via.people
+            }
         }
         return o
     }

@@ -13,11 +13,14 @@ typealias L = AdminReviewTilesLogic
 
 // MARK: الترتيب — مربّعات النموذج أولاً بترتيبه، ثم بقية القوائم الحقيقية
 check(L.columns, 3, "three per row (option «ب»)")
-check(L.kinds, [.issues, .death, .photos, .living, .gaps, .notOpened, .inactive],
-      "seven tiles: «المكرر والأخطاء» (merged) first, then the other real review lists")
+check(L.kinds, [.issues, .death, .living, .photos],
+      "four tiles: «المكرر والأخطاء» (merged), death dates, still alive?, no photo")
 check(Set(L.kinds), Set(AdminReviewTileKind.allCases), "every tile kind shown")
 check(AdminReviewTileKind.allCases.map(\.rawValue).contains("problems"), false, "no separate «مشكلات الشجرة» tile")
 check(AdminReviewTileKind.allCases.map(\.rawValue).contains("married"), false, "no separate «متزوجة بلا زوج» tile")
+for gone in ["gaps", "notOpened", "inactive"] {
+    check(AdminReviewTileKind.allCases.map(\.rawValue).contains(gone), false, "«\(gone)» is a filter now, not a tile")
+}
 
 // MARK: لون الرقم — رمادي للصفر وقبل الوصول
 check(L.tone(0), .grey, "zero → grey")
@@ -56,7 +59,7 @@ check(L.tone(L.mergedIssues(duplicates: 0, problems: 0, married: 0)), .grey, "al
 check(L.issuesSummary(duplicates: 3, problems: 2, married: 1), "مكرر 3 · مشكلات 2 · بلا زوج 1", "line lists what's inside")
 check(L.issuesSummary(duplicates: 0, problems: 5, married: nil), "مشكلات 5", "line: non-zero parts only")
 check(L.issuesSummary(duplicates: 0, problems: 0, married: 0), nil, "line: nothing inside → no line")
-check(L.showsFiller(tileCount: L.kinds.count), true, "7 tiles → «الباقي سليم» fills the last row")
+check(L.showsFiller(tileCount: L.kinds.count), true, "4 tiles → «الباقي سليم» fills the last row")
 
 print(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

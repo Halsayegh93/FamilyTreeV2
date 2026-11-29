@@ -58,13 +58,19 @@ check(M.opening(chip: "treeOnly", sub: "all", womenOutside: false), M.Opening(ac
 check(M.opening(chip: "deceased", sub: "all", womenOutside: false), M.Opening(life: .deceased), "deceased → «المتوفون»")
 check(M.opening(chip: "problems", sub: "all", womenOutside: false).push, .review(.problems), "problems → review list pushed")
 check(M.opening(chip: "verifyLiving", sub: "all", womenOutside: false).push, .review(.living), "verifyLiving → «هل ما زالوا أحياء؟»")
-check(M.opening(chip: "gaps", sub: "noBirth", womenOutside: false).push, .review(.gaps), "gaps → «بيانات ناقصة»")
+check(M.opening(chip: "gaps", sub: "noBirth", womenOutside: false), M.Opening(people: [.men], reviews: [.gaps]),
+      "gaps → «العائلة» filtered by «بيانات ناقصة» (no page pushed)")
 check(M.opening(chip: "treeOnly", sub: "notSignedIn", womenOutside: false),
-      M.Opening(account: .without, life: .alive, push: .review(.notOpened)),
+      M.Opening(people: [.men], reviews: [.notOpened]),
       "AdminUsageDevicesKit «ما دخلوا أبداً» → «لم يفتحوا التطبيق بعد» over «بلا حساب»")
 check(M.opening(chip: "registered", sub: "noPush", womenOutside: false), M.Opening(sub: "noPush"),
       "AdminUsageDevicesKit «دخلوا بدون جهاز» → removable «لا تصله الإشعارات» filter alone")
-check(M.opening(chip: "registered", sub: "inactive", womenOutside: false).push, .review(.inactive), "inactive → «لم يدخلوا منذ 21 يوماً»")
+check(M.opening(chip: "registered", sub: "inactive", womenOutside: false), M.Opening(people: [.men], reviews: [.inactive]),
+      "inactive → «العائلة» filtered by «غائبون 21 يوماً»")
+check(M.opening(landing: AdminMembersLanding(review: .gaps)).reviews, [.gaps], "landing «بيانات ناقصة» → filter")
+check(M.opening(landing: AdminMembersLanding(review: .gaps)).push, nil, "landing «بيانات ناقصة» → no page pushed")
+check(M.opening(landing: AdminMembersLanding(review: .problems)).push, .review(.problems), "landing problems → its page")
+check(M.opening(landing: AdminMembersLanding(review: .death)).push, .deathDates, "landing death → death dates page")
 check(M.opening(chip: "deceased", sub: "deathIncomplete", womenOutside: false).push, .deathDates,
       "deathIncomplete → the death-dates page (its one home)")
 check(M.opening(chip: "all", sub: "newThisWeek", womenOutside: false), M.Opening(sub: "newThisWeek"), "newThisWeek → filter")

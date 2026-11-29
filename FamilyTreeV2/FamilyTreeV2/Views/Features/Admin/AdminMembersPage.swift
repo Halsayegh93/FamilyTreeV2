@@ -59,6 +59,7 @@ final class AdminMembersScopeMemo {
         let version: Int
         let branch: UUID?
         let sub: String?
+        let reviews: Set<AdminMembersLanding.Review>
         let query: String
     }
 
@@ -407,12 +408,13 @@ struct AdminMembersPage: View {
         let q = trimmedQuery
         let s = filters
         guard let men = model.sections.first(where: { $0.population == .men }) else { return nil }
-        let filtered = !s.accounts.isEmpty || !s.lives.isEmpty || s.branch != nil || s.sub != nil
+        let filtered = !s.accounts.isEmpty || !s.lives.isEmpty || s.branch != nil || s.sub != nil || !s.reviews.isEmpty
         guard filtered || !q.isEmpty else { return nil }
         var parts: [String] = []
         parts += AdminMembersLanding.Account.allCases.filter(s.accounts.contains).map { P.title($0) }
         parts += AdminMembersLanding.Life.allCases.filter(s.lives.contains).map { P.title($0) }
         if let sub = s.subList { parts.append(sub.title) }
+        parts += AdminMembersLogic.filterReviews.filter(s.reviews.contains).map { P.title($0) }
         if let b = s.branch { parts.append(branchTitle(b)) }
         if !q.isEmpty { parts.append("«\(q)»") }
         return AdminReportScope(ids: Set(men.rows.map { index.entries[$0].id }), title: parts.joined(separator: " · "))
@@ -467,7 +469,7 @@ struct AdminMembersPage: View {
         let sees = seesOthers
         let searching = !trimmedQuery.isEmpty
         let sections = index.built
-            ? P.sections(scope(branch: s.branch, sub: s.sub), persons: persons, s, seesOthers: sees,
+            ? P.sections(scope(branch: s.branch, sub: s.sub, reviews: s.reviews), persons: persons, s, seesOthers: sees,
                          accountsReady: index.accountsReady)
             : []
         let set = filterSet(current: s)
@@ -477,17 +479,28 @@ struct AdminMembersPage: View {
     }
 
     /// النطاق بعد «القائمة» (للرجال) والبحث والفرع لكل فئة، وعدّها ٢×٢ — من الذاكرة إن حُسب لهذه القيم
-    private func scope(branch: UUID?, sub: String?) -> AdminPeopleLogic.Scope {
+    private func scope(branch: UUID?, sub: String?, reviews: Set<AdminMembersLanding.Review> = []) -> AdminPeopleLogic.Scope {
         let q = trimmedQuery
-        let key = AdminMembersScopeMemo.Key(version: version, branch: branch, sub: sub, query: q)
+        let key = AdminMembersScopeMemo.Key(version: version, branch: branch, sub: sub, reviews: reviews, query: q)
         return memo.value(key) {
             var men = index.rows(.all, .all)
             if let list = sub.flatMap(AdminMemberSub.init(rawValue:)) {
                 let members = Set(index.rows(list.homeChip, list))
                 men = men.filter { members.contains($0) }
             }
+            // «يحتاج مراجعة»: من في أيّ القوائم المختارة (القائمة نفسها التي كانت صفحتها — `AdminMemberReview.rows`)
+            if !reviews.isEmpty {
+                var members = Set<Int>()
+                for r in reviews {
+                    if let review = AdminMemberReview(rawValue: r.rawValue) {
+                        members.formUnion(review.rows(in: index, verified: verified.ids))
+                    }
+                }
+                men = men.filter { members.contains($0) }
+            }
             var candidates = searched(men, q)
-            if peopleBuilt {
+            // القوائم الثلاث للرجال وحدهم — النساء وخارج العائلة خارج النتيجة حين يُختار منها شيء
+            if peopleBuilt && reviews.isEmpty {
                 let offset = index.entries.count
                 candidates += searchedPeople(q).map { $0 + offset }
             }
@@ -529,7 +542,7 @@ struct AdminMembersPage: View {
     /// العدد لحالة تصفية (يشمل البحث — نفس ما يُرى) — nil قبل وصول ما يلزمه
     private func resultCount(_ s: AdminMembersFilters) -> Int? {
         guard index.built else { return nil }
-        return P.count(scope(branch: s.branch, sub: s.sub), s, seesOthers: seesOthers, ready: ready,
+        return P.count(scope(branch: s.branch, sub: s.sub, reviews: s.reviews), s, seesOthers: seesOthers, ready: ready,
                        accountsReady: index.accountsReady)
     }
 
@@ -812,8 +825,6 @@ struct AdminMembersPage: View {
         switch status {
         case .registered:
             return "\(status.title) · \(lastSeenText(e))"
-        case .treeOnly where e.gaps.contains(.noBirth):
-            return "\(status.title) · \(AdminMemberGap.noBirth.tag)"
         default:
             return status.title
         }
