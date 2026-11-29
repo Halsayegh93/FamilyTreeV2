@@ -1,4 +1,5 @@
 import SwiftUI
+import Supabase
 
 // MARK: - «التسجيل» بمربّعات صغيرة (موافقة المالك ٢٠٢٦-١١-٢٧، الوحدة R1 — boxes.png)
 //
@@ -276,12 +277,34 @@ struct SignupOriginFlow: View {
                 }
             }
         }
-        // «استكمال البيانات» (R2): المربّع نفسه بمصدر الطلب مباشرة — العائلة المحفوظة «المحمدعلي» أو من «أسماء العوائل»
-        // = من العائلة
-        .onAppear {
+        // «استكمال البيانات» (R2): المربّع نفسه بمصدر الطلب مباشرة — علامة المصدر في طلب الانضمام نفسه أولاً
+        // (`|outside_family:1` / `|family_signup:1`)، وللطلبات القديمة بلا علامة: العائلة المحفوظة «المحمدعلي» أو من
+        // «أسماء العوائل» = من العائلة — بعد جلب القائمة إن لم تكن على الجهاز (تثبيت جديد كان يفتح «من خارج العائلة»)
+        .task {
             guard ask.editing, origin == nil, let me = authVM.currentUser else { return }
-            origin = SignupOriginRules.originOfSaved(familyName: me.familyName, catalog: Array(FamilyNameCatalog.known))
+            let saved = await Self.savedOrigin(for: me)
+            if origin == nil { origin = saved }
         }
+    }
+
+    static func savedOrigin(for me: FamilyMember) async -> SignupOriginRules.Origin {
+        nonisolated struct Row: Decodable { let details: String? }
+        let client = SupabaseConfig.client
+        // صاحب الطلب بمعرّف ملفه أو حساب دخوله (الحساب المنقول)
+        var ids = [me.id.uuidString]
+        if let authId = client.auth.currentUser?.id, authId != me.id { ids.append(authId.uuidString) }
+        let rows: [Row]? = try? await client
+            .adminRequestsSelect("details", push: .init(types: [RequestType.joinRequest.rawValue, RequestType.linkRequest.rawValue],
+                                                        requesterIds: ids, limit: 1))
+            .in("requester_id", values: ids)
+            .in("request_type", values: [RequestType.joinRequest.rawValue, RequestType.linkRequest.rawValue])
+            .order("created_at", ascending: false)
+            .limit(1)
+            .execute()
+            .value
+        if let explicit = SignupOriginRules.originOfRequest(details: rows?.first?.details) { return explicit }
+        if FamilyNameCatalog.known.isEmpty { await FamilyNamesViewModel().fetch() }
+        return SignupOriginRules.originOfSaved(familyName: me.familyName, catalog: Array(FamilyNameCatalog.known))
     }
 
     /// إلى الأمام (الخيار ← البيانات) أو الرجوع: الاتجاه أولاً بلا حركة، ثم التبديل في الدورة التالية

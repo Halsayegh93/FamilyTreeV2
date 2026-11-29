@@ -133,13 +133,14 @@ struct AdminRequestPanelSummary: View {
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
             AdminRequestSummaryBody(model: model)
             if let notice { noticeLine(notice) }
-            if !decisions.isEmpty { buttons }
-            else if let quietLine {
+            // سطر بلا أزرار، أو فوق «رفض» حين تكون القيمة محجوبة عن دورك
+            if let quietLine {
                 Text(quietLine)
                     .dsFont(.subtitle)
                     .foregroundColor(DS.Color.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if !decisions.isEmpty { buttons }
             if let onExpand {
                 Button(action: onExpand) {
                     HStack(spacing: DS.Spacing.xs) {

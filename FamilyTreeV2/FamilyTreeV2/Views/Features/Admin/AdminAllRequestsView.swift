@@ -1651,8 +1651,8 @@ struct AdminAllRequestsView: View {
         }
         let tab = allItemTab(e.item)
         // بالمسار: الموافقة بالسحب = «تنفيذ» للمختص والطلب معتمد، والرفض من مربّع التفاصيل (بسبب يصل للعضو)
-        let allowsApprove = e.flow.map { adminRequestVM.canExecuteApproval($0) && authVM.adminCanEdit(.inbox) }
-            ?? canApprove(tab)
+        let allowsApprove = !approvalValueHidden(e.item)
+            && (e.flow.map { adminRequestVM.canExecuteApproval($0) && authVM.adminCanEdit(.inbox) } ?? canApprove(tab))
         let allowsReject = e.flow == nil && canReject(tab)
         var list: [RowAction] = []
         if allowsApprove {
@@ -2332,7 +2332,7 @@ struct AdminAllRequestsView: View {
     /// المشرف البلاغات، المالك/المدير الكل)
     private func idsInRoleScope(approving: Bool) -> Set<UUID> {
         Set(sortedAllItems
-            .filter { approving ? canApprove(allItemTab($0)) : canReject(allItemTab($0)) }
+            .filter { approving ? (canApprove(allItemTab($0)) && !approvalValueHidden($0)) : canReject(allItemTab($0)) }
             .compactMap(selectableId))
     }
 
@@ -2991,7 +2991,7 @@ struct AdminAllRequestsView: View {
             busyId: busyId,
             locked: boxPhase != .idle,
             notice: boxNotice,
-            quietLine: decisions.isEmpty ? acts.quiet : nil,
+            quietLine: (decisions.isEmpty || approvalValueHidden(detail)) ? acts.quiet : nil,
             onExpand: { boxSetExpanded(true) }))
     }
 
@@ -3343,7 +3343,7 @@ struct AdminAllRequestsView: View {
 
     /// زرّ المعاينة: القرار المباشر وحده (الموافقة بلا مسار، أو «تنفيذ» للمختص) — يرجع للطلب ثم يمرّ بالقرار نفسه
     private func boxPlacePrimary(_ detail: RequestDetail) -> TreePlacePrimary? {
-        guard authVM.adminCanEdit(.inbox), !boxViewOnly else { return nil }
+        guard authVM.adminCanEdit(.inbox), !boxViewOnly, !approvalValueHidden(detail) else { return nil }
         if let flow = liveFlow(detail) {
             guard ApprovalDecisionRoles(adminRequestVM, snapshot: flow).primary == .execute else { return nil }
             return TreePlacePrimary(title: L10n.t("تنفيذ", "Carry out"), icon: "checkmark.circle.fill") {
@@ -3386,8 +3386,34 @@ struct AdminAllRequestsView: View {
                                        quietLine: acts.quiet)
     }
 
-    /// القرارات بحسب الدور والمرحلة (spec C.3 البند ٨) — بنفس الصلاحيات (`canApprove`/`canReject` × «يعدّل»، قواعد المسار)
+    /// القيمة الجديدة محجوبة عن دورك (المراقب والمشرف: الرقم والميلاد — `admin_requests_masked`) فلا «موافقة»
+    /// ولا «تنفيذ»: القرار للمالك أو المدير، والرفض يبقى لمن يملكه
+    private func approvalValueHidden(_ detail: RequestDetail) -> Bool {
+        switch detail {
+        case .phone: return AdminRequestViewModel.approvalValueHidden(type: RequestType.phoneChange.rawValue, action: nil)
+        case .treeEdit(let r, let action):
+            return AdminRequestViewModel.approvalValueHidden(r)
+                || AdminRequestViewModel.approvalValueHidden(type: RequestType.treeEdit.rawValue, action: action)
+        default: return false
+        }
+    }
+
+    private func approvalValueHidden(_ item: AllItem) -> Bool {
+        approvalValueHidden(requestDetail(for: item))
+    }
+
+    /// القرارات بحسب الدور والمرحلة — وبلا موافقة/تنفيذ حين تكون القيمة محجوبة عن دورك
     private func boxActions(_ detail: RequestDetail, flow: ApprovalSnapshot?) -> BoxActions {
+        var out = boxActionsCore(detail, flow: flow)
+        guard approvalValueHidden(detail), authVM.adminCanEdit(.inbox), !boxViewOnly else { return out }
+        out.decisions.removeAll { $0.id == "approve" || $0.id == "execute" }
+        out.extras.removeAll { $0.id == "executeNow" }
+        out.quiet = AdminRequestViewModel.hiddenValueMessage
+        return out
+    }
+
+    /// القرارات بحسب الدور والمرحلة (spec C.3 البند ٨) — بنفس الصلاحيات (`canApprove`/`canReject` × «يعدّل»، قواعد المسار)
+    private func boxActionsCore(_ detail: RequestDetail, flow: ApprovalSnapshot?) -> BoxActions {
         var out = BoxActions()
         guard authVM.adminCanEdit(.inbox), !boxViewOnly else {
             out.quiet = boxViewOnly ? L10n.t("للاطلاع — قُبل هذا الطلب وينتظر المراجعة.",

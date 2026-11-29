@@ -793,7 +793,7 @@ final class AdminRequesterStatsStore: ObservableObject {
         loading.insert(requestId)
         defer { loading.remove(requestId) }
         do {
-            let mine: [AdminRequest] = try await supabase.adminRequestsSelect(Self.columns)
+            let mine: [AdminRequest] = try await supabase.adminRequestsSelect(Self.columns, push: .init(requesterIds: [requesterId.uuidString], limit: 500))
                 .eq("requester_id", value: requesterId.uuidString)
                 .order("created_at", ascending: false)
                 .limit(500)
@@ -812,7 +812,7 @@ final class AdminRequesterStatsStore: ObservableObject {
             stats[requesterId] = s
             var about: [AdminRequest] = []
             if let memberId, memberId != requesterId {
-                about = try await supabase.adminRequestsSelect(Self.columns)
+                about = try await supabase.adminRequestsSelect(Self.columns, push: .init(memberIds: [memberId], limit: 20))
                     .eq("member_id", value: memberId.uuidString)
                     .order("created_at", ascending: false)
                     .limit(20)

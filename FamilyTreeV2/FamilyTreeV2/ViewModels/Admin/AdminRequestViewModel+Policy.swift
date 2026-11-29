@@ -178,7 +178,7 @@ extension AdminRequestViewModel {
         }
         do {
             let rows: [LossyAdminRequest] = try await supabase
-                .adminRequestsSelect("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)", push: .init(status: AdminRequestsPush.pending, types: types))
                 .in("request_type", values: types)
                 .eq("status", value: ApprovalStatus.pending.rawValue)
                 .order("created_at", ascending: true)

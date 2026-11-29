@@ -76,6 +76,12 @@ nonisolated enum AdminReviewHubLogic {
     static let treeAndData: [List] = [.problems, .living, .death, .gaps]
     static let accounts: [List] = [.notOpened, .inactive, .photos]
 
+    /// «بيانات ناقصة» · «لم يفتحوا التطبيق» · «غائبون 21 يوماً» صارت فلاتر في «تصفية» العائلة (٢٠٢٦-١١-٢٩،
+    /// `AdminMembersLogic.filterReviews`) — لا صفوف لها في الصفحة، والروابط إليها تفتح «العائلة» بالفلتر
+    static let filterLists: Set<List> = [.gaps, .notOpened, .inactive]
+    static let pageTreeAndData: [List] = treeAndData.filter { !filterLists.contains($0) }
+    static let pageAccounts: [List] = accounts.filter { !filterLists.contains($0) }
+
     /// شكل الرقم في طرف الصفّ
     struct Look: Equatable {
         /// «41»، «2,177»، «0» أو «—»
@@ -251,11 +257,11 @@ struct AdminReviewHubPage: View {
                                           message: L10n.t("تحقّق من اتصالك وحاول مرة أخرى", "Check your connection and try again"),
                                           retry: { Task { await reload(force: true) } }))
             } else {
-                AnyView(section(L10n.t("الشجرة والبيانات", "Tree and data"), AdminReviewHubLogic.treeAndData))
-                // «مسجّلون بلا صورة» قائمة سابعة في «الحسابات» (F4، V13) ← `AdminPhotoNudgePage`
-                AnyView(section(L10n.t("الحسابات", "Accounts"), AdminReviewHubLogic.accounts))
-                if counts.count == AdminReviewHubLogic.List.allCases.count,
-                   AdminReviewHubLogic.isAllClear(counts) {
+                AnyView(section(L10n.t("الشجرة والبيانات", "Tree and data"), AdminReviewHubLogic.pageTreeAndData))
+                // «مسجّلون بلا صورة» في «الحسابات» (F4، V13) ← `AdminPhotoNudgePage`
+                AnyView(section(L10n.t("الحسابات", "Accounts"), AdminReviewHubLogic.pageAccounts))
+                let shown = AdminReviewHubLogic.pageTreeAndData + AdminReviewHubLogic.pageAccounts
+                if shown.allSatisfy({ counts[$0] == 0 }) {
                     Text(L10n.t("كل القوائم فارغة الآن — لا شيء ينتظرك.", "Every list is empty right now — nothing is waiting for you."))
                         .dsFont(.subtitle)
                         .foregroundColor(DS.Color.textTertiary)

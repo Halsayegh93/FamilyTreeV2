@@ -265,7 +265,8 @@ struct AdminAnalyticsView: View {
         case .deathDates:
             push(.family) { AnyView(DeathDatesCampaignPage()) }
         case .missingData:
-            push(.family) { AnyView(AdminReviewListPage(review: .gaps, branchSet: nil)) }
+            // «بيانات ناقصة» فلتر في «العائلة» منذ ٢٠٢٦-١١-٢٩ (لا صفحة مستقلة) — الهبوط يفتح القائمة به
+            push(.family) { AnyView(AdminMembersPage(landing: AdminMembersLanding(review: .gaps))) }
         }
     }
 

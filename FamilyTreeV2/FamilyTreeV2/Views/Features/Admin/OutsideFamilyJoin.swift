@@ -25,7 +25,7 @@ final class OutsideJoinStore: ObservableObject {
         lastFetch = Date()
         do {
             let rows: [Row] = try await SupabaseConfig.client
-                .adminRequestsSelect("member_id")
+                .adminRequestsSelect("member_id", push: .init(status: AdminRequestsPush.pending, types: [RequestType.linkRequest.rawValue, RequestType.joinRequest.rawValue]))
                 .in("request_type", values: [RequestType.linkRequest.rawValue, RequestType.joinRequest.rawValue])
                 .eq("status", value: ApprovalStatus.pending.rawValue)
                 .like("details", pattern: "%\(SignupOriginRules.outsideMarker)%")

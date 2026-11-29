@@ -20,7 +20,7 @@ final class PostReviewStore: ObservableObject {
 
     func refresh() async {
         do {
-            let rows: [AdminRequest] = try await supabase.adminRequestsSelect("*, member:members_masked!member_id(*)")
+            let rows: [AdminRequest] = try await supabase.adminRequestsSelect("*, member:members_masked!member_id(*)", push: .init(status: ["approved"]))
                 .eq("status", value: "approved")
                 .eq("review_status", value: "pending")
                 .order("replied_at", ascending: false)

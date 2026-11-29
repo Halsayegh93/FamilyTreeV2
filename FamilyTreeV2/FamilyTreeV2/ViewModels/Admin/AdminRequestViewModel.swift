@@ -301,6 +301,31 @@ class AdminRequestViewModel: ObservableObject {
         return decisionMessage(forKey: pg?.hint ?? pg?.message ?? "", serverMessage: pg?.message)
     }
 
+    /// المراقب والمشرف يقرآن الطلب محجوباً (`admin_requests_masked`): الرقم الجديد في «تغيير الرقم» والرقم/الميلاد في
+    /// «تعديل رقم» و«تعديل ميلاد» (وميلاد شجرة النساء) — لا يوافقان على قيمة لا يريانها؛ القرار للمالك أو المدير
+    nonisolated static func approvalValueHidden(type: String, action: TreeEditAction?, womenKind: String? = nil) -> Bool {
+        guard AdminRequestsRead.masked else { return false }
+        if type == RequestType.phoneChange.rawValue { return true }
+        guard type == RequestType.treeEdit.rawValue else { return false }
+        return action == .editPhone || action == .editBirth || womenKind == "edit_birth"
+    }
+
+    nonisolated static func approvalValueHidden(_ request: AdminRequest) -> Bool {
+        let p = request.treeEditPayload
+        return approvalValueHidden(type: request.requestType, action: p?.resolvedAction, womenKind: p?.women?.kind)
+    }
+
+    static var hiddenValueMessage: String {
+        L10n.t("القيمة محجوبة — القرار للمالك أو المدير", "The value is hidden — the owner or an admin decides")
+    }
+
+    /// رسالة السيرفر إن كانت جملة عربية (لا رمز تقني مثل `not_allowed` أو نص Postgres الإنجليزي)
+    static func arabicServerMessage(_ message: String?) -> String? {
+        guard let text = message?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+              text.range(of: "\\p{Arabic}", options: .regularExpression) != nil else { return nil }
+        return text
+    }
+
     private static func decisionMessage(forKey key: String, serverMessage: String? = nil) -> String {
         switch key {
         case "already_handled", "request_not_found":
@@ -337,6 +362,13 @@ class AdminRequestViewModel: ObservableObject {
         case "bad_action":
             return L10n.t("إجراء غير معروف — حدّث التطبيق وحاول مرة أخرى.", "Unknown action — update the app and try again.")
         default:
+            // حرّاس السيرفر الأحدث يكتبون السبب بالعربية (protected_target · restricted_not_self · not_self_request
+            // · not_same_tree / birth_mismatch / deceased_mismatch (عقدة شجرة النساء) · owner_protected · staff_member
+            // · remove_has_login · category_locked · already_linked · has_father · account_frozen …) —
+            // نعرضه كما هو بدل «حاول مرة أخرى» المضلِّل (فالمحاولة لن تنجح)
+            if let serverMessage = Self.arabicServerMessage(serverMessage) {
+                return serverMessage
+            }
             return L10n.t("تعذّر تنفيذ القرار — لم يُطبَّق شيء. حاول مرة أخرى.",
                           "Couldn't complete the decision — nothing was applied. Please try again.")
         }
@@ -564,7 +596,7 @@ class AdminRequestViewModel: ObservableObject {
             // تُجلب دائماً وتبقى إذا كان المفتاح شغّالاً أو الصف نفسه يحمل مرحلة من السيرفر (لا يعتمد على المفتاح
             // المحلي وحده — بلاغ المالك ٢٠٢٦-١٠-١٥)؛ مطفأ وبلا مرحلة = «طلباتي» كما كانت
             let requests: [AdminRequest] = try await supabase
-                .adminRequestsSelect("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)", push: .init(status: AdminRequestsPush.pending, types: Self.myTrackedRequestTypes + Self.myApprovalExtraTypes, requesterIds: [uid.uuidString]))
                 .eq("requester_id", value: uid.uuidString)
                 .eq("status", value: ApprovalStatus.pending.rawValue)
                 .in("request_type", values: Self.myTrackedRequestTypes + Self.myApprovalExtraTypes)
@@ -672,7 +704,7 @@ class AdminRequestViewModel: ObservableObject {
         throttler.didFetch(key: "contactMessages")
         do {
             let requests: [AdminRequest] = try await supabase
-                .adminRequestsSelect("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)", push: .init(types: ["contact_message"], limit: 200))
                 .eq("request_type", value: "contact_message")
                 .order("created_at", ascending: false)
                 .limit(200)
@@ -728,7 +760,7 @@ class AdminRequestViewModel: ObservableObject {
         throttler.didFetch(key: "treeEdit")
         do {
             let requests: [AdminRequest] = try await supabase
-                .adminRequestsSelect("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)", push: .init(status: AdminRequestsPush.pending, types: [RequestType.treeEdit.rawValue]))
                 .eq("request_type", value: RequestType.treeEdit.rawValue)
                 .eq("status", value: ApprovalStatus.pending.rawValue)
                 .order("created_at", ascending: false)
@@ -746,6 +778,10 @@ class AdminRequestViewModel: ObservableObject {
         guard canModerate else { Log.warning("قبول طلب التعديل مرفوض: لا صلاحية"); return }
         // طلبك أنت يعالجه غيرك (إلا المالك) — السيرفر يرفضه أيضاً (own_request)
         guard !isOwnRequest(requesterId: request.requesterId, memberId: request.memberId) else { return }
+        guard !Self.approvalValueHidden(request) else {
+            errorMessage = Self.hiddenValueMessage
+            return
+        }
         let payload = request.treeEditPayload
 
         optimisticRemove(from: &treeEditRequests, id: request.id, apiWork: { [weak self] in
@@ -778,7 +814,7 @@ class AdminRequestViewModel: ObservableObject {
         let content = authVM?.canModerateContent == true
         do {
             let rows: [AdminRequest] = try await supabase
-                .adminRequestsSelect("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)", push: .init(ids: [requestId], status: AdminRequestsPush.pending))
                 .eq("id", value: requestId.uuidString)
                 .eq("status", value: ApprovalStatus.pending.rawValue)
                 .limit(1)
@@ -948,7 +984,7 @@ class AdminRequestViewModel: ObservableObject {
         throttler.didFetch(key: "deceased")
         do {
             let requests: [AdminRequest] = try await supabase
-                .adminRequestsSelect("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)", push: .init(status: AdminRequestsPush.pending, types: [RequestType.deceasedReport.rawValue]))
                 .eq("request_type", value: RequestType.deceasedReport.rawValue)
                 .eq("status", value: ApprovalStatus.pending.rawValue)
                 .execute()
@@ -996,7 +1032,7 @@ class AdminRequestViewModel: ObservableObject {
         throttler.didFetch(key: "childAdd")
         do {
             let requests: [AdminRequest] = try await supabase
-                .adminRequestsSelect("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)", push: .init(status: AdminRequestsPush.pending, types: [RequestType.childAdd.rawValue]))
                 .eq("request_type", value: RequestType.childAdd.rawValue)
                 .eq("status", value: ApprovalStatus.pending.rawValue)
                 .execute()
@@ -1457,7 +1493,7 @@ class AdminRequestViewModel: ObservableObject {
 
         do {
             let requests: [AdminRequest] = try await supabase
-                .adminRequestsSelect("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)", push: .init(status: AdminRequestsPush.pending, types: [RequestType.nameChange.rawValue, RequestType.familyChange.rawValue]))
                 // «أسماء» تشمل طلبات تغيير العائلة
                 .in("request_type", values: [RequestType.nameChange.rawValue, RequestType.familyChange.rawValue])
                 .eq("status", value: ApprovalStatus.pending.rawValue)
@@ -1529,7 +1565,7 @@ class AdminRequestViewModel: ObservableObject {
 
         do {
             let requests: [PhoneChangeRequest] = try await supabase
-                .adminRequestsSelect("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)", push: .init(status: AdminRequestsPush.pending, types: [RequestType.phoneChange.rawValue]))
                 .eq("request_type", value: RequestType.phoneChange.rawValue)
                 .eq("status", value: ApprovalStatus.pending.rawValue)
                 .order("created_at", ascending: false)
@@ -1543,7 +1579,16 @@ class AdminRequestViewModel: ObservableObject {
     }
 
     func approvePhoneChangeRequest(request: PhoneChangeRequest) async {
-        guard canModerate, let rawPhone = request.newValue, !rawPhone.isEmpty else { return }
+        guard canModerate else { return }
+        // المراقب/المشرف: الرقم الجديد محجوب عنهما — كان يتوقّف هنا بصمت (القيمة فارغة)
+        guard !Self.approvalValueHidden(type: RequestType.phoneChange.rawValue, action: nil) else {
+            errorMessage = Self.hiddenValueMessage
+            return
+        }
+        guard let rawPhone = request.newValue, !rawPhone.isEmpty else {
+            errorMessage = Self.decisionMessage(forKey: "bad_payload")
+            return
+        }
         guard !isOwnRequest(requesterId: request.requesterId, memberId: request.memberId) else { return }
         guard let newPhone = KuwaitPhone.normalizeForStorageFromInput(rawPhone) else { return }
         // التحقق من تكرار الرقم قبل الموافقة (السيرفر يفحص أيضاً — phone_in_use — ويشمل الأرقام المخفية)
@@ -1704,7 +1749,9 @@ class AdminRequestViewModel: ObservableObject {
         } catch {
             Log.error("فشل تفعيل الحساب: \(error.localizedDescription)")
             if handleGuardianRefusal(error, minorId: memberId, treeMemberId: memberId) { return false }
-            errorMessage = L10n.t("تعذّر تفعيل الحساب. حاول مرة أخرى.", "Couldn't activate the account. Try again.")
+            // رفض حارس السيرفر (مثل approval_needs_manager) بسببه العربي بدل «حاول مرة أخرى»
+            errorMessage = Self.arabicServerMessage((error as? PostgrestError)?.message)
+                ?? L10n.t("تعذّر تفعيل الحساب. حاول مرة أخرى.", "Couldn't activate the account. Try again.")
             return false
         }
     }
@@ -1869,7 +1916,7 @@ class AdminRequestViewModel: ObservableObject {
         nonisolated struct Row: Decodable { let id: UUID; let details: String? }
         do {
             let rows: [Row] = try await supabase
-                .adminRequestsSelect("id, details")
+                .adminRequestsSelect("id, details", push: .init(status: AdminRequestsPush.pending, types: [RequestType.linkRequest.rawValue, RequestType.joinRequest.rawValue], memberIds: [memberId], limit: 1))
                 .eq("member_id", value: memberId.uuidString)
                 .in("request_type", values: [RequestType.linkRequest.rawValue, RequestType.joinRequest.rawValue])
                 .eq("status", value: ApprovalStatus.pending.rawValue)
@@ -2079,7 +2126,7 @@ class AdminRequestViewModel: ObservableObject {
                 let details: String?
             }
             let results: [LinkAdminRequest] = try await supabase
-                .adminRequestsSelect("details")
+                .adminRequestsSelect("details", push: .init(status: AdminRequestsPush.pending, types: [RequestType.linkRequest.rawValue], memberIds: [memberId]))
                 .eq("member_id", value: memberId.uuidString)
                 .eq("request_type", value: RequestType.linkRequest.rawValue)
                 .eq("status", value: ApprovalStatus.pending.rawValue)
@@ -2264,7 +2311,7 @@ class AdminRequestViewModel: ObservableObject {
             // تبويب «البلاغات» يجمع بلاغات الأخبار + بلاغات المحتوى العام (Apple UGC):
             // التعليقات/الأرشيف/المشاريع/الديوانيات/تفاصيل العضو تُدرَج بـ content_report.
             let requests: [AdminRequest] = try await supabase
-                .adminRequestsSelect("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)", push: .init(status: AdminRequestsPush.pending, types: [RequestType.newsReport.rawValue, RequestType.contentReport.rawValue]))
                 .in("request_type", values: [
                     RequestType.newsReport.rawValue,
                     RequestType.contentReport.rawValue
@@ -2392,7 +2439,7 @@ class AdminRequestViewModel: ObservableObject {
 
         do {
             let requests: [AdminRequest] = try await supabase
-                .adminRequestsSelect("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)", push: .init(status: AdminRequestsPush.pending, types: [RequestType.photoSuggestion.rawValue]))
                 .eq("request_type", value: RequestType.photoSuggestion.rawValue)
                 .eq("status", value: ApprovalStatus.pending.rawValue)
                 .order("created_at", ascending: false)

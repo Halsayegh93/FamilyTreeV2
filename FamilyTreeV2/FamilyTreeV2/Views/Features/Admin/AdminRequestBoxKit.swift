@@ -768,7 +768,8 @@ struct AdminRequestDecisionBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.sm) {
             if let notice { noticeLine(notice) }
-            if let quietLine, buttons.isEmpty, more.isEmpty {
+            // سطر بلا أزرار، أو بجانب «رفض» حين تكون القيمة محجوبة عن دورك (`approvalValueHidden`)
+            if let quietLine {
                 HStack(alignment: .top, spacing: DS.Spacing.xsm) {
                     Image(systemName: "eye")
                         .dsGlyph(DS.Glyph.md)

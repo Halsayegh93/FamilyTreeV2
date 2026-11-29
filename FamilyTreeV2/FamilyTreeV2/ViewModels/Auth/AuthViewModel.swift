@@ -563,7 +563,7 @@ class AuthViewModel: ObservableObject {
         }
         struct RequestRow: Decodable { let id: UUID }
         let rows: [RequestRow] = (try? await supabase
-            .adminRequestsSelect("id")
+            .adminRequestsSelect("id", push: .init(status: AdminRequestsPush.pending, types: [RequestType.linkRequest.rawValue, RequestType.joinRequest.rawValue], requesterIds: requesters))
             .in("requester_id", values: requesters)
             .in("request_type", values: [RequestType.linkRequest.rawValue, RequestType.joinRequest.rawValue])
             .eq("status", value: ApprovalStatus.pending.rawValue)
@@ -596,7 +596,7 @@ class AuthViewModel: ObservableObject {
         struct RequestRow: Decodable { let id: UUID }
         do {
             let existing: [RequestRow] = try await supabase
-                .adminRequestsSelect("id")
+                .adminRequestsSelect("id", push: .init(status: AdminRequestsPush.pending, types: [RequestType.linkRequest.rawValue, RequestType.joinRequest.rawValue], requesterIds: [profileId.uuidString]))
                 .eq("requester_id", value: profileId.uuidString)
                 .in("request_type", values: [RequestType.linkRequest.rawValue, RequestType.joinRequest.rawValue])
                 .eq("status", value: ApprovalStatus.pending.rawValue)
@@ -1466,6 +1466,8 @@ class AuthViewModel: ObservableObject {
         CacheManager.shared.clearAll()
         SharedSessionStore.clear()
         RealtimeManager.shared.unsubscribe()
+        // «متزوجة بلا زوج مربوط» تبدأ منطوية للمستخدم التالي (مثل الأندرويد e82763d)
+        AdminMarriedFold.isOpen = false
         lastAuthPhone = ""
         lastAuthDialingCode = ""
         bannedPhones = []

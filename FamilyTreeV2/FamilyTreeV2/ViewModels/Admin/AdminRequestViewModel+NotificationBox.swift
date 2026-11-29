@@ -12,7 +12,7 @@ extension AdminRequestViewModel {
     func fetchRequest(id: UUID) async -> AdminRequest? {
         do {
             let rows: [AdminRequest] = try await supabase
-                .adminRequestsSelect("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)", push: .init(ids: [id]))
                 .eq("id", value: id.uuidString)
                 .limit(1)
                 .execute()
@@ -45,7 +45,7 @@ extension AdminRequestViewModel {
 
     /// يظهر «موافقة» في المربّع — نفس صلاحيات `approveFromPush`
     func canApproveFromBox(_ request: AdminRequest) -> Bool {
-        guard boxAllowed(request) else { return false }
+        guard boxAllowed(request), !Self.approvalValueHidden(request) else { return false }
         return isContentType(request) ? (authVM?.canModerateContent ?? false)
                                       : (authVM?.canApproveTreeRequests ?? false)
     }

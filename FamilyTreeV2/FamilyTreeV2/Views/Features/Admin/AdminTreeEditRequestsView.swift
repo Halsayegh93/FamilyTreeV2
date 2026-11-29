@@ -300,7 +300,9 @@ struct AdminTreeEditRequestsView: View {
         let targetName = memberVM.treeEditTargetName(payload) ?? request.member?.displayFullName ?? "—"
         // «مسار الموافقات» شغّال: شارة المرحلة وزرّ المسار بدل «موافقة / رفض»
         let flow = adminRequestVM.approvalSnapshot(for: request)
-        let showApprove = flow == nil && canApprove(action)
+        // الرقم/الميلاد محجوب عن المراقب والمشرف — بلا «موافقة»، والسطر يقول لمن القرار
+        let valueHidden = AdminRequestViewModel.approvalValueHidden(request)
+        let showApprove = flow == nil && canApprove(action) && !valueHidden
         let showReject = flow == nil && authVM.canRejectRequests
         // مقدّم الطلب هو العضو نفسه (مقارنة كمعرّفات) → اسمه في العنوان مرة واحدة فقط (طلب المالك ٢٠٢٦-١٠-٠٧)
         let targetId = payload?.targetMemberId.flatMap { UUID(uuidString: $0) } ?? request.memberId
@@ -397,6 +399,12 @@ struct AdminTreeEditRequestsView: View {
 
             // القرار — نفس الصلاحيات تماماً، بالزرّ الواحد (الموافقة بتعبئة القسم، الرفض أحمر)
             // أزرار الطلبات على التصميم الجديد (٢٠٢٦-١١-١١): الموافقة حبّة كحلية، والرفض دائرة حمراء (المقاس المدمج)
+            if valueHidden && flow == nil && canApprove(action) {
+                Text(AdminRequestViewModel.hiddenValueMessage)
+                    .dsFont(.subtitle)
+                    .foregroundColor(DS.Color.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if showApprove || showReject {
                 DSDecisionRow(items: {
                     var items: [DSDecisionItem] = []
@@ -467,6 +475,7 @@ struct AdminTreeEditRequestsView: View {
                     let live = adminRequestVM.liveApprovalSnapshot(requestId: flow.requestId) ?? flow
                     let executes = live.stage == .execute && !adminRequestVM.isOwnApprovalRequest(live)
                         && !adminRequestVM.isApprovalDecisionLocked(live) && adminRequestVM.canActAsApprovalSpecialist(live)
+                        && !AdminRequestViewModel.approvalValueHidden(request)
                     AnyView(TreePlaceSection(place: place, index: 2, men: memberVM.allMembers,
                                              primary: executes ? TreePlacePrimary(title: L10n.t("تنفيذ", "Carry out"),
                                                                                   icon: "checkmark.circle.fill") {

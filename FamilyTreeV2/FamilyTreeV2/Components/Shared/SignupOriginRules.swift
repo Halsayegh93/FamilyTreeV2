@@ -138,6 +138,14 @@ enum SignupOriginRules {
         (details ?? "").contains(outsideMarker)
     }
 
+    /// المصدر المكتوب صراحةً في تفاصيل طلب الانضمام (التطبيقان يكتبان العلامتين) — nil للطلبات القديمة بلا علامة
+    static func originOfRequest(details: String?) -> Origin? {
+        let d = details ?? ""
+        if d.contains(outsideMarker) { return .outside }
+        if d.contains(familyMarker) { return .family }
+        return nil
+    }
+
     // MARK: مربّع «استكمال التسجيل» (بعد قبول الانضمام)
 
     /// «هل الأم من العائلة؟»: نعم ← اسم الوالدة في المربّع نفسه · لا ← «هل أحد أفراد أسرتك من العائلة؟» (٢٠٢٦-١١-٢٨)

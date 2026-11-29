@@ -868,13 +868,13 @@ struct NotificationsCenterView: View {
                                         isUnread: Bool, isSelected: Bool) -> AnyView {
         let changes = rowChanges(item)
         let body = richBodyView(
-            item.body,
+            item.displayBody,
             font: DS.Font.role(.subtitle),
             color: isUnread ? DS.Color.textSecondary : DS.Color.textTertiary,
             lineLimit: 1
         )
         return AnyView(NotificationRowContent(
-            title: item.title,
+            title: item.displayTitle,
             sender: senderInfo(item, iconInfo: iconInfo),
             time: relativeTime(item.createdDate),
             unread: isUnread,
@@ -1340,7 +1340,7 @@ struct NotificationsCenterView: View {
                   let creatorId = notification.createdBy else { return nil }
             return memberVM.member(byId: creatorId)
         }()
-        let bodyText = bodyWithoutCreatorPrefix(notification.body, creator: actualCreator)
+        let bodyText = bodyWithoutCreatorPrefix(notification.displayBody, creator: actualCreator)
         guard !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         // الإعلانات الإدارية بخط أكبر — الرسالة نفسها هي محتوى الإشعار
         let isBroadcast = (notification.kind == "admin" || notification.kind == "admin_broadcast")
