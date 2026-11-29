@@ -276,11 +276,11 @@ struct SignupOriginFlow: View {
                 }
             }
         }
-        // «استكمال البيانات» (R2): المربّع نفسه بمصدر الطلب مباشرة — العائلة المحفوظة «المحمدعلي» = من العائلة
+        // «استكمال البيانات» (R2): المربّع نفسه بمصدر الطلب مباشرة — العائلة المحفوظة «المحمدعلي» أو من «أسماء العوائل»
+        // = من العائلة
         .onAppear {
             guard ask.editing, origin == nil, let me = authVM.currentUser else { return }
-            let fam = (me.familyName ?? "").trimmingCharacters(in: .whitespaces)
-            origin = fam.isEmpty || fam == SignupOriginRules.familyName ? .family : .outside
+            origin = SignupOriginRules.originOfSaved(familyName: me.familyName, catalog: Array(FamilyNameCatalog.known))
         }
     }
 
@@ -339,6 +339,8 @@ struct SignupDraft {
     var didPrefill = false
     var fullName = ""
     var familyName = ""
+    /// «العائلة» المختارة من القائمة (من العائلة) — منفصلة عن المكتوبة (من خارج العائلة) فلا تنتقل بين المصدرين
+    var chosenFamily = SignupOriginRules.familyName
     var birthDate: Date = Calendar.current.date(byAdding: .year, value: -20, to: Date()) ?? Date()
     var birthDateChosen = false
     /// مطلوب بلا اختيار مسبق (مثل التسجيل السابق)
@@ -360,6 +362,8 @@ struct SignupFormBox: View {
     /// الخطأ تحت الحقل يظهر بعد أن يتوقّف العضو عن الكتابة (لا مع كل حرف)
     @State private var nameSettled = true
     @State private var familySettled = true
+    /// «أسماء العوائل» لقائمة «العائلة» (من العائلة) — الجدول نفسه الذي يقرؤه «تعديل الملف»
+    @StateObject private var familyNamesVM = FamilyNamesViewModel()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private typealias R = SignupOriginRules
@@ -368,8 +372,13 @@ struct SignupFormBox: View {
         guard draft.birthDateChosen else { return nil }
         return Calendar(identifier: .gregorian).dateComponents([.year], from: draft.birthDate, to: Date()).year
     }
+    /// العائلة للحقل بحسب المصدر: المختارة من القائمة أو المكتوبة
+    private var familyValue: String { origin == .family ? draft.chosenFamily : draft.familyName }
+    private var familyChoices: [String] {
+        R.familyChoices(catalog: familyNamesVM.activeNames, chosen: draft.chosenFamily)
+    }
     private var missing: [SignupOriginRules.Field] {
-        R.missingFields(origin: origin, name: draft.fullName, family: draft.familyName, birthChosen: draft.birthDateChosen, age: age, gender: draft.gender)
+        R.missingFields(origin: origin, name: draft.fullName, family: familyValue, birthChosen: draft.birthDateChosen, age: age, gender: draft.gender)
     }
     private var highlights: Set<SignupOriginRules.Field> {
         AdminJoinBoxRules.signupHighlights(ask?.missing ?? [])
@@ -377,7 +386,7 @@ struct SignupFormBox: View {
     /// الصورة مطلوبة من الإدارة — للذكور فقط (النساء بلا صور)
     private var asksPhoto: Bool { ask?.missing.contains(.photo) == true && R.showsPhoto(gender: draft.gender) }
     private var canSubmit: Bool {
-        R.canSubmit(origin: origin, name: draft.fullName, family: draft.familyName, birthChosen: draft.birthDateChosen, age: age, gender: draft.gender)
+        R.canSubmit(origin: origin, name: draft.fullName, family: familyValue, birthChosen: draft.birthDateChosen, age: age, gender: draft.gender)
             && (!asksPhoto || draft.photo != nil || !(prefill?.avatarUrl ?? "").isEmpty)
     }
 
@@ -433,6 +442,7 @@ struct SignupFormBox: View {
             }
         }
         .onAppear(perform: fill)
+        .task { if origin == .family { await familyNamesVM.fetch() } }
         .animation(reduceMotion ? DSMotion.fade : DSMotion.reveal, value: missing.isEmpty)
         .onChange(of: draft.fullName) { _ in settle(.name) }
         .onChange(of: draft.familyName) { _ in settle(.family) }
@@ -458,14 +468,22 @@ struct SignupFormBox: View {
                                 label: L10n.t(origin == .outside ? SignupText.outsideFullName : SignupText.familyFullName,
                                               origin == .outside ? "Three-part name" : "Full name (4 parts)"),
                                 placeholder: L10n.t(origin == .outside ? SignupText.outsideNameExample : SignupText.familyNameExample,
-                                                    origin == .outside ? "e.g. Mohammad Hassan Hussain" : "e.g. Mohammad Abdullah Ali Ahmad"),
+                                                    origin == .outside ? "e.g. Khalid Abdullah Yousef" : "e.g. Mohammad Abdullah Ali Ahmad"),
                                 text: $draft.fullName, limit: 100, required: true)
                 if nameSettled, let e = R.nameError(draft.fullName, origin: origin) {
                     fieldError(e, english: origin == .outside ? "Write the full three-part name." : "Write the full four-part name.")
                 }
                 hint(L10n.t(origin == .outside ? SignupText.outsideNameHint : SignupText.familyNameHint,
                             origin == .outside ? "First, father's and grandfather's name, without the family name."
-                                               : "Without the family name; Al-Mohammad Ali is added automatically."))
+                                               : "Without the family name — choose it below."))
+            }
+        case .family where origin == .family:
+            // قائمة منسدلة أصلية بخلية الحقول نفسها وسهم ⌄ (موافقة المالك ٢٠٢٦-١١-٢٩) — الافتراضي «المحمدعلي»
+            VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+                DSMenuTile(icon: "person.2.fill", label: L10n.t(SignupText.familyName, "Family") + " *",
+                           options: familyChoices.map { DSChoiceOption(id: $0, title: $0) },
+                           selection: $draft.chosenFamily)
+                hint(L10n.t(SignupText.familyPickHint, "Saved on your profile and shown at the end of your name."))
             }
         case .family:
             VStack(alignment: .leading, spacing: DS.Spacing.xs) {
@@ -536,9 +554,12 @@ struct SignupFormBox: View {
         draft.didPrefill = true
         let fam = (m.familyName ?? "").trimmingCharacters(in: .whitespaces)
         var name = m.fullName.trimmingCharacters(in: .whitespaces)
-        if origin == .outside, !fam.isEmpty, name.hasSuffix(" " + fam) { name = String(name.dropLast(fam.count + 1)) }
+        // «المحمدعلي» كما كانت (تبقى في الاسم)؛ غيرها يُحذف من آخر الاسم ويُختار في الحقل
+        if (origin == .outside || fam != R.familyName), !fam.isEmpty, name.hasSuffix(" " + fam) {
+            name = String(name.dropLast(fam.count + 1))
+        }
         draft.fullName = name
-        if origin == .outside { draft.familyName = fam }
+        if origin == .outside { draft.familyName = fam } else if !fam.isEmpty { draft.chosenFamily = fam }
         if let d = DateHelper.parse(String((m.birthDate ?? "").prefix(10))) {
             draft.birthDate = d
             draft.birthDateChosen = true
@@ -556,7 +577,7 @@ struct SignupFormBox: View {
     private func submit() {
         guard canSubmit, !authVM.isLoading else { return }
         let name = R.tidy(draft.fullName)
-        let family = R.familyToSave(origin: origin, typed: draft.familyName)
+        let family = R.familyToSave(origin: origin, typed: familyValue)
         let outside = origin == .outside
         let g = draft.gender
         let b = draft.birthDate

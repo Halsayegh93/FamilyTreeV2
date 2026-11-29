@@ -357,7 +357,7 @@ struct CompleteRegistrationPage: View {
         if spouseSettled, let e = R.spouseNameError(spouseName, relation: relation) {
             fieldError(e, english: "Write the four-part name, without the family name.")
         }
-        Text(L10n.t(T.familyNameHint, "Without the family name; Al-Mohammad Ali is added automatically."))
+        Text(L10n.t(T.familyAutoHint, "Without the family name; Al-Mohammad Ali is added automatically."))
             .dsFont(.footnote).foregroundColor(DS.Color.textTertiary)
             .fixedSize(horizontal: false, vertical: true)
         HStack(spacing: DS.Spacing.sm) {

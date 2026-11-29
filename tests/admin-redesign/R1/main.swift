@@ -25,9 +25,9 @@ check(R.Ar.choices, ["من العائلة", "من خارج العائلة"], "ex
 check(R.Ar.chooseBoxTitle, "يُرجى تحديد صلتك بالعائلة", "choice box title")
 
 // ٢) مربّع البيانات: الحقول وترتيبها
-check(R.fields(.family), [.name, .birth, .gender], "family: name · birth · gender (no family, no father)")
+check(R.fields(.family), [.name, .family, .birth, .gender], "family: name · family (menu) · birth · gender (no father)")
 check(R.fields(.outside), [.name, .family, .birth, .gender], "outside: name · family · birth · gender")
-check(R.Ar.fieldLabels(.family), ["الاسم الرباعي", "تاريخ الميلاد", "الجنس"], "family labels")
+check(R.Ar.fieldLabels(.family), ["الاسم الرباعي", "العائلة", "تاريخ الميلاد", "الجنس"], "family labels")
 check(R.Ar.fieldLabels(.outside), ["الاسم الثلاثي", "العائلة", "تاريخ الميلاد", "الجنس"], "outside labels (owner's order)")
 
 func send(_ o: R.Origin, name: String = "سالم ناصر فهد", family: String = "العتيبي", born: Bool = true, age: Int? = 22,
@@ -50,7 +50,25 @@ check(send(.outside, gender: "female"), true, "female too")
 check(send(.outside, born: false), false, "birth date required")
 check(send(.outside, age: 12), false, "under 13 → no account")
 check(send(.outside, age: 13), true, "13 → allowed (guardian note)")
-check(R.familyToSave(origin: .family, typed: "أي شيء"), "المحمدعلي", "family origin saves «المحمدعلي»")
+check(R.familyToSave(origin: .family, typed: ""), "المحمدعلي", "family origin: nothing chosen saves «المحمدعلي»")
+check(R.familyToSave(origin: .family, typed: "المحمدعلي"), "المحمدعلي", "family origin: default saves «المحمدعلي»")
+check(R.familyToSave(origin: .family, typed: " الصايغ "), "الصايغ", "family origin saves the chosen family")
+check(send(.family, name: "سالم ناصر فهد علي", family: ""), true, "family: empty choice = default, still sends")
+check(send(.family, name: "سالم ناصر فهد علي", family: "العطار"), true, "family: chosen family sends")
+// قائمة «العائلة» (٢٠٢٦-١١-٢٩): «المحمدعلي» أولاً دائماً، بلا تكرار، والمختارة سابقاً تبقى
+check(R.familyChoices(catalog: []), ["المحمدعلي"], "menu: default only before the catalog loads")
+check(R.familyChoices(catalog: ["المحمدعلي", "الصايغ", "العلي", "العبدالمحسن", "السلمان", "العطار"]),
+      ["المحمدعلي", "الصايغ", "العلي", "العبدالمحسن", "السلمان", "العطار"], "menu: the six families in catalog order")
+check(R.familyChoices(catalog: ["الصايغ", "المحمدعلي"]), ["المحمدعلي", "الصايغ"], "menu: default first, no duplicate")
+check(R.familyChoices(catalog: ["الصايغ"], chosen: "القديمة"), ["المحمدعلي", "الصايغ", "القديمة"], "menu: saved choice kept")
+check(R.originOfSaved(familyName: nil, catalog: []), .family, "saved: empty family → from the family")
+check(R.originOfSaved(familyName: "المحمدعلي", catalog: []), .family, "saved: «المحمدعلي» → from the family")
+check(R.originOfSaved(familyName: "الصايغ", catalog: ["الصايغ"]), .family, "saved: catalog family → from the family")
+check(R.originOfSaved(familyName: "الموسى", catalog: ["الصايغ"]), .outside, "saved: other family → outside")
+check(R.Ar.familyNameHint, "بدون اسم العائلة — اخترها تحت.", "name hint points to the menu")
+check(R.Ar.familyPickHint, "تُحفظ في ملفك وتظهر آخر اسمك.", "menu hint")
+check(R.Ar.outsideNameExample, "مثال: خالد عبدالله يوسف", "outside name example")
+check(R.Ar.familyPlaceholder, "مثال: الموسى", "outside family placeholder unchanged")
 check(R.familyToSave(origin: .outside, typed: "  الموسى "), "الموسى", "outside saves the typed family")
 
 // ٣) علامتا الطلب

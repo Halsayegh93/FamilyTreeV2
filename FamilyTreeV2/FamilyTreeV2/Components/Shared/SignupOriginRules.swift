@@ -5,8 +5,8 @@ import Foundation
 // بعد رمز الدخول: مربّعان صغيران في منتصف الشاشة (boxes.png، المالك «خطوات أقل»):
 //  ١) مربّع الخيارين بلا نص فرعي: «من العائلة» · «من خارج العائلة».
 //  ٢) مربّع واحد بالحقول كلها ثم «إرسال الطلب إلى الإدارة» مباشرة (بلا مراجعة) ← مربّع «قيد المراجعة»:
-//     من العائلة: الاسم الرباعي · تاريخ الميلاد · الجنس (العائلة «المحمدعلي» ضمناً، بلا اختيار الوالد — الإدارة تربط بعد
-//     التحقق من اسم الوالد في الشجرة) · من خارج العائلة: الاسم الثلاثي · العائلة · تاريخ الميلاد · الجنس.
+//     من العائلة: الاسم الرباعي · العائلة (قائمة منسدلة، الافتراضي «المحمدعلي» — ٢٠٢٦-١١-٢٩) · تاريخ الميلاد · الجنس (بلا
+//     اختيار الوالد — الإدارة تربط بعد التحقق من اسم الوالد في الشجرة) · من خارج العائلة: الاسم الثلاثي · العائلة · تاريخ الميلاد · الجنس.
 // بعد قبول الإدارة «من خارج العائلة» (`approve_join_as_daughter_son` — الذكر والأنثى، 20261127160000): مربّع «استكمال التسجيل»
 // الواحد: «هل الأم من العائلة؟» نعم ← «اسم الوالدة الرباعي» و«إرسال إلى الإدارة» في المربّع نفسه (الوالد سطر للاطلاع من الاسم
 // المسجّل) · لا ← الحساب «بصلاحيات محدودة» مباشرة ويُغلق المربّع (لا طلب، ولا يُعرض له شيء عنها).
@@ -22,10 +22,9 @@ enum SignupOriginRules {
 
     enum Field: Equatable { case name, family, birth, gender }
 
-    /// الحقول بترتيب المالك — «العائلة» لمن هو من خارج العائلة فقط
-    static func fields(_ origin: Origin) -> [Field] {
-        origin == .outside ? [.name, .family, .birth, .gender] : [.name, .birth, .gender]
-    }
+    /// الحقول بترتيب المالك — «العائلة» تحت الاسم للمصدرين (موافقة المالك ٢٠٢٦-١١-٢٩): قائمة منسدلة من «أسماء العوائل»
+    /// لمن هو من العائلة (الافتراضي «المحمدعلي»)، ومكتوبة لمن هو من خارجها
+    static func fields(_ origin: Origin) -> [Field] { [.name, .family, .birth, .gender] }
 
     /// صورة التسجيل للذكور فقط: «الجنس» أولاً، والصورة تظهر بعد اختيار «ذكر» وحده، وتُرسل للذكر وحده
     static func showsPhoto(gender: String) -> Bool { gender.lowercased() == "male" }
@@ -65,7 +64,8 @@ enum SignupOriginRules {
                            birthChosen: Bool, age: Int?, gender: String) -> Bool {
         switch f {
         case .name: return nameValid(name, origin: origin)
-        case .family: return familyValid(family)
+        // من العائلة: القائمة لا تكون فارغة — الفارغ = «المحمدعلي» الافتراضية
+        case .family: return origin == .family ? (tidy(family).isEmpty || familyValid(family)) : familyValid(family)
         case .birth: return birthValid(chosen: birthChosen, age: age)
         case .gender: return genderValid(gender)
         }
@@ -105,9 +105,27 @@ enum SignupOriginRules {
         return Ar.motherNameShort
     }
 
-    /// العائلة المحفوظة: «المحمدعلي» لمن هو من العائلة، والمكتوبة لغيره
+    /// العائلة المحفوظة في `profiles.family_name`: المختارة من القائمة لمن هو من العائلة (الفارغ = «المحمدعلي»)،
+    /// والمكتوبة لغيره
     static func familyToSave(origin: Origin, typed: String) -> String {
-        origin == .outside ? tidy(typed) : familyName
+        let t = tidy(typed)
+        return origin == .outside ? t : (t.isEmpty ? familyName : t)
+    }
+
+    /// خيارات قائمة «العائلة» (من العائلة): أسماء العوائل الفعّالة بترتيبها، و«المحمدعلي» أولاً دائماً (ولو تعذّر الجلب)،
+    /// والمختارة سابقاً تبقى ظاهرة إن لم تعد في القائمة — بلا تكرار
+    static func familyChoices(catalog: [String], chosen: String? = nil) -> [String] {
+        var out = [familyName]
+        for n in catalog.map(tidy) + [tidy(chosen ?? "")] where !n.isEmpty && !out.contains(n) { out.append(n) }
+        return out
+    }
+
+    /// مصدر ملف محفوظ («تعديل الطلب»): العائلة فارغة أو «المحمدعلي» أو من «أسماء العوائل» = من العائلة
+    static func originOfSaved(familyName fam: String?, catalog: [String]) -> Origin {
+        let key = { (s: String) in s.filter { !$0.isWhitespace } }
+        let f = key(fam ?? "")
+        if f.isEmpty || f == key(familyName) { return .family }
+        return catalog.contains { key($0) == f } ? .family : .outside
     }
 
     /// علامة طلب الانضمام «من خارج العائلة» في تفاصيله — قبل `matched_ids` (قارئها يأخذ ما بعدها)
@@ -253,7 +271,11 @@ enum SignupOriginRules {
         // مربّع البيانات
         static let familyFullName = "الاسم الرباعي"
         static let outsideFullName = "الاسم الثلاثي"
-        static let familyNameHint = "بدون اسم العائلة، وتُضاف «المحمدعلي» تلقائياً."
+        static let familyNameHint = "بدون اسم العائلة — اخترها تحت."
+        /// «المحمدعلي» تُضاف ثابتة — تحت اسم الزوجة/الزوج («استكمال التسجيل») وفي صفحة التسجيل القديمة بلا قائمة العائلة
+        static let familyAutoHint = "بدون اسم العائلة، وتُضاف «المحمدعلي» تلقائياً."
+        /// تحت قائمة «العائلة» (من العائلة)
+        static let familyPickHint = "تُحفظ في ملفك وتظهر آخر اسمك."
         static let outsideNameHint = "الاسم الأول واسم الوالد والجد، بدون اسم العائلة."
         static let familyName = "العائلة"
         static let familyPlaceholder = "مثال: الموسى"
@@ -370,7 +392,7 @@ enum SignupOriginRules {
         static let addPhoto = "إضافة صورة"
         // أمثلة الحقول، والأخطاء تحتها، وسطر ما ينقص قبل الإرسال
         static let familyNameExample = "مثال: محمد عبدالله علي أحمد"
-        static let outsideNameExample = "مثال: محمد حسن حسين"
+        static let outsideNameExample = "مثال: خالد عبدالله يوسف"
         static let motherNameExample = "مثال: فاطمة أحمد علي حسن"
         static let motherNameHelp = "الاسم الأول واسم والدها وجدها وجد والدها، بدون اسم العائلة."
         static let familyNameShort = "يُرجى كتابة الاسم الرباعي كاملاً: الاسم الأول واسم الوالد والجد وجد الوالد."
@@ -383,7 +405,7 @@ enum SignupOriginRules {
 
         static var all: [String] {
             [brand, chooseTitle, chooseBoxTitle, fromFamily, fromOutside,
-             familyFullName, outsideFullName, familyNameHint, outsideNameHint, familyName, familyPlaceholder, birthDate, gender,
+             familyFullName, outsideFullName, familyNameHint, familyPickHint, familyAutoHint, outsideNameHint, familyName, familyPlaceholder, birthDate, gender,
              submit, back, under13, guardian, signOut,
              waitingTitle, waitingBody, waitingChip, refresh, editRequest, contactAdmin, deleteAccount,
              completeTitle, approvedLine, motherQuestion, yes, no, confirmNoTitle, confirmNoBody, confirm, motherName, motherNamePlaceholder, motherNameHint,
