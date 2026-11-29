@@ -247,7 +247,7 @@ nonisolated enum AdminMarriedNoHusband {
         women.filter { $0.id != id && ($0.parent == id || $0.mother == id) }.count
     }
 
-    /// «شهد بنت صلاح عبدالحميد» — من النسب، وإلا من كلمات الاسم الكامل (الثانية والثالثة)
+    /// «شهد صلاح عبدالحميد» — من النسب، وإلا من كلمات الاسم الكامل (الثانية والثالثة)، بلا «بنت»
     static func displayName(first: String, father: String?, grandfather: String?, fullName: String) -> String {
         let words = fullName.split(whereSeparator: \.isWhitespace).map(String.init)
         let name = first.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (words.first ?? "")
@@ -257,9 +257,11 @@ nonisolated enum AdminMarriedNoHusband {
             lineage = [f]
             if let g = grandfather?.trimmingCharacters(in: .whitespacesAndNewlines), !g.isEmpty { lineage.append(g) }
         } else {
-            lineage = Array(words.dropFirst().prefix(2))
+            lineage = Array(words.dropFirst().filter { $0 != "بنت" }.prefix(2))
         }
-        guard !lineage.isEmpty else { return name }
-        return "\(name) بنت " + lineage.joined(separator: " ")
+        // بلا كلمة «بنت» (طلب المالك ٢٠٢٦-١١-٢٩: «شيل كلمة بنت») — ولا تُعرض إن كانت مكتوبة في الاسم المحفوظ؛ العرض فقط
+        let parts = (name.split(whereSeparator: \.isWhitespace).map(String.init) + lineage)
+            .filter { !$0.isEmpty && $0 != "بنت" }
+        return parts.isEmpty ? name : parts.joined(separator: " ")
     }
 }

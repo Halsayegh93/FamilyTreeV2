@@ -52,12 +52,14 @@ check(M.ids(tie.reversed()), M.ids(tie), "مستقلّ عن ترتيب الدخ�
 check(M.childCount(uid(1), in: rows), 2, "أبناؤها بالأصل أو بالأم — مرة لكل ابن")
 check(M.childCount(uid(6), in: rows), 0, "بلا أبناء")
 
-// MARK: الاسم «شهد بنت صلاح عبدالحميد»
-check(M.displayName(first: "شهد", father: "صلاح", grandfather: "عبدالحميد", fullName: ""), "شهد بنت صلاح عبدالحميد", "الاسم بالنسب")
-check(M.displayName(first: "شهد", father: "صلاح", grandfather: nil, fullName: ""), "شهد بنت صلاح", "بلا جد")
+// MARK: الاسم «شهد صلاح عبدالحميد» بلا «بنت» (طلب المالك ٢٠٢٦-١١-٢٩)
+check(M.displayName(first: "شهد", father: "صلاح", grandfather: "عبدالحميد", fullName: ""), "شهد صلاح عبدالحميد", "الاسم بالنسب")
+check(M.displayName(first: "شهد", father: "صلاح", grandfather: nil, fullName: ""), "شهد صلاح", "بلا جد")
 check(M.displayName(first: "شهد", father: nil, grandfather: nil, fullName: "شهد صلاح عبدالحميد حسن المحمدعلي"),
-      "شهد بنت صلاح عبدالحميد", "بلا أب ظاهر: من الاسم الكامل")
+      "شهد صلاح عبدالحميد", "بلا أب ظاهر: من الاسم الكامل")
 check(M.displayName(first: "", father: nil, grandfather: nil, fullName: "شهد"), "شهد", "اسم واحد")
+check(M.displayName(first: "شهد", father: nil, grandfather: nil, fullName: "شهد بنت صلاح عبدالحميد المحمدعلي"),
+      "شهد صلاح عبدالحميد", "«بنت» في الاسم المحفوظ لا تُعرض")
 
 // MARK: المدخل
 check(AdminDuplicateNames.entryCount(duplicates: 1, problems: 2, nameless: 3, marriedNoHusband: 7), 13,

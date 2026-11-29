@@ -816,7 +816,7 @@ struct AdminIssuesPage: View {
         .clipped()
     }
 
-    /// «شهد بنت صلاح عبدالحميد» + «لها أبناء» — الأب والجد من شجرة النساء أو ملفاتهم
+    /// «شهد صلاح عبدالحميد» + «لها أبناء» — الأب والجد من شجرة النساء أو ملفاتهم
     private func marriedName(_ w: FamilyMember) -> String {
         func person(_ id: UUID?) -> FamilyMember? {
             guard let id else { return nil }
