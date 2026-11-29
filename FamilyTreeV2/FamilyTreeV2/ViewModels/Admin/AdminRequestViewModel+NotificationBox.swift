@@ -12,8 +12,7 @@ extension AdminRequestViewModel {
     func fetchRequest(id: UUID) async -> AdminRequest? {
         do {
             let rows: [AdminRequest] = try await supabase
-                .from("admin_requests")
-                .select("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)")
                 .eq("id", value: id.uuidString)
                 .limit(1)
                 .execute()

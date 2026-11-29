@@ -564,8 +564,7 @@ class AdminRequestViewModel: ObservableObject {
             // تُجلب دائماً وتبقى إذا كان المفتاح شغّالاً أو الصف نفسه يحمل مرحلة من السيرفر (لا يعتمد على المفتاح
             // المحلي وحده — بلاغ المالك ٢٠٢٦-١٠-١٥)؛ مطفأ وبلا مرحلة = «طلباتي» كما كانت
             let requests: [AdminRequest] = try await supabase
-                .from("admin_requests")
-                .select("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)")
                 .eq("requester_id", value: uid.uuidString)
                 .eq("status", value: ApprovalStatus.pending.rawValue)
                 .in("request_type", values: Self.myTrackedRequestTypes + Self.myApprovalExtraTypes)
@@ -673,8 +672,7 @@ class AdminRequestViewModel: ObservableObject {
         throttler.didFetch(key: "contactMessages")
         do {
             let requests: [AdminRequest] = try await supabase
-                .from("admin_requests")
-                .select("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)")
                 .eq("request_type", value: "contact_message")
                 .order("created_at", ascending: false)
                 .limit(200)
@@ -730,8 +728,7 @@ class AdminRequestViewModel: ObservableObject {
         throttler.didFetch(key: "treeEdit")
         do {
             let requests: [AdminRequest] = try await supabase
-                .from("admin_requests")
-                .select("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)")
                 .eq("request_type", value: RequestType.treeEdit.rawValue)
                 .eq("status", value: ApprovalStatus.pending.rawValue)
                 .order("created_at", ascending: false)
@@ -781,8 +778,7 @@ class AdminRequestViewModel: ObservableObject {
         let content = authVM?.canModerateContent == true
         do {
             let rows: [AdminRequest] = try await supabase
-                .from("admin_requests")
-                .select("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)")
                 .eq("id", value: requestId.uuidString)
                 .eq("status", value: ApprovalStatus.pending.rawValue)
                 .limit(1)
@@ -952,8 +948,7 @@ class AdminRequestViewModel: ObservableObject {
         throttler.didFetch(key: "deceased")
         do {
             let requests: [AdminRequest] = try await supabase
-                .from("admin_requests")
-                .select("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)")
                 .eq("request_type", value: RequestType.deceasedReport.rawValue)
                 .eq("status", value: ApprovalStatus.pending.rawValue)
                 .execute()
@@ -1001,8 +996,7 @@ class AdminRequestViewModel: ObservableObject {
         throttler.didFetch(key: "childAdd")
         do {
             let requests: [AdminRequest] = try await supabase
-                .from("admin_requests")
-                .select("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)")
                 .eq("request_type", value: RequestType.childAdd.rawValue)
                 .eq("status", value: ApprovalStatus.pending.rawValue)
                 .execute()
@@ -1463,8 +1457,7 @@ class AdminRequestViewModel: ObservableObject {
 
         do {
             let requests: [AdminRequest] = try await supabase
-                .from("admin_requests")
-                .select("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)")
                 // «أسماء» تشمل طلبات تغيير العائلة
                 .in("request_type", values: [RequestType.nameChange.rawValue, RequestType.familyChange.rawValue])
                 .eq("status", value: ApprovalStatus.pending.rawValue)
@@ -1536,8 +1529,7 @@ class AdminRequestViewModel: ObservableObject {
 
         do {
             let requests: [PhoneChangeRequest] = try await supabase
-                .from("admin_requests")
-                .select("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)")
                 .eq("request_type", value: RequestType.phoneChange.rawValue)
                 .eq("status", value: ApprovalStatus.pending.rawValue)
                 .order("created_at", ascending: false)
@@ -1877,8 +1869,7 @@ class AdminRequestViewModel: ObservableObject {
         nonisolated struct Row: Decodable { let id: UUID; let details: String? }
         do {
             let rows: [Row] = try await supabase
-                .from("admin_requests")
-                .select("id, details")
+                .adminRequestsSelect("id, details")
                 .eq("member_id", value: memberId.uuidString)
                 .in("request_type", values: [RequestType.linkRequest.rawValue, RequestType.joinRequest.rawValue])
                 .eq("status", value: ApprovalStatus.pending.rawValue)
@@ -2088,8 +2079,7 @@ class AdminRequestViewModel: ObservableObject {
                 let details: String?
             }
             let results: [LinkAdminRequest] = try await supabase
-                .from("admin_requests")
-                .select("details")
+                .adminRequestsSelect("details")
                 .eq("member_id", value: memberId.uuidString)
                 .eq("request_type", value: RequestType.linkRequest.rawValue)
                 .eq("status", value: ApprovalStatus.pending.rawValue)
@@ -2274,8 +2264,7 @@ class AdminRequestViewModel: ObservableObject {
             // تبويب «البلاغات» يجمع بلاغات الأخبار + بلاغات المحتوى العام (Apple UGC):
             // التعليقات/الأرشيف/المشاريع/الديوانيات/تفاصيل العضو تُدرَج بـ content_report.
             let requests: [AdminRequest] = try await supabase
-                .from("admin_requests")
-                .select("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)")
                 .in("request_type", values: [
                     RequestType.newsReport.rawValue,
                     RequestType.contentReport.rawValue
@@ -2403,8 +2392,7 @@ class AdminRequestViewModel: ObservableObject {
 
         do {
             let requests: [AdminRequest] = try await supabase
-                .from("admin_requests")
-                .select("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)")
                 .eq("request_type", value: RequestType.photoSuggestion.rawValue)
                 .eq("status", value: ApprovalStatus.pending.rawValue)
                 .order("created_at", ascending: false)

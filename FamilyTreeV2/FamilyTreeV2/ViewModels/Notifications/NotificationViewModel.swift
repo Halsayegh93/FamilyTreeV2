@@ -1608,8 +1608,7 @@ class NotificationViewModel: ObservableObject {
                     // لـ join: نتحقق من وجود طلب pending بـ requester_id
                     // ونرجع الـ user.id الأصلي (لأن approveRequest يحتاجه لتحديث profiles)
                     let rows: [AdminRequest] = try await supabase
-                        .from("admin_requests")
-                        .select()
+                        .adminRequestsSelect()
                         .eq("requester_id", value: rid.uuidString)
                         .eq("status", value: ApprovalStatus.pending.rawValue)
                         .order("created_at", ascending: false)
@@ -1620,8 +1619,7 @@ class NotificationViewModel: ObservableObject {
                 } else {
                     // لباقي الطلبات: requestId هو admin_requests.id فعلياً
                     let rows: [AdminRequest] = try await supabase
-                        .from("admin_requests")
-                        .select()
+                        .adminRequestsSelect()
                         .eq("id", value: rid.uuidString)
                         .eq("status", value: ApprovalStatus.pending.rawValue)
                         .limit(1)
@@ -1639,8 +1637,7 @@ class NotificationViewModel: ObservableObject {
               let requestType = requestTypeForKind(notification.kind) else { return nil }
         do {
             let rows: [AdminRequest] = try await supabase
-                .from("admin_requests")
-                .select()
+                .adminRequestsSelect()
                 .eq("requester_id", value: requesterId.uuidString)
                 .eq("request_type", value: requestType)
                 .eq("status", value: ApprovalStatus.pending.rawValue)

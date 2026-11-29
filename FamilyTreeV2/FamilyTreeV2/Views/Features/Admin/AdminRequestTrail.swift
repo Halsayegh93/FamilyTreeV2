@@ -94,8 +94,7 @@ final class AdminHandledStore: ObservableObject {
         let from = reset ? 0 : items.count
         do {
             let rows: [LossyHandledRequest] = try await supabase
-                .from("admin_requests")
-                .select("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)")
                 .neq("status", value: ApprovalStatus.pending.rawValue)
                 // المعالجة في النافذة؛ القديم بلا وقت ردّ بوقت إرساله
                 .or("replied_at.gte.\(since),and(replied_at.is.null,created_at.gte.\(since))")

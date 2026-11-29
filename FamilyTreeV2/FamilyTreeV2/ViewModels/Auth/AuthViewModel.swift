@@ -117,6 +117,8 @@ class AuthViewModel: ObservableObject {
             MemberActivityTracker.setVisible(currentUser?.activityVisible ?? true)
             // قوائم الأسماء: الإدارة كما كانت، وغيرها متشدّد (`NamePrivacy`)
             NamePrivacy.isStrict = !canModerate
+            // المراقب والمشرف يقرآن الطلبات محجوبة الرقم والميلاد (`AdminRequestsRead`، السيرفر 20261129100000)
+            AdminRequestsRead.update(for: currentUser?.role)
         }
     }
     @Published var status: AuthStatus = .checking {
@@ -561,8 +563,7 @@ class AuthViewModel: ObservableObject {
         }
         struct RequestRow: Decodable { let id: UUID }
         let rows: [RequestRow] = (try? await supabase
-            .from("admin_requests")
-            .select("id")
+            .adminRequestsSelect("id")
             .in("requester_id", values: requesters)
             .in("request_type", values: [RequestType.linkRequest.rawValue, RequestType.joinRequest.rawValue])
             .eq("status", value: ApprovalStatus.pending.rawValue)
@@ -595,8 +596,7 @@ class AuthViewModel: ObservableObject {
         struct RequestRow: Decodable { let id: UUID }
         do {
             let existing: [RequestRow] = try await supabase
-                .from("admin_requests")
-                .select("id")
+                .adminRequestsSelect("id")
                 .eq("requester_id", value: profileId.uuidString)
                 .in("request_type", values: [RequestType.linkRequest.rawValue, RequestType.joinRequest.rawValue])
                 .eq("status", value: ApprovalStatus.pending.rawValue)

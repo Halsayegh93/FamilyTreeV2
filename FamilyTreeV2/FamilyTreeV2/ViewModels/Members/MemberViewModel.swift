@@ -1279,8 +1279,7 @@ class MemberViewModel: ObservableObject {
                     // انقطاع بعد الحفظ؟ الطلب بمعرّفه نفسه قد يكون وصل — لا نعيد الإدراج (الحارس يرفض المكرّر)
                     struct RequestIdRow: Decodable { let id: UUID }
                     let rows: [RequestIdRow] = (try? await supabase
-                        .from("admin_requests")
-                        .select("id")
+                        .adminRequestsSelect("id")
                         .eq("id", value: childRequestId.uuidString)
                         .limit(1)
                         .execute()

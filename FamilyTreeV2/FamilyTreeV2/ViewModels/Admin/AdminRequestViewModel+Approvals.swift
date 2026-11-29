@@ -152,8 +152,7 @@ extension AdminRequestViewModel {
         }
         do {
             let rows: [AdminRequest] = try await supabase
-                .from("admin_requests")
-                .select("*")
+                .adminRequestsSelect("*")
                 .in("request_type", values: [RequestType.joinRequest.rawValue, RequestType.linkRequest.rawValue])
                 .eq("status", value: ApprovalStatus.pending.rawValue)
                 .order("created_at", ascending: false)
