@@ -7,60 +7,110 @@ import SwiftUI
 // المرشّح: الاسم كما هو والكلمة المختلفة عن اسم المتقدّم بالأحمر (بلا «بن» ولا ✓/✗) وتحته «المتقدّم: …»، وحقائق قصيرة.
 // خطوتا الرجل في طلب «من العائلة» فقط — الأنثى والخارج واستكمال التسجيل بالمربّع السابق.
 
-/// مقارنة اسم المرشّح باسم المتقدّم كلمةً بكلمة (بلا اسم العائلة) — النسب في الشجرة محفوظ في الاسم نفسه
+/// مقارنة المرشّح بالمتقدّم — نفس طريقة الأندرويد (`JoinMatchTiers.withLineage`): الاسم الأول من سجلّه، والأب والجد وجدّ
+/// الأب من روابط الآباء في الشجرة (`father_id`) أمام الاسم الثاني والثالث والرابع الذي كتبه المتقدّم. المفاتيح
+/// `NameMatcher.linkKey` (تطبيع الهمزة والتاء المربوطة و«ال» والمسافات، و«بن/ابن/بنت» تُسقط) كبحث السيرفر بالاسم.
+/// «أكيد» = الاسم الأول والأب والجد كلّها معروفة ومتطابقة، والميلاد لا يفرق أكثر من سنتين حين يُعرف للطرفين.
 enum JoinNameCompare {
     struct Word: Equatable {
         let text: String
         let differs: Bool
     }
 
+    /// خطوة نسب: اسم الأب/الجد/جدّ الأب في الشجرة أمام ما كتبه المتقدّم
+    struct Step: Equatable {
+        let name: String
+        let ok: Bool
+        let expected: String
+    }
+
     struct Result: Equatable {
+        /// الاسم كما هو، والكلمة المقابلة لموضع مختلف بالأحمر
         let words: [Word]
         /// كلمة المتقدّم في أول موضع مختلف — «المتقدّم: عبدالله»
         let applicantAtFirstDiff: String?
-        let firstDiffers: Bool
-        /// الأب والجد (ما كتبه المتقدّم منهما) نفسهما
-        let fatherAndGrandfatherSame: Bool
-        /// كل ما يقابل أسماء المتقدّم متطابق (والمقارنة اسمان على الأقل)
-        let lineageMatches: Bool
+        let firstSame: Bool
+        let steps: [Step]
+        /// سنة ميلاده ناقص سنة المتقدّم — nil إن جُهلت إحداهما
+        let birthGap: Int?
+
+        var firstDiffers: Bool { !firstSame }
+        var birthDiffers: Bool { (birthGap.map(abs) ?? 0) > 2 }
+        /// الأب والجد معروفان من الشجرة ومطابقان
+        var fatherAndGrandfatherSame: Bool { steps.count >= 2 && steps[0].ok && steps[1].ok }
+        /// «الأب والجد مطابقان»: الاسم الأول نفسه وكل ما قورن من النسب مطابق
+        var lineageMatches: Bool { firstSame && !steps.isEmpty && steps.allSatisfy(\.ok) }
+        /// تطابق أكيد — وحده يُختار مسبقاً
+        var sure: Bool { firstSame && fatherAndGrandfatherSame && !birthDiffers }
     }
 
-    static func compare(candidate: String, candidateFamily: String?, applicant: FamilyMember) -> Result {
+    /// أسماء المتقدّم المكتوبة (بلا الروابط والعائلة) — مثل `_applicantParts` في الأندرويد
+    static func typedWords(_ applicant: FamilyMember) -> [String] {
         let noise = NameMatcher.linkNoise(applicant.familyName)
-            .union(candidateFamily.map { [NameMatcher.linkKey($0)] } ?? [])
-        let typed = AdminJoinBoxRules.displayWords(applicant.fullName)
-            .filter { !noise.contains(NameMatcher.linkKey($0)) }
-        let typedKeys = typed.map(NameMatcher.linkKey)
+        let chain = NameMatcher.linkChain(applicant.nameUnits, noise: noise)
+        let shown = applicant.nameUnits.filter { !NameMatcher.linkKey($0).isEmpty }
+        return Array(shown.prefix(chain.count))
+    }
+
+    static func compare(_ candidate: FamilyMember, applicant: FamilyMember,
+                        member lookup: (UUID) -> FamilyMember?) -> Result {
+        compare(name: candidate.fullName, family: candidate.familyName, own: candidate.nameUnits.first ?? candidate.firstName,
+                fatherId: candidate.fatherId, birth: candidate.birthDate, applicant: applicant, member: lookup)
+    }
+
+    /// `fatherId` nil = بلا روابط (اسم محفوظ لسجلّ لم يعد في الشجرة) — الاسم الأول وحده
+    static func compare(name: String, family: String?, own: String, fatherId: UUID?, birth: String?,
+                        applicant: FamilyMember, member lookup: (UUID) -> FamilyMember?) -> Result {
+        let typed = typedWords(applicant)
+        let key = NameMatcher.linkKey
+        let firstSame = !typed.isEmpty && key(own) == key(typed[0])
+        var steps: [Step] = []
+        var next = fatherId
+        for i in 0..<3 {
+            guard i + 1 < typed.count, let fid = next, let f = lookup(fid) else { break }
+            let n = (f.nameUnits.first ?? f.firstName).trimmingCharacters(in: .whitespaces)
+            guard !n.isEmpty else { break }
+            steps.append(Step(name: n, ok: key(n) == key(typed[i + 1]), expected: typed[i + 1]))
+            next = f.fatherId
+        }
+        // الكلمة الحمراء: موضع الاسم الأول وموضع كل خطوة مختلفة، بين كلمات الاسم ذات المفتاح (بلا «بن» ولا العائلة)
+        var diffPositions = Set<Int>()
+        if !firstSame { diffPositions.insert(0) }
+        for (i, st) in steps.enumerated() where !st.ok { diffPositions.insert(i + 1) }
+        let noise = NameMatcher.linkNoise(applicant.familyName).union(family.map { [key($0)] } ?? [])
         var words: [Word] = []
         var pos = 0
-        var firstDiffWord: String? = nil
-        var diffAt: [Int] = []
-        for w in AdminJoinBoxRules.displayWords(candidate) {
-            let key = NameMatcher.linkKey(w)
-            guard !noise.contains(key) else { words.append(Word(text: w, differs: false)); continue }
-            let differs = pos < typedKeys.count && !key.isEmpty && key != typedKeys[pos]
-            if differs {
-                diffAt.append(pos)
-                if firstDiffWord == nil { firstDiffWord = typed[pos] }
-            }
-            words.append(Word(text: w, differs: differs))
+        for w in AdminJoinBoxRules.displayWords(name) {
+            let k = key(w)
+            guard !k.isEmpty, !noise.contains(k) else { words.append(Word(text: w, differs: false)); continue }
+            words.append(Word(text: w, differs: diffPositions.contains(pos)))
             pos += 1
         }
-        let compared = min(pos, typedKeys.count)
-        let lineageDiff = diffAt.contains { $0 == 1 || $0 == 2 }
-        return Result(words: words, applicantAtFirstDiff: firstDiffWord,
-                      firstDiffers: diffAt.contains(0),
-                      fatherAndGrandfatherSame: compared >= 2 && !lineageDiff,
-                      lineageMatches: compared >= 2 && diffAt.isEmpty)
+        let firstDiff: String? = !firstSame ? typed.first : steps.first(where: { !$0.ok })?.expected
+        let gap: Int? = {
+            guard let a = JoinMatchTiers.year(applicant.birthDate).flatMap({ Int($0) }),
+                  let b = JoinMatchTiers.year(birth).flatMap({ Int($0) }) else { return nil }
+            return b - a
+        }()
+        return Result(words: words, applicantAtFirstDiff: firstDiff, firstSame: firstSame, steps: steps, birthGap: gap)
+    }
+
+    /// عدد السنين بالجمع العربي الصحيح: «سنة» · «سنتين» · «3 سنوات» (٣–١٠) · «11 سنة» (١١ فأكثر)
+    static func years(_ n: Int) -> String {
+        switch n {
+        case 1: return "سنة"
+        case 2: return "سنتين"
+        case 3...10: return "\(n) سنوات"
+        default: return "\(n) سنة"
+        }
+    }
+
+    /// «بسنة» · «بسنتين» · «بـ 9 سنوات» — بعد «أكبر/أصغر/بفرق»
+    static func byYears(_ n: Int) -> String {
+        n <= 2 ? "ب" + years(n) : "بـ " + years(n)
     }
 
     /// «خالد عبدالله سالم» — أول ثلاثة أسماء بلا العائلة
-    /// أسماء المتقدّم كما كتبها بلا العائلة — «يعقوب، ناصر، تجريبي»
-    static func typedWords(_ applicant: FamilyMember) -> [String] {
-        let noise = NameMatcher.linkNoise(applicant.familyName)
-        return AdminJoinBoxRules.displayWords(applicant.fullName).filter { !noise.contains(NameMatcher.linkKey($0)) }
-    }
-
     static func threeNames(_ full: String, family: String?) -> String {
         let noise = NameMatcher.linkNoise(family)
         let w = AdminJoinBoxRules.displayWords(full).filter { !noise.contains(NameMatcher.linkKey($0)) }
@@ -98,12 +148,17 @@ struct JoinLinkHeader: View {
     let step: Int
     /// نصّ الخطوة الثانية حين تكون الحالية («٢ الربط — تحقّق من مكانه»…)
     var currentLabel: String? = nil
+    /// خطوات بعدد آخر («✓ البيانات · ٢ الأب · ٣ التأكيد») — nil = البيانات والربط
+    var stepLabels: [String]? = nil
+    var stepIndex: Int = 0
+    /// مربّع الأيقونة: رابط (الربط) أو شخص («بنت جديدة»)
+    var icon: String = "link"
     let onClose: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
             HStack(spacing: DS.Spacing.md) {
-                Image(systemName: "link")
+                Image(systemName: icon)
                     .dsGlyph(DS.Glyph.lg, weight: .semibold)
                     .foregroundStyle(DS.Color.gradientBand)
                     .frame(width: DS.Icon.rowLarge, height: DS.Icon.rowLarge)
@@ -131,6 +186,23 @@ struct JoinLinkHeader: View {
                 .buttonStyle(DSScaleButtonStyle())
                 .accessibilityLabel(L10n.t("إغلاق", "Close"))
             }
+            if let labels = stepLabels {
+                VStack(spacing: DS.Spacing.xs) {
+                    HStack(spacing: DS.Spacing.xsm) {
+                        ForEach(labels.indices, id: \.self) { i in
+                            bar(i == stepIndex ? .on : i < stepIndex ? .done : .off)
+                        }
+                    }
+                    HStack(spacing: DS.Spacing.xsm) {
+                        ForEach(labels.indices, id: \.self) { i in
+                            label(labels[i], current: i == stepIndex)
+                                .frame(maxWidth: .infinity, alignment: i == 0 ? .leading : (i == labels.count - 1 ? .trailing : .center))
+                        }
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(L10n.t("الخطوة \(stepIndex + 1) من \(labels.count)", "Step \(stepIndex + 1) of \(labels.count)"))
+            } else {
             VStack(spacing: DS.Spacing.xs) {
                 HStack(spacing: DS.Spacing.xsm) {
                     bar(step == 0 ? .on : .done)
@@ -147,6 +219,7 @@ struct JoinLinkHeader: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(step == 0 ? L10n.t("الخطوة ١ من ٢: البيانات", "Step 1 of 2: details")
                                           : L10n.t("الخطوة ٢ من ٢: الربط", "Step 2 of 2: link"))
+            }
         }
         .padding(.horizontal, DS.Spacing.lg)
         .padding(.top, DS.Spacing.md)
@@ -181,21 +254,17 @@ struct JoinLinkApplicantCard: View {
     let line: String
     /// رقم المتقدّم لزرَّي «اتصال» و«واتساب» — nil لا يُعرض (لا رقم، أو لا يحقّ للمشاهد رؤيته)
     var phone: String? = nil
+    var female: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.sm) {
             header
             if let phone, !phone.isEmpty {
-                HStack(spacing: DS.Spacing.sm) {
-                    if let tel = KuwaitPhone.telURL(phone) {
-                        contact(L10n.t("اتصال", "Call"), icon: "phone.fill", tint: DS.Color.sea) { UIApplication.shared.open(tel) }
-                    }
-                    if let wa = KuwaitPhone.whatsappURL(phone) {
-                        contact(L10n.t("واتساب", "WhatsApp"), icon: "message.fill", tint: DS.Color.palm) { UIApplication.shared.open(wa) }
-                    }
-                }
-                Text(L10n.t("غير متأكد؟ تواصل معه واسأله عن أبيه وجدّه قبل الربط.",
-                            "Not sure? Contact him and ask about his father and grandfather before linking."))
+                JoinContactButtons(phone: phone)
+                Text(female ? L10n.t("غير متأكد؟ تواصل معها واسألها عن أبيها وجدّها قبل الربط.",
+                                     "Not sure? Contact her and ask about her father and grandfather before linking.")
+                            : L10n.t("غير متأكد؟ تواصل معه واسأله عن أبيه وجدّه قبل الربط.",
+                                     "Not sure? Contact him and ask about his father and grandfather before linking."))
                     .dsFont(.caption)
                     .foregroundColor(DS.Color.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -203,6 +272,42 @@ struct JoinLinkApplicantCard: View {
         }
         .padding(DS.Spacing.md)
         .background(RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous).fill(DS.Color.fieldFill))
+    }
+
+    private var header: some View {
+        HStack(spacing: DS.Spacing.md) {
+            DSMemberAvatar(name: name, avatarUrl: nil, size: DS.Icon.avatar, roleColor: female ? DS.Color.female : DS.Color.brand)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                Text(verbatim: name)
+                    .dsFont(.rowTitle).fontWeight(.semibold)
+                    .foregroundColor(DS.Color.textPrimary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(verbatim: line)
+                    .dsFont(.caption)
+                    .foregroundColor(DS.Color.textTertiary)
+                    .monospacedDigit()
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// «اتصال» · «واتساب» بالمساعدات نفسها (`KuwaitPhone.telURL`/`whatsappURL`) — زرّان متساويان
+struct JoinContactButtons: View {
+    let phone: String
+
+    var body: some View {
+        HStack(spacing: DS.Spacing.sm) {
+            if let tel = KuwaitPhone.telURL(phone) {
+                contact(L10n.t("اتصال", "Call"), icon: "phone.fill", tint: DS.Color.sea) { UIApplication.shared.open(tel) }
+            }
+            if let wa = KuwaitPhone.whatsappURL(phone) {
+                contact(L10n.t("واتساب", "WhatsApp"), icon: "message.fill", tint: DS.Color.palm) { UIApplication.shared.open(wa) }
+            }
+        }
     }
 
     private func contact(_ title: String, icon: String, tint: Color, action: @escaping () -> Void) -> some View {
@@ -222,26 +327,6 @@ struct JoinLinkApplicantCard: View {
         }
         .buttonStyle(DSScaleButtonStyle())
     }
-
-    private var header: some View {
-        HStack(spacing: DS.Spacing.md) {
-            DSMemberAvatar(name: name, avatarUrl: nil, size: DS.Icon.avatar, roleColor: DS.Color.brand)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                Text(verbatim: name)
-                    .dsFont(.rowTitle).fontWeight(.semibold)
-                    .foregroundColor(DS.Color.textPrimary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(verbatim: line)
-                    .dsFont(.caption)
-                    .foregroundColor(DS.Color.textTertiary)
-                    .monospacedDigit()
-            }
-            Spacer(minLength: 0)
-        }
-        .accessibilityElement(children: .combine)
-    }
 }
 
 // MARK: - بطاقة المرشّح
@@ -252,6 +337,7 @@ struct JoinLinkCandidateCard: View {
     let onTap: () -> Void
     /// «مكانه في الشجرة» — زرّ كحلي ممتلئ بعرض البطاقة
     var onPlace: (() -> Void)? = nil
+    var female: Bool = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -265,7 +351,7 @@ struct JoinLinkCandidateCard: View {
                 VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                     nameText
                     if let a = candidate.name.applicantAtFirstDiff {
-                        Text(L10n.t("المتقدّم: \(a)", "Applicant: \(a)"))
+                        Text(female ? L10n.t("المتقدّمة: \(a)", "Applicant: \(a)") : L10n.t("المتقدّم: \(a)", "Applicant: \(a)"))
                             .dsFont(.caption)
                             .foregroundColor(DS.Color.textTertiary)
                     }
@@ -297,7 +383,7 @@ struct JoinLinkCandidateCard: View {
                         Image(systemName: "tree.fill")
                             .dsGlyph(DS.Glyph.sm, weight: .semibold)
                             .accessibilityHidden(true)
-                        Text(L10n.t("مكانه في الشجرة", "His place in the tree"))
+                        Text(female ? L10n.t("مكانها في الشجرة", "Her place in the tree") : L10n.t("مكانه في الشجرة", "His place in the tree"))
                             .dsFont(.chip)
                     }
                     .foregroundColor(DS.Color.textOnPrimary)
@@ -369,6 +455,7 @@ struct JoinLinkCandidateCard: View {
 // MARK: - «ابحث في الشجرة يدوياً»
 
 struct JoinLinkManualRow: View {
+    var title: String = L10n.t("ابحث في الشجرة يدوياً", "Search the tree manually")
     let action: () -> Void
 
     var body: some View {
@@ -377,7 +464,7 @@ struct JoinLinkManualRow: View {
                 Image(systemName: "magnifyingglass")
                     .dsGlyph(DS.Glyph.md, weight: .semibold)
                     .accessibilityHidden(true)
-                Text(L10n.t("ابحث في الشجرة يدوياً", "Search the tree manually"))
+                Text(title)
                     .dsFont(.chip)
                 Spacer(minLength: 0)
             }
@@ -423,12 +510,27 @@ struct JoinLinkFooter: View {
                     }
                     .buttonStyle(DSPressStyle())
                     .disabled(!rejectEnabled || busy)
-                    .layoutPriority(0)
+                    .fixedSize()
                 }
-                DSButton(primaryTitle, tint: primaryGreen && primaryEnabled ? DS.Color.success : nil, isLoading: busy, action: onPrimary)
-                    .disabled(!primaryEnabled || busy)
-                    .layoutPriority(1)
-                    .frame(maxWidth: .infinity)
+                if primaryEnabled {
+                    DSButton(primaryTitle, tint: primaryGreen ? DS.Color.success : nil, isLoading: busy, action: onPrimary)
+                        .disabled(busy)
+                        .layoutPriority(1)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    // معطّل = رمادي محايد صريح، لا أخضر باهت (المنتقد ٢٠٢٦-١١-٢٩)
+                    Text(primaryTitle)
+                        .dsFont(.button)
+                        .foregroundColor(DS.Color.textOnPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(DSBox.buttonLabelMinScale)
+                        .padding(.horizontal, DS.Spacing.lg)
+                        .frame(maxWidth: .infinity, minHeight: DSBox.buttonHeight)
+                        .background(DSBox.buttonShape.fill(DS.Color.textTertiary.opacity(DS.Opacity.disabled)))
+                        .layoutPriority(1)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityHint(L10n.t("غير متاح", "Unavailable"))
+                }
             }
             if !links.isEmpty {
                 HStack(spacing: DS.Spacing.xl) {
@@ -467,6 +569,8 @@ struct JoinNewMemberConfirm: View {
     /// مربّع الأيقونة: تحذير كهرماني، أو رابط ذهبي («تأكيد الربط» بلا تنبيه)
     var linkIcon: Bool = false
     var confirmTitle: String = L10n.t("نعم، أضفه عضواً جديداً", "Yes, add as new member")
+    /// سطر صغير رمادي تحت الجملة (تذكير)
+    var footnote: String? = nil
     let onBack: () -> Void
     let onConfirm: () -> Void
 
@@ -511,6 +615,12 @@ struct JoinNewMemberConfirm: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let warning {
                     DSNoteCard(warning, icon: "exclamationmark.triangle.fill", tint: DS.Color.warning)
+                }
+                if let footnote {
+                    Text(footnote)
+                        .dsFont(.caption)
+                        .foregroundColor(DS.Color.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if let under {
                     Text(L10n.t("سيُضاف تحت: \(under)", "Will be added under: \(under)"))
@@ -568,9 +678,12 @@ struct JoinMiniTree: View {
                     .frame(height: DS.Border.width)
                     .padding(.horizontal, DS.Spacing.xxl)
             }
-            DSChipFlow(spacing: DS.Spacing.sm) {
-                ForEach(row) { node($0) }
+            // الصفّ في الوسط حين يتّسع، وإلا يلتفّ
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DS.Spacing.sm) { ForEach(row) { node($0) } }
+                DSChipFlow(spacing: DS.Spacing.sm) { ForEach(row) { node($0) } }
             }
+            .frame(maxWidth: .infinity)
             .padding(.top, row.count > 1 ? DS.Spacing.sm : 0)
             if !legend.isEmpty {
                 HStack(spacing: DS.Spacing.md) {
@@ -636,5 +749,133 @@ struct JoinMiniTree: View {
                                : n.style == .newMember ? DS.Color.success.opacity(DS.Opacity.tintFillFaint) : DS.Color.surface))
         .overlay(shape.strokeBorder(stroke(n.style), style: strokeStyle(n.style)))
         .accessibilityElement(children: .combine)
+    }
+}
+
+
+// MARK: - أسفل بزرّين بلا «رفض» («بنت جديدة»: رجوع/ربط بها + التالي/إضافة)
+
+struct JoinStepFooter: View {
+    let summary: Text?
+    let leadingTitle: String
+    /// إطار كحلي («ربط بها») بدل الرمادي («رجوع»)
+    var leadingOutline: Bool = false
+    let onLeading: () -> Void
+    let primaryTitle: String
+    let primaryGreen: Bool
+    let primaryEnabled: Bool
+    let busy: Bool
+    var links: [(title: String, action: () -> Void)] = []
+    let onPrimary: () -> Void
+
+    var body: some View {
+        VStack(spacing: DS.Spacing.sm) {
+            summary?
+                .dsFont(.caption)
+                .foregroundColor(DS.Color.textSecondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: DS.Spacing.sm) {
+                Button(action: onLeading) {
+                    if leadingOutline {
+                        Text(leadingTitle)
+                            .dsFont(.button)
+                            .foregroundColor(DS.Color.primary)
+                            .padding(.horizontal, DS.Spacing.lg)
+                            .frame(minHeight: DSBox.buttonHeight)
+                            .overlay(DSBox.buttonShape.strokeBorder(DS.Color.primary, lineWidth: DS.Border.widthBold))
+                            .contentShape(DSBox.buttonShape)
+                    } else {
+                        AdminBoxActionFace(title: leadingTitle, style: .plain, fills: false)
+                    }
+                }
+                .buttonStyle(DSPressStyle())
+                .disabled(busy)
+                .fixedSize()
+                if primaryEnabled {
+                    DSButton(primaryTitle, tint: primaryGreen ? DS.Color.success : nil, isLoading: busy, action: onPrimary)
+                        .disabled(busy)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    Text(primaryTitle)
+                        .dsFont(.button)
+                        .foregroundColor(DS.Color.textOnPrimary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, minHeight: DSBox.buttonHeight)
+                        .background(DSBox.buttonShape.fill(DS.Color.textTertiary.opacity(DS.Opacity.disabled)))
+                }
+            }
+            if !links.isEmpty {
+                HStack(spacing: DS.Spacing.xl) {
+                    ForEach(Array(links.enumerated()), id: \.offset) { _, l in
+                        Button(action: l.action) {
+                            Text(l.title).dsFont(.chip).foregroundColor(DS.Color.info)
+                                .frame(minHeight: DS.Icon.tapTarget).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.horizontal, DS.Spacing.lg)
+        .padding(.vertical, DS.Spacing.sm)
+        .background(DS.Color.surface)
+        .overlay(alignment: .top) { Rectangle().fill(DS.Color.cardBorder).frame(height: DS.Border.width) }
+    }
+}
+
+// MARK: - «تمت الإضافة» (new-daughter.png الشاشة ٤)
+
+struct JoinAddedResult: View {
+    let subtitle: String
+    let sentence: Text
+    let onOpenTree: () -> Void
+    let onNext: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: DS.Spacing.md) {
+                Image(systemName: "checkmark")
+                    .dsGlyph(DS.Glyph.lg, weight: .bold)
+                    .foregroundColor(DS.Color.successFill)
+                    .frame(width: DS.Icon.rowLarge, height: DS.Icon.rowLarge)
+                    .background(RoundedRectangle(cornerRadius: DS.Radius.md, style: .continuous).fill(DS.Color.textOnPrimary))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                    Text(L10n.t("تمت الإضافة", "Added")).dsFont(.headline).foregroundColor(DS.Color.textOnPrimary)
+                    Text(subtitle).dsFont(.caption).foregroundColor(DS.Color.textOnPrimary.opacity(DS.Opacity.selectedStroke + DS.Opacity.tintStroke))
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+            }
+            .padding(DS.Spacing.lg)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(DS.Color.successFill)
+            sentence
+                .dsFont(.body)
+                .foregroundColor(DS.Color.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(DS.Spacing.lg)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: DS.Spacing.sm) {
+                Button(action: onOpenTree) {
+                    AdminBoxActionFace(title: L10n.t("فتح في شجرة النساء", "Open in the women's tree"), style: .plain)
+                }
+                .buttonStyle(DSPressStyle())
+                Button(action: onNext) {
+                    AdminBoxActionFace(title: L10n.t("الطلب التالي", "Next request"), style: .primary)
+                }
+                .buttonStyle(DSPressStyle())
+            }
+            .padding(.horizontal, DS.Spacing.lg)
+            .padding(.bottom, DS.Spacing.lg)
+        }
+        .background(DS.Color.surface)
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.xl, style: .continuous))
+        .dsCardShadow()
+        .padding(.horizontal, DS.Spacing.lg)
     }
 }

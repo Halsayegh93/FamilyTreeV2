@@ -164,6 +164,8 @@ struct JoinPhoneMatch: Identifiable, Equatable {
     var birthDiffers = false
     /// الأب أو الجد يختلف عمّا كتبه المتقدّم
     var lineageDiffers = false
+    /// المقارنة بالمتقدّم (روابط الآباء) — nil قبل `compared(with:)`
+    var comparison: JoinNameCompare.Result? = nil
 
     var displayName: String {
         let n = member?.chainThreeName ?? name
@@ -177,7 +179,7 @@ struct JoinPhoneMatch: Identifiable, Equatable {
     /// يُربط به: في الشجرة ومعروف أنه بلا حساب دخول
     var linkable: Bool { member != nil && hasLogin == false }
     /// تطابق مؤكّد: في الشجرة، والاسم الأول نفسه، والميلاد نفسه أو غير معروف — وحده يُختار مسبقاً
-    var confident: Bool { member != nil && !nameDiffers && !lineageDiffers && !birthDiffers }
+    var confident: Bool { member != nil && (comparison?.sure ?? false) }
 
     /// «الاسم مختلف · الميلاد مختلف» — nil حين لا اختلاف
     var differenceLine: String? {
@@ -189,15 +191,20 @@ struct JoinPhoneMatch: Identifiable, Equatable {
 
     /// يملأ `nameDiffers`/`lineageDiffers`/`birthDiffers` بمقارنة المتقدّم (الاسم كلمةً بكلمة — النسب في الاسم نفسه،
     /// والميلاد فقط حين يُعرف عند الاثنين)
-    func compared(with applicant: FamilyMember) -> JoinPhoneMatch {
+    func compared(with applicant: FamilyMember, member lookup: (UUID) -> FamilyMember?) -> JoinPhoneMatch {
         var p = self
-        let r = JoinNameCompare.compare(candidate: member?.fullName ?? name, candidateFamily: member?.familyName,
-                                        applicant: applicant)
+        let r: JoinNameCompare.Result
+        if let m = member {
+            r = JoinNameCompare.compare(m, applicant: applicant, member: lookup)
+        } else {
+            r = JoinNameCompare.compare(name: name, family: nil,
+                                        own: name.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? name,
+                                        fatherId: nil, birth: nil, applicant: applicant, member: lookup)
+        }
+        p.comparison = r
         p.nameDiffers = r.firstDiffers
         p.lineageDiffers = !r.fatherAndGrandfatherSame
-        if let a = JoinMatchTiers.year(applicant.birthDate), let b = JoinMatchTiers.year(member?.birthDate) {
-            p.birthDiffers = abs((Int(a) ?? 0) - (Int(b) ?? 0)) > 2
-        }
+        p.birthDiffers = r.birthDiffers
         return p
     }
 }

@@ -32,6 +32,8 @@ struct AdminJoinBox: View {
     var suggestedMen: [FamilyMember] = []
     /// الأرجح — مختار مسبقاً فقط حين لا لبس (مطابق وحيد، أو تطابق رقم وحيد بلا تعارض — `AdminAllRequestsView.joinPickId`)
     var preselected: UUID? = nil
+    /// يُفتح على خطوة الربط بهذا المرشّح مختاراً و«تأكيد الربط» ظاهراً («ربط» من «كل التفاصيل»)
+    var confirmPick: UUID? = nil
     /// أعضاء الشجرة الذين رقمهم = رقم المتقدّم (خطة إصلاح «الوارد» ٢٠٢٦-١١-٢٩ البند ١) — أولاً في الاقتراحات بشارة «رقمه مطابق»
     var phoneMatches: [JoinPhoneMatch] = []
     /// مرشّحو «مطابق» (الاسم كاملاً بالترتيب) — شارة «الميلاد مطابق / الاسم فقط» لهم وحدهم، لا لـ«قريب»
@@ -39,6 +41,8 @@ struct AdminJoinBox: View {
     var requestAge: String? = nil
     /// يقرّر فيه (ربط/اعتماد) — `canApprove(.joinRequests)` في «الوارد»
     var canDecide: Bool = true
+    /// رقم المتقدّمة وأزرار التواصل معها للمالك والمدير وحدهما
+    var canSeeFemalePhone: Bool = false
     /// «رفض مع سبب» — nil = لا يملك الرفض
     var onReject: ((String?) -> Void)? = nil
     /// «كل التفاصيل» (مربّع الطلب الطويل: الاتصال، التحويل للمدير، السجل)
@@ -77,9 +81,18 @@ struct AdminJoinBox: View {
     @State private var placeFor: UUID? = nil
     /// «أين سيُضاف» — العضو الجديد بين أبناء أبيه
     @State private var newPlaceOpen = false
+    /// «بنت جديدة» (new-daughter.png): ١ اختيار الأب · ٢ بنات الأب — ٠ خارجها
+    @State private var daughterStage = 0
+    @State private var daughterQuery = ""
+    @State private var daughterApplied = ""
+    @State private var showNewDaughterConfirm = false
+    /// «تمت الإضافة» بعد إضافة البنت
+    @State private var addedResult = false
     /// «ابحث في الشجرة يدوياً»: حقل بحث بأسماء رجال الشجرة (بلا حساب) — النتائج تُضاف للمرشّحين
     @State private var manualOpen = false
     @State private var manualQuery = ""
+    /// ما يُبحث به فعلاً — بعد توقّف الكتابة ٢٥٠ م.ث (لا مسح كل الأعضاء مع كل حرف)
+    @State private var manualApplied = ""
 
     // التحميل
     @State private var loaded = false
@@ -117,7 +130,9 @@ struct AdminJoinBox: View {
 
     /// تطابقات الرقم بحساب الدخول المؤكّد من السيرفر إن وصل
     private var phones: [JoinPhoneMatch] {
-        phoneMatches.map { p in
+        // الأنثى تُربط بشجرة النساء — تطابق رقم رجل لا يظهر لها ولا يعطّل اختيار ابنتها
+        guard !female else { return [] }
+        return phoneMatches.map { p in
             var p = p
             if let known = phoneLogin[p.id] { p.hasLogin = known }
             return p
@@ -196,7 +211,7 @@ struct AdminJoinBox: View {
     // MARK: الشكل المعتمد (link-box.png) — خطوتا الرجل في «من العائلة»
 
     private var usesShell: Bool {
-        kind == .familyJoin && !female && (step == .applicant || step == .link)
+        kind == .familyJoin && (step == .applicant || step == .link)
     }
 
     /// ٥٦٠ نقطة، أو أقل على الشاشات الصغيرة
@@ -206,6 +221,12 @@ struct AdminJoinBox: View {
         VStack(spacing: 0) {
             JoinLinkHeader(title: shellTitle, subtitle: shellSubtitle,
                            step: step == .link ? 1 : 0, currentLabel: shellStepLabel,
+                           stepLabels: daughterStage > 0
+                               ? [L10n.t("✓ البيانات", "✓ Details"),
+                                  daughterStage == 1 ? L10n.t("٢ الأب", "2 Father") : L10n.t("✓ الأب", "✓ Father"),
+                                  L10n.t("٣ التأكيد", "3 Confirm")] : nil,
+                           stepIndex: daughterStage == 1 ? 1 : 2,
+                           icon: daughterStage > 0 ? "person.fill" : "link",
                            onClose: onClose)
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: DS.Spacing.md) {
@@ -214,9 +235,15 @@ struct AdminJoinBox: View {
                         placeContent(c, m)
                     } else if newPlaceOpen, let f = newMemberUnder {
                         newPlaceContent(f)
+                    } else if daughterStage == 1 {
+                        daughterFatherContent
+                    } else if daughterStage == 2, let f = fatherPick {
+                        daughterListContent(f)
                     } else {
+                    // التواصل في مكان واحد: بداية الربط (خطوة «البيانات») — المالك ٢٠٢٦-١١-٢٩
                     JoinLinkApplicantCard(name: applicantName, line: shellApplicantLine,
-                                          phone: step == .link ? member?.phoneNumber : nil)
+                                          phone: step == .applicant && canDecide && (!female || canSeeFemalePhone) ? member?.phoneNumber : nil,
+                                          female: female)
                     phoneNoteCard
                     if step == .applicant {
                         VStack(spacing: 0) {
@@ -234,7 +261,7 @@ struct AdminJoinBox: View {
                     }
                 }
                 .padding(DS.Spacing.lg)
-                .id("\(step)-\(placeFor?.uuidString ?? "")-\(newPlaceOpen)")
+                .id("\(step)-\(placeFor?.uuidString ?? "")-\(newPlaceOpen)-\(daughterStage)")
                 .transition(.opacity)
             }
             shellFooter
@@ -269,9 +296,11 @@ struct AdminJoinBox: View {
                                          subtitle: L10n.t("لا يمكن التراجع عن الربط", "Linking can't be undone"),
                                          sentence: Text(L10n.t("سيُربط حساب \(applicantTwoNames) بسجلّ ", "\(applicantTwoNames)'s account will be linked to "))
                                              + Text(verbatim: p.threeNames).fontWeight(.semibold)
-                                             + Text(L10n.t(" في الشجرة. لا يمكن التراجع عن الربط.", " in the tree. This can't be undone.")),
+                                             + Text(verbatim: female ? linkConfirmHusband(p.id) : "")
+                                             + Text(female ? L10n.t(" في شجرة النساء. لا يمكن التراجع عن الربط.", " in the women's tree. This can't be undone.")
+                                                           : L10n.t(" في الشجرة. لا يمكن التراجع عن الربط.", " in the tree. This can't be undone.")),
                                          under: nil, warning: warn, linkIcon: warn == nil,
-                                         confirmTitle: L10n.t("نعم، اربطه", "Yes, link him"),
+                                         confirmTitle: female ? L10n.t("نعم، اربطها", "Yes, link her") : L10n.t("نعم، اربطه", "Yes, link him"),
                                          onBack: { showLinkConfirm = false },
                                          onConfirm: {
                                              showLinkConfirm = false
@@ -282,25 +311,331 @@ struct AdminJoinBox: View {
                 .transition(.opacity)
             }
         }
+        .overlay {
+            if showNewDaughterConfirm, let f = fatherPick {
+                ZStack {
+                    DS.Color.textPrimary.opacity(DS.Opacity.tintStroke)
+                        .onTapGesture { showNewDaughterConfirm = false }
+                    let same = sameNameDaughter(of: f)
+                    JoinNewMemberConfirm(title: L10n.t("إضافة بنت جديدة؟", "Add a new daughter?"),
+                                         subtitle: L10n.t("تأكيد أخير", "Final check"),
+                                         sentence: Text(L10n.t("ستُضاف ", "")) + Text(verbatim: applicantFirstWord).fontWeight(.semibold)
+                                             + Text(L10n.t(" بنتاً جديدة تحت ", " will be added as a new daughter under "))
+                                             + Text(verbatim: f.chainThreeName).fontWeight(.semibold)
+                                             + Text(L10n.t(" في شجرة النساء، ويُربط حسابها بها.", " in the women's tree, and her account linked to it.")),
+                                         under: nil,
+                                         confirmTitle: L10n.t("نعم، أضفها", "Yes, add her"),
+                                         footnote: same.map { L10n.t("له بنت باسم «\(first($0))» — اخترت أنها شخص آخر.",
+                                                                     "He has a daughter named «\(first($0))» — you chose she's someone else.") },
+                                         onBack: { showNewDaughterConfirm = false },
+                                         onConfirm: {
+                                             showNewDaughterConfirm = false
+                                             confirmFrom = .newMember
+                                             execute(.addAndLink)
+                                         })
+                }
+                .transition(.opacity)
+            }
+        }
+        .overlay {
+            if addedResult {
+                ZStack {
+                    DS.Color.textPrimary.opacity(DS.Opacity.tintStroke)
+                    JoinAddedResult(subtitle: JoinNameCompare.threeNames(applicantName, family: member?.familyName)
+                                        + L10n.t(" · شجرة النساء", " · women's tree"),
+                                    sentence: Text(L10n.t("أُضيفت ", "")) + Text(verbatim: applicantFirstWord).fontWeight(.semibold)
+                                        + Text(L10n.t(" تحت ", " was added under "))
+                                        + Text(verbatim: fatherPick?.chainThreeName ?? "").fontWeight(.semibold)
+                                        + Text(L10n.t("، وفُعِّل حسابها، ووصلها إشعار القبول.", ", her account is active, and she was notified.")),
+                                    onOpenTree: {
+                                        onDone()
+                                        TreeTabContainer.openWomenOnAppear = true
+                                        NotificationCenter.default.post(name: .openWomenTree, object: nil)
+                                    },
+                                    onNext: { onDone() })
+                }
+                .transition(.opacity)
+            }
+        }
         .animation(reduceMotion ? nil : DSMotion.fade, value: showNewMemberBox)
         .animation(reduceMotion ? nil : DSMotion.fade, value: showLinkConfirm)
+        .animation(reduceMotion ? nil : DSMotion.fade, value: showNewDaughterConfirm)
+        .animation(reduceMotion ? nil : DSMotion.fade, value: addedResult)
     }
 
     /// «المتقدّم · ذكر» (المالك ٢٠٢٦-١١-٢٩)
     private var shellApplicantLine: String {
-        L10n.t("المتقدّم", "Applicant") + " · " + L10n.t(T.male, "Male")
+        guard female else { return L10n.t("المتقدّم", "Applicant") + " · " + L10n.t(T.male, "Male") }
+        let head = L10n.t("المتقدّمة", "Applicant")
+        if step == .applicant { return head + " · " + L10n.t(T.female, "Female") }
+        if let f = chosenFatherName { return head + " · " + L10n.t("الأب الذي اختارته: \(f)", "Father she chose: \(f)") }
+        return head + " · " + L10n.t("لم تختر أباً — بحث بالاسم", "No father chosen — name search")
     }
 
-    /// المرشّحون بالشكل الجديد: تطابق الرقم أولاً ثم مطابقات الاسم — والحقائق القصيرة
+    // MARK: الأنثى بالشكل نفسه (link-box-female.png · new-daughter.png)
+
+    /// الأب الذي اختارته عند التسجيل — من طلبها
+    private var chosenFather: FamilyMember? { womanRequest?.fatherId.flatMap { memberVM.member(byId: $0) } }
+
+    private var chosenFatherName: String? {
+        if let f = chosenFather { return JoinNameCompare.threeNames(f.fullName, family: f.familyName) }
+        let n = (womanRequest?.fatherName ?? "").trimmingCharacters(in: .whitespaces)
+        return n.isEmpty ? nil : n
+    }
+
+    private func womanLookup(_ id: UUID) -> FamilyMember? {
+        memberVM.member(byId: id) ?? women.first { $0.id == id }
+    }
+
+    /// بنات رجل في شجرة النساء (`parent_id`)
+    private func daughters(of id: UUID) -> [FamilyMember] {
+        women.filter { $0.isFemale && $0.fatherId == id }.sorted { ($0.sortOrder ?? 0) < ($1.sortOrder ?? 0) }
+    }
+
+    /// المرشّحات: بنات الأب الذي اختارته، وإلا بحث بالاسم في شجرة النساء
+    private var femalePeople: [FamilyMember] {
+        guard let m = member else { return [] }
+        var out: [FamilyMember]
+        if let fid = womanRequest?.fatherId {
+            out = daughters(of: fid)
+        } else {
+            let families = NameMatcher.familyKeys()
+            let applicant = NameMatcher.chain(m.fullName, families: families)
+            out = women.filter(\.isFemale).compactMap { w -> (FamilyMember, NameMatcher.Result)? in
+                let r = NameMatcher.compare(applicant, NameMatcher.chain(w.fullName, families: families))
+                return r.isStrong ? (w, r) : nil
+            }
+            .sorted { NameMatcher.ranksBefore($0.1, $1.1) }.prefix(8).map(\.0)
+        }
+        let shown = Set(out.map(\.id))
+        return out + manualResults.filter { !shown.contains($0.id) }
+    }
+
+    private func womanLocked(_ w: FamilyMember) -> Bool {
+        guard let m = member else { return false }
+        if w.isDeceased == true { return true }
+        return WomenStore.linkedUserByWoman[w.id].map { $0 != m.id } ?? false
+    }
+
+    /// بطاقة مرشّحة: الاسم كاملاً بالكلمة المختلفة حمراء، «الاسم مطابق» / «الأب أو الجد مختلف»، الزوج حين يتشابه اسمان، والحساب
+    private func womanCandidate(_ w: FamilyMember, among list: [FamilyMember]) -> JoinLinkCandidate? {
+        guard let applicant = member else { return nil }
+        let r = JoinNameCompare.compare(w, applicant: applicant, member: womanLookup)
+        var chips: [JoinLinkChip] = []
+        if r.firstSame {
+            chips += Self.lineageChips(r, nameChip: L10n.t("الاسم مطابق", "Name matches"))
+        } else if r.steps.prefix(2).contains(where: { !$0.ok }) {
+            chips.append(JoinLinkChip(text: L10n.t("الأب أو الجد مختلف", "Father or grandfather differs"), tone: .amber))
+        }
+        let key = NameMatcher.linkKey(first(w))
+        if list.filter({ NameMatcher.linkKey(first($0)) == key }).count > 1 {
+            if let h = w.husbandId.flatMap(womanLookup) {
+                chips.append(JoinLinkChip(text: L10n.t("زوجة: \(h.chainThreeName)", "Wife of \(h.chainThreeName)"), tone: .grey))
+            } else {
+                chips.append(JoinLinkChip(text: L10n.t("بلا زوج مسجّل", "No husband recorded"), tone: .grey))
+            }
+        }
+        if let y = JoinMatchTiers.year(w.birthDate).flatMap({ Int($0) }), let g = r.birthGap {
+            chips.append(abs(g) <= 2 ? JoinLinkChip(text: L10n.t("مواليد \(y)", "Born \(y)"), tone: .green)
+                         : JoinLinkChip(text: L10n.t("مواليد \(y) · بفرق " + JoinNameCompare.years(abs(g)), "Born \(y) · \(abs(g)) yrs apart"), tone: .red))
+        }
+        let locked = womanLocked(w)
+        let dead = w.isDeceased == true
+        chips.append(JoinLinkChip(text: dead ? L10n.t("متوفاة", "Deceased")
+                                  : locked ? L10n.t("لها حساب دخول", "Has a login") : L10n.t("بلا حساب", "No account"), tone: .grey))
+        return JoinLinkCandidate(id: w.id, name: r, spokenName: w.fullName, chips: chips,
+                                 lockReason: dead ? L10n.t("متوفاة — لا يمكن الربط بها", "Deceased — can't link to her")
+                                     : locked ? L10n.t("لها حساب دخول — لا يمكن الربط بها", "She has a login — can't link to her") : nil,
+                                 threeNames: JoinNameCompare.threeNames(w.fullName, family: w.familyName),
+                                 birthYear: JoinMatchTiers.year(w.birthDate))
+    }
+
+    /// بنتان فأكثر باسمها الأول تحت الأب الذي اختارته
+    private var sameNameSisters: Int {
+        guard let fid = womanRequest?.fatherId, let m = member else { return 0 }
+        let key = NameMatcher.linkKey(m.nameUnits.first ?? m.firstName)
+        return daughters(of: fid).filter { NameMatcher.linkKey(first($0)) == key }.count
+    }
+
+    /// بنت الأب بنفس اسمها (لتنبيه «بنت جديدة»)
+    private func sameNameDaughter(of f: FamilyMember) -> FamilyMember? {
+        guard let m = member else { return nil }
+        let key = NameMatcher.linkKey(m.nameUnits.first ?? m.firstName)
+        return daughters(of: f.id).first { NameMatcher.linkKey(first($0)) == key }
+    }
+
+    /// «بنت جديدة بدل الربط»: الأب الذي اختارته ← بناته، وإلا اختيار الأب أولاً
+    private func openNewDaughter() {
+        errorText = nil
+        placeFor = nil
+        if let f = chosenFather {
+            fatherPick = f
+            daughterStage = 2
+        } else {
+            let typed = member.map(JoinNameCompare.typedWords) ?? []
+            daughterQuery = typed.dropFirst().prefix(2).joined(separator: " ")
+            daughterApplied = daughterQuery
+            fatherPick = daughterFatherResults.first
+            daughterStage = 1
+        }
+    }
+
+    /// رجال الشجرة بالاسم المكتوب — مع عدد بناتهم في شجرة النساء
+    private var daughterFatherResults: [FamilyMember] {
+        let q = daughterApplied.trimmingCharacters(in: .whitespaces)
+        guard q.count >= 2 else { return [] }
+        let men = memberVM.allMembers.filter { !$0.isFemale && $0.role != .pending && $0.hasName }
+        return Array(NameSearch.filter(men, query: q) { $0.fullName }.prefix(8))
+    }
+
+    private func daughtersCountText(_ n: Int) -> String {
+        switch n {
+        case 0: return L10n.t("بلا بنات", "No daughters")
+        case 1: return L10n.t("له بنت واحدة", "One daughter")
+        case 2: return L10n.t("له بنتان", "Two daughters")
+        case 3...10: return L10n.t("له \(n) بنات", "\(n) daughters")
+        default: return L10n.t("له \(n) بنتاً", "\(n) daughters")
+        }
+    }
+
+    @ViewBuilder
+    private var daughterFatherContent: some View {
+        JoinLinkApplicantCard(name: applicantName, line: L10n.t("المتقدّمة · لم تختر أباً", "Applicant · no father chosen"), female: true)
+        DSSearchField(text: $daughterQuery, placeholder: L10n.t("اسم الأب", "Father's name"))
+            .task(id: daughterQuery) {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                if !Task.isCancelled { daughterApplied = daughterQuery }
+            }
+        let list = daughterFatherResults
+        HStack {
+            Text(L10n.t("رجال في الشجرة بهذا الاسم", "Men in the tree with this name"))
+            Spacer(minLength: DS.Spacing.sm)
+            Text(L10n.t("\(list.count) نتائج", "\(list.count) results"))
+        }
+        .dsFont(.caption)
+        .foregroundColor(DS.Color.textTertiary)
+        ForEach(list) { m in
+            let on = fatherPick?.id == m.id
+            let shape = RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
+            Button { fatherPick = m } label: {
+                HStack(spacing: DS.Spacing.md) {
+                    Image(systemName: on ? "largecircle.fill.circle" : "circle")
+                        .dsGlyph(DS.Glyph.xl, weight: .regular)
+                        .foregroundColor(on ? DS.Color.successFill : DS.Color.cardBorderStrong)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                        Text(verbatim: m.fullName).dsFont(.rowTitle).fontWeight(.semibold)
+                            .foregroundColor(DS.Color.textPrimary).lineLimit(2)
+                        Text((m.isDeceased == true ? L10n.t("متوفى · ", "Deceased · ") : "") + daughtersCountText(daughters(of: m.id).count))
+                            .dsFont(.caption).foregroundColor(DS.Color.textTertiary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(DS.Spacing.md)
+                .background(shape.fill(on ? DS.Color.success.opacity(DS.Opacity.tintFillFaint) : DS.Color.surface))
+                .overlay(shape.strokeBorder(on ? DS.Color.successFill : DS.Color.cardBorder,
+                                            lineWidth: on ? DS.Border.widthBold : DS.Border.width))
+                .contentShape(shape)
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+        }
+    }
+
+    @ViewBuilder
+    private func daughterListContent(_ f: FamilyMember) -> some View {
+        JoinLinkApplicantCard(name: applicantName,
+                              line: L10n.t("المتقدّمة · الأب: \(f.chainThreeName)", "Applicant · father: \(f.chainThreeName)"),
+                              female: true)
+        let list = daughters(of: f.id)
+        let same = sameNameDaughter(of: f)
+        if let same {
+            DSNoteCard(L10n.t("له بنت بنفس الاسم: «\(JoinNameCompare.threeNames(same.fullName, family: same.familyName))» — تأكّد أنها ليست هي قبل الإضافة.",
+                              "He has a daughter with the same name: «\(JoinNameCompare.threeNames(same.fullName, family: same.familyName))» — make sure it isn't her before adding."),
+                       icon: "exclamationmark.triangle.fill", tint: DS.Color.warning)
+        }
+        HStack {
+            Text(L10n.t("بنات \(f.chainThreeName) الحاليّات", "\(f.chainThreeName)'s current daughters"))
+            Spacer(minLength: DS.Spacing.sm)
+            Text(daughtersCountText(list.count))
+        }
+        .dsFont(.caption)
+        .foregroundColor(DS.Color.textTertiary)
+        if list.isEmpty {
+            DSNoteCard(L10n.t("لا بنات له في شجرة النساء بعد.", "He has no daughters in the women's tree yet."),
+                       icon: "info.circle.fill", tint: DS.Color.info)
+        }
+        ForEach(list) { d in
+            let isSame = d.id == same?.id
+            let shape = RoundedRectangle(cornerRadius: DS.Radius.lg, style: .continuous)
+            HStack(spacing: DS.Spacing.sm) {
+                VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                    Text(verbatim: d.fullName).dsFont(.rowTitle).fontWeight(isSame ? .semibold : .regular)
+                        .foregroundColor(DS.Color.textPrimary).lineLimit(2)
+                    Text(verbatim: [d.husbandId.flatMap(womanLookup).map { L10n.t("زوجة: \($0.chainThreeName)", "Wife of \($0.chainThreeName)") },
+                                    d.isDeceased == true ? L10n.t("متوفاة", "Deceased")
+                                        : womanLocked(d) ? L10n.t("لها حساب", "Has an account") : L10n.t("بلا حساب", "No account")]
+                        .compactMap { $0 }.joined(separator: " · "))
+                        .dsFont(.caption).foregroundColor(DS.Color.textTertiary)
+                }
+                Spacer(minLength: 0)
+                if isSame {
+                    DSStatusChip(text: L10n.t("نفس الاسم", "Same name"), tint: DS.Color.warning, size: .mini)
+                }
+            }
+            .padding(DS.Spacing.md)
+            .background(shape.fill(isSame ? DS.Color.warning.opacity(DS.Opacity.tintFillFaint) : DS.Color.surface))
+            .overlay(shape.strokeBorder(isSame ? DS.Color.warning.opacity(DS.Opacity.tintStroke) : DS.Color.cardBorder,
+                                        lineWidth: DS.Border.width))
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    /// شرائح النسب من روابط الآباء: الأب والجد مطابقان (أخضر، أو `nameChip`) · مختلف · غير مسجّل — وجدّ الأب المختلف وحده
+    /// شريحة كهرمانية مستقلّة لا تقلب الحكم
+    static func lineageChips(_ r: JoinNameCompare.Result, nameChip: String?) -> [JoinLinkChip] {
+        if r.steps.prefix(2).contains(where: { !$0.ok }) {
+            return [JoinLinkChip(text: L10n.t("الأب أو الجد مختلف", "Father or grandfather differs"), tone: .amber)]
+        }
+        if r.steps.isEmpty { return [JoinLinkChip(text: L10n.t("الأب والجد غير مسجّلين", "Father and grandfather not in the tree"), tone: .amber)] }
+        if r.steps.count == 1 { return [JoinLinkChip(text: L10n.t("الجد غير مسجّل", "Grandfather not in the tree"), tone: .amber)] }
+        var out: [JoinLinkChip] = []
+        if let nameChip { out.append(JoinLinkChip(text: nameChip, tone: .green)) }
+        if r.steps.count > 2, !r.steps[2].ok { out.append(JoinLinkChip(text: L10n.t("جدّ الأب مختلف", "Great-grandfather differs"), tone: .amber)) }
+        return out
+    }
+
+    /// المرشّحون مرة واحدة لكل تغيّر في مدخلاتهم (لا لكل قراءة في الرسم — المنتقد ٢٠٢٦-١١-٢٩)
+    private final class CandidateCache {
+        var key = ""
+        var list: [JoinLinkCandidate] = []
+    }
+    @State private var candidateCache = CandidateCache()
+
     private var shellCandidateList: [JoinLinkCandidate] {
+        let key = phones.map { "\($0.id)\($0.hasLogin.map { String($0) } ?? "?")" }.joined()
+            + suggestedMen.map(\.id.uuidString).joined() + manualApplied + "\(memberVM.allMembers.count)"
+            + "\(women.count)-\(womanRequest?.fatherId?.uuidString ?? "")"
+        if candidateCache.key == key { return candidateCache.list }
+        // المقفولون (متوفاة/له حساب) آخر القائمة — بعد القابلين للربط، والترتيب داخل كلٍّ كما هو
+        let built = buildCandidateList()
+        let list = built.filter { $0.lockReason == nil } + built.filter { $0.lockReason != nil }
+        candidateCache.key = key
+        candidateCache.list = list
+        return list
+    }
+
+    /// المرشّحون بالشكل الجديد: تطابق الرقم أولاً ثم مطابقات الاسم — والحقائق القصيرة (النسب من روابط الآباء)
+    private func buildCandidateList() -> [JoinLinkCandidate] {
         guard let applicant = member else { return [] }
-        let phoneIds = Set(phones.map(\.id))
-        var men = phones.compactMap(\.member) + suggestedMen.filter { !phoneIds.contains($0.id) }
-        let shown = Set(men.map(\.id))
-        men += manualResults.filter { !shown.contains($0.id) }
-        let applicantYear = JoinMatchTiers.year(applicant.birthDate).flatMap { Int($0) }
+        if female {
+            let list = femalePeople
+            return list.compactMap { womanCandidate($0, among: list) }
+        }
+        let men = shellMen
+        let lookup: (UUID) -> FamilyMember? = { memberVM.member(byId: $0) }
         return men.map { m in
-            let r = JoinNameCompare.compare(candidate: m.fullName, candidateFamily: m.familyName, applicant: applicant)
+            let r = JoinNameCompare.compare(m, applicant: applicant, member: lookup)
             let phone = phones.first { $0.id == m.id }
             var chips: [JoinLinkChip] = []
             if let phone {
@@ -308,18 +643,17 @@ struct AdminJoinBox: View {
             }
             if phone != nil && r.firstDiffers {
                 chips.append(JoinLinkChip(text: L10n.t("الاسم الأول مختلف", "First name differs"), tone: .amber))
-            } else if r.lineageMatches {
-                chips.append(JoinLinkChip(text: L10n.t("الأب والجد مطابقان", "Father and grandfather match"), tone: .green))
-            } else {
-                chips.append(JoinLinkChip(text: L10n.t("الأب أو الجد مختلف", "Father or grandfather differs"), tone: .amber))
             }
+            chips += Self.lineageChips(r, nameChip: phone != nil && r.firstDiffers ? nil
+                                           : L10n.t("الأب والجد مطابقان", "Father and grandfather match"))
             let year = JoinMatchTiers.year(m.birthDate)
-            if let y = year.flatMap({ Int($0) }), let a = applicantYear {
-                let d = a - y
+            // الميلاد فقط حين يُعرف للطرفين — بفرق أكثر من سنتين أحمر
+            if let y = year.flatMap({ Int($0) }), let g = r.birthGap {
+                let d = -g
                 if abs(d) <= 2 {
                     chips.append(JoinLinkChip(text: L10n.t("مواليد \(y)", "Born \(y)"), tone: .green))
                 } else {
-                    let gap = d > 0 ? L10n.t("أكبر بـ \(d) سنة", "\(d) yrs older") : L10n.t("أصغر بـ \(-d) سنة", "\(-d) yrs younger")
+                    let gap = d > 0 ? L10n.t("أكبر " + JoinNameCompare.byYears(d), "\(d) yrs older") : L10n.t("أصغر " + JoinNameCompare.byYears(-d), "\(-d) yrs younger")
                     chips.append(JoinLinkChip(text: L10n.t("مواليد \(y) · ", "Born \(y) · ") + gap, tone: .red))
                 }
             }
@@ -339,38 +673,60 @@ struct AdminJoinBox: View {
     @ViewBuilder
     private var shellCandidates: some View {
         let list = shellCandidateList
+        if female && sameNameSisters >= 2 {
+            DSNoteCard(L10n.t("بنتان بنفس الاسم تحت نفس الأب — تأكّد من الزوج قبل الاختيار.",
+                              "Two daughters with the same name under the same father — check the husband before picking."),
+                       icon: "exclamationmark.triangle.fill", tint: DS.Color.warning)
+        }
         HStack {
-            Text(L10n.t("اختر سجلّه في الشجرة", "Pick his record in the tree"))
+            if female {
+                Text(womanRequest?.fatherId != nil
+                     ? L10n.t("بنات \(chosenFatherName ?? "") في الشجرة", "\(chosenFatherName ?? "")'s daughters in the tree")
+                     : L10n.t("أسماء مشابهة في شجرة النساء", "Similar names in the women's tree"))
+            } else {
+                Text(L10n.t("اختر سجلّه في الشجرة", "Pick his record in the tree"))
+            }
             Spacer(minLength: DS.Spacing.sm)
-            Text(list.count == 0 ? L10n.t("لا تطابق", "No match")
-                 : list.count == 1 ? L10n.t("تطابق واحد", "One match")
-                 : list.count == 2 ? L10n.t("مرشّحان", "Two candidates")
-                 : L10n.t("\(list.count) مرشّحين", "\(list.count) candidates"))
+            Text(female && sameNameSisters >= 2 ? L10n.t("بنتان بنفس الاسم", "Two with the same name")
+                 : list.count == 0 ? L10n.t("لا تطابق", "No match")
+                 : list.count == 1 ? (female ? L10n.t("واحدة", "One") : L10n.t("تطابق واحد", "One match"))
+                 : list.count == 2 ? (female ? L10n.t("اثنتان", "Two") : L10n.t("مرشّحان", "Two candidates"))
+                 : (female ? L10n.t("\(list.count) بنات", "\(list.count) daughters") : L10n.t("\(list.count) مرشّحين", "\(list.count) candidates")))
         }
         .dsFont(.caption)
         .foregroundColor(DS.Color.textTertiary)
         if list.isEmpty {
-            DSNoteCard(L10n.t("لا يوجد تطابق في الشجرة. الموافقة تُضيفه عضواً جديداً بعد التأكيد.",
-                              "No match in the tree. Approving adds him as a new member after confirmation."),
+            DSNoteCard(female ? L10n.t("لا توجد بنت بهذا الاسم في شجرة النساء. الموافقة تُضيفها بنتاً جديدة بعد التأكيد.",
+                                       "No daughter with this name in the women's tree. Approving adds her as a new daughter after confirmation.")
+                              : L10n.t("لا يوجد تطابق في الشجرة. الموافقة تُضيفه عضواً جديداً بعد التأكيد.",
+                                       "No match in the tree. Approving adds him as a new member after confirmation."),
                        icon: "person.badge.plus", tint: DS.Color.warning)
         }
         ForEach(Array(list.enumerated()), id: \.element.id) { i, c in
             JoinLinkCandidateCard(candidate: c, selected: picked == c.id, onTap: {
                 picked = picked == c.id ? nil : c.id
-            }, onPlace: { placeFor = c.id })
+            }, onPlace: { placeFor = c.id }, female: female)
             .dsStaggerIn(i)
         }
         if manualOpen {
             DSSearchField(text: $manualQuery, placeholder: L10n.t("اسم صاحب السجلّ", "Name of the record"))
+                .task(id: manualQuery) {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    if !Task.isCancelled { manualApplied = manualQuery }
+                }
         } else {
-            JoinLinkManualRow { manualOpen = true }
+            JoinLinkManualRow(title: female ? L10n.t("ابحث في شجرة النساء يدوياً", "Search the women's tree manually")
+                                            : L10n.t("ابحث في الشجرة يدوياً", "Search the tree manually")) { manualOpen = true }
         }
     }
 
     /// نتائج البحث اليدوي: رجال الشجرة الأحياء بلا رقم ولا حساب (نفس شرط مرشّحي الربط)
     private var manualResults: [FamilyMember] {
-        let q = manualQuery.trimmingCharacters(in: .whitespaces)
+        let q = manualApplied.trimmingCharacters(in: .whitespaces)
         guard manualOpen, q.count >= 2, let m = member else { return [] }
+        if female {
+            return Array(NameSearch.filter(women.filter(\.isFemale), query: q) { $0.fullName }.prefix(6))
+        }
         let accounts = AdminAccountsStore.shared
         let men = memberVM.allMembers.filter { x in
             !x.isFemale && x.role != .pending && x.id != m.id && x.hasName && x.isDeceased != true
@@ -381,7 +737,10 @@ struct AdminJoinBox: View {
 
     private var pickedCandidate: JoinLinkCandidate? {
         guard let picked else { return nil }
-        return shellCandidateList.first { $0.id == picked && $0.lockReason == nil }
+        if let c = shellCandidateList.first(where: { $0.id == picked }) { return c.lockReason == nil ? c : nil }
+        // «ربط بها» من بنات أب آخر اختير في «بنت جديدة»
+        if female, let w = women.first(where: { $0.id == picked }), let c = womanCandidate(w, among: [w]), c.lockReason == nil { return c }
+        return nil
     }
 
     @ViewBuilder
@@ -397,8 +756,42 @@ struct AdminJoinBox: View {
                                    (L10n.t("اختيار أب آخر", "Pick another father"), { newPlaceOpen = false; errorText = nil; step = .newMember })],
                            onReject: onReject == nil ? nil : { reason = ""; askReason = true },
                            onPrimary: { fatherPick = f; confirmFrom = .newMember; execute(.addAndLink) })
+        } else if daughterStage == 1 {
+            JoinStepFooter(summary: fatherPick.map { f in Text(L10n.t("ستُضاف تحت ", "Will be added under ")) + Text(verbatim: f.chainThreeName).fontWeight(.semibold) },
+                           leadingTitle: L10n.t("رجوع", "Back"), onLeading: { daughterStage = 0 },
+                           primaryTitle: L10n.t("التالي", "Next"), primaryGreen: false,
+                           primaryEnabled: canDecide && fatherPick != nil, busy: busy,
+                           onPrimary: { daughterStage = 2 })
+        } else if daughterStage == 2, let f = fatherPick {
+            let same = sameNameDaughter(of: f)
+            JoinStepFooter(summary: same == nil ? Text(L10n.t("ستُضاف بنتاً جديدة تحت ", "Will be added as a new daughter under ")) + Text(verbatim: f.chainThreeName).fontWeight(.semibold)
+                                               : Text(L10n.t("إن كانت هي: اربطها بها بدل الإضافة", "If it's her: link to her instead of adding")),
+                           leadingTitle: same == nil ? L10n.t("رجوع", "Back") : L10n.t("ربط بها", "Link to her"),
+                           leadingOutline: same != nil,
+                           onLeading: {
+                               if let same {
+                                   // بنتان فأكثر بالاسم نفسه: الرجوع للقائمة للاختيار بالزوج؛ وواحدة: مباشرة (والتأكيد يذكر زوجها)
+                                   let key = NameMatcher.linkKey(first(same))
+                                   let twins = daughters(of: f.id).filter { NameMatcher.linkKey(first($0)) == key }
+                                   daughterStage = 0
+                                   step = .link
+                                   if twins.count >= 2 || womanLocked(same) {
+                                       picked = nil
+                                   } else {
+                                       picked = same.id
+                                       showLinkConfirm = true
+                                   }
+                               } else {
+                                   daughterStage = chosenFather == nil ? 1 : 0
+                               }
+                           },
+                           primaryTitle: L10n.t("إضافة بنت جديدة", "Add a new daughter"), primaryGreen: true,
+                           primaryEnabled: canDecide && womanRequest != nil, busy: busy,
+                           links: chosenFather == nil ? [(L10n.t("‹ اختيار أب آخر", "‹ Pick another father"), { daughterStage = 1 })]
+                                                      : [(L10n.t("‹ رجوع للربط", "‹ Back to linking"), { daughterStage = 0 })],
+                           onPrimary: { showNewDaughterConfirm = true })
         } else if step == .applicant {
-            JoinLinkFooter(summary: Text(L10n.t("راجع البيانات ثم انتقل لاختيار سجلّه في الشجرة.",
+            JoinLinkFooter(summary: Text(female ? L10n.t("راجع البيانات ثم انتقل لاختيار سجلّها في شجرة النساء.", "Review the details, then pick her record in the women's tree.") : L10n.t("راجع البيانات ثم انتقل لاختيار سجلّه في الشجرة.",
                                                 "Review the details, then pick his record in the tree.")),
                            rejectEnabled: canDecide, primaryTitle: L10n.t(T.toLink, "Next: link"),
                            primaryGreen: false, primaryEnabled: canDecide, busy: busy,
@@ -406,27 +799,31 @@ struct AdminJoinBox: View {
                            onReject: onReject == nil ? nil : { reason = ""; askReason = true },
                            onPrimary: { errorText = nil; step = .link })
         } else if nothingToLink {
-            JoinLinkFooter(summary: Text(L10n.t("لا يوجد سجلّ له في الشجرة.", "He has no record in the tree.")),
+            JoinLinkFooter(summary: Text(female ? L10n.t("لا يوجد سجلّ لها في شجرة النساء.", "She has no record in the women's tree.")
+                                                : L10n.t("لا يوجد سجلّ له في الشجرة.", "He has no record in the tree.")),
                            rejectEnabled: canDecide,
-                           primaryTitle: L10n.t("إضافة عضو جديد للشجرة", "Add a new member to the tree"),
+                           primaryTitle: female ? L10n.t("إضافة بنت جديدة لشجرة النساء", "Add a new daughter to the women's tree")
+                                                : L10n.t("إضافة عضو جديد للشجرة", "Add a new member to the tree"),
                            primaryGreen: true, primaryEnabled: canDecide, busy: busy,
                            links: [(L10n.t("‹ رجوع للبيانات", "‹ Back to details"), { errorText = nil; step = .applicant })],
                            onReject: onReject == nil ? nil : { reason = ""; askReason = true },
-                           onPrimary: { openNewPlace() })
+                           onPrimary: { if female { openNewDaughter() } else { openNewPlace() } })
         } else {
             let pick = pickedCandidate
             let summary: Text = pick.map { p in
-                Text(L10n.t("سيُربط حسابه بسجلّ ", "His account will be linked to "))
+                Text(female ? L10n.t("سيُربط حسابها بسجلّ ", "Her account will be linked to ") : L10n.t("سيُربط حسابه بسجلّ ", "His account will be linked to "))
                 + Text(verbatim: p.threeNames).fontWeight(.semibold).foregroundColor(DS.Color.textPrimary)
+                + Text(female ? L10n.t(" في شجرة النساء", " in the women's tree") : "")
             } ?? Text(L10n.t("لم تختر سجلاً بعد", "No record picked yet"))
             JoinLinkFooter(summary: summary, rejectEnabled: canDecide,
                            primaryTitle: pick.map { L10n.t("ربط بـ \($0.threeNames)", "Link to \($0.threeNames)") }
                                ?? L10n.t("اختر الشخص الصحيح", "Pick the right person"),
                            primaryGreen: true, primaryEnabled: canDecide && pick != nil, busy: busy,
                            links: [(L10n.t("‹ رجوع للبيانات", "‹ Back to details"), { errorText = nil; step = .applicant }),
-                                   (L10n.t("عضو جديد بدل الربط", "New member instead"), {
+                                   (female ? L10n.t("بنت جديدة بدل الربط", "New daughter instead") : L10n.t("عضو جديد بدل الربط", "New member instead"), {
                                        errorText = nil
-                                       if linkPhones { showNewMemberBox = true } else { openNewPlace() }
+                                       if female { openNewDaughter() }
+                                       else if linkPhones { showNewMemberBox = true } else { openNewPlace() }
                                    })],
                            onReject: onReject == nil ? nil : { reason = ""; askReason = true },
                            onPrimary: { showLinkConfirm = true })
@@ -443,20 +840,30 @@ struct AdminJoinBox: View {
     // MARK: «مكانه في الشجرة» و«أين سيُضاف» (link-tree.png)
 
     private var shellTitle: String {
-        if placeFor != nil { return L10n.t("مكانه في الشجرة", "His place in the tree") }
-        if newPlaceOpen { return L10n.t("أين سيُضاف", "Where he'll be added") }
+        if placeFor != nil { return female ? L10n.t("مكانها في الشجرة", "Her place in the tree") : L10n.t("مكانه في الشجرة", "His place in the tree") }
+        if daughterStage > 0 { return L10n.t("بنت جديدة", "New daughter") }
+        if female { return L10n.t("ربط بشجرة النساء", "Link in the women's tree") }
+        // بلا تطابق رقم هذه الصفحة هي التأكيد نفسه (المنتقد ٢٠٢٦-١١-٢٩)
+        if newPlaceOpen { return linkPhones ? L10n.t("أين سيُضاف", "Where he'll be added") : L10n.t("تأكيد الإضافة", "Confirm adding") }
         return L10n.t("ربط بالشجرة", "Link to the tree")
     }
 
     private var shellSubtitle: String {
         if let pid = placeFor, let m = shellMen.first(where: { $0.id == pid }) { return m.fullName }
         if newPlaceOpen { return applicantName }
+        if daughterStage == 1 { return L10n.t("اختر أباها أولاً", "Pick her father first") }
+        if daughterStage == 2 { return L10n.t("تحقّق من بنات الأب", "Check the father's daughters") }
+        if female {
+            return L10n.t(T.joinTitle, "Join request") + " · " + L10n.t(T.female, "Female") + " · "
+                + (loaded && womanRequest?.fatherId == nil ? L10n.t("لم تختر أباً", "No father chosen") : L10n.t(T.fromFamily, "From the family"))
+        }
         return L10n.t(T.joinTitle, "Join request") + " · "
             + (kind == .outsideJoin ? L10n.t(T.fromOutside, "From outside the family") : L10n.t(T.fromFamily, "From the family"))
     }
 
     private var shellStepLabel: String? {
-        if placeFor != nil { return L10n.t("٢ الربط — تحقّق من مكانه", "2 Link — check his place") }
+        if placeFor != nil { return female ? L10n.t("٢ الربط — تحقّق من مكانها", "2 Link — check her place") : L10n.t("٢ الربط — تحقّق من مكانه", "2 Link — check his place") }
+        if female && step == .link { return L10n.t("٢ الربط — اختر سجلّها", "2 Link — pick her record") }
         if newPlaceOpen { return L10n.t("٢ إضافة عضو جديد", "2 Add a new member") }
         return nil
     }
@@ -477,6 +884,7 @@ struct AdminJoinBox: View {
 
     /// رجال المرشّحين كما في القائمة (تطابق الرقم ثم الاسم ثم البحث اليدوي)
     private var shellMen: [FamilyMember] {
+        if female { return femalePeople }
         let phoneIds = Set(phones.map(\.id))
         var men = phones.compactMap(\.member) + suggestedMen.filter { !phoneIds.contains($0.id) }
         let shown = Set(men.map(\.id))
@@ -526,7 +934,8 @@ struct AdminJoinBox: View {
             let differs = pos < typed.count && key(first(a)) != key(typed[pos])
             var caption = labels[i]
             if i == 1 { caption += L10n.t(" · \(sons(of: a.id).count) أبناء", " · \(sons(of: a.id).count) sons") }
-            if differs { caption = labels[i] + L10n.t(" — المتقدّم: \(typed[pos])", " — applicant: \(typed[pos])") }
+            if differs { caption = labels[i] + (female ? L10n.t(" — المتقدّمة: \(typed[pos])", " — applicant: \(typed[pos])")
+                                                       : L10n.t(" — المتقدّم: \(typed[pos])", " — applicant: \(typed[pos])")) }
             ancestors.append(JoinMiniNode(id: a.id.uuidString, name: first(a), caption: caption,
                                           style: differs ? .differs : (i == 2 ? .faded : .normal)))
         }
@@ -535,21 +944,26 @@ struct AdminJoinBox: View {
                                 caption: year.map { L10n.t("مواليد \($0)", "Born \($0)") } ?? L10n.t("هذا السجلّ", "This record"),
                                 style: .target)]
         if let fid = m.fatherId {
-            let brothers = sons(of: fid).filter { $0.id != m.id }
-            row += brothers.prefix(3).map { JoinMiniNode(id: $0.id.uuidString, name: first($0), caption: L10n.t("أخ", "Brother"), style: .normal) }
+            let brothers = (female ? daughters(of: fid) : sons(of: fid)).filter { $0.id != m.id }
+            let sib = female ? L10n.t("أخت", "Sister") : L10n.t("أخ", "Brother")
+            row += brothers.prefix(3).map { JoinMiniNode(id: $0.id.uuidString, name: first($0), caption: sib, style: .normal) }
             if brothers.count > 3 {
-                row.append(JoinMiniNode(id: "more", name: "+\(brothers.count - 3)", caption: L10n.t("إخوة", "Brothers"), style: .normal))
+                row.append(JoinMiniNode(id: "more", name: "+\(brothers.count - 3)",
+                                        caption: female ? L10n.t("أخوات", "Sisters") : L10n.t("إخوة", "Brothers"), style: .normal))
             }
         }
-        let anyDiff = ancestors.contains { $0.style == .differs } || diff != nil
-        return PlaceTree(ancestors: ancestors, row: row, matches: !anyDiff && !chain.isEmpty, difference: diff)
+        // مطابق = الاسم الأول والأب والجد (روابط الآباء) — جدّ الأب المختلف يبقى أحمر في الشجرة وتنبيهاً، لا يغيّر الحكم
+        let r = member.map { JoinNameCompare.compare(m, applicant: $0, member: womanLookup) }
+        return PlaceTree(ancestors: ancestors, row: row, matches: (r?.firstSame ?? false) && (r?.fatherAndGrandfatherSame ?? false),
+                         difference: diff)
     }
 
     @ViewBuilder
     private func placeContent(_ c: JoinLinkCandidate, _ m: FamilyMember) -> some View {
         let t = placeTree(m)
         HStack {
-            Text(t.matches ? L10n.t("عمّه وإخوته كما في الشجرة", "His uncle and brothers as in the tree")
+            Text(t.matches ? (female ? L10n.t("أبوها وأخواتها كما في الشجرة", "Her father and sisters as in the tree")
+                                     : L10n.t("عمّه وإخوته كما في الشجرة", "His uncle and brothers as in the tree"))
                            : L10n.t("فرع مختلف", "A different branch"))
             Spacer(minLength: DS.Spacing.sm)
             Text(t.matches ? L10n.t("الأب والجد مطابقان", "Father and grandfather match") : L10n.t("الأب أو الجد مختلف", "Father or grandfather differs"))
@@ -557,18 +971,24 @@ struct AdminJoinBox: View {
         .dsFont(.caption)
         .foregroundColor(DS.Color.textTertiary)
         JoinMiniTree(ancestors: t.ancestors, row: t.row,
-                     legend: t.matches ? [(.target, L10n.t("سيُربط به", "Will be linked")), (.normal, L10n.t("في الشجرة", "In the tree"))]
+                     legend: t.matches ? [(.target, female ? L10n.t("سيُربط بها", "Will be linked") : L10n.t("سيُربط به", "Will be linked")),
+                                          (.normal, L10n.t("في الشجرة", "In the tree"))]
                                        : [(.differs, L10n.t("يختلف عن المتقدّم", "Differs from applicant")), (.target, L10n.t("السجلّ", "The record"))])
         if t.ancestors.isEmpty {
             DSNoteCard(L10n.t("لا أب مسجّلاً لهذا السجلّ في الشجرة — تحقّق من المتقدّم قبل الاختيار.",
                               "This record has no father in the tree — check with the applicant before picking."),
                        icon: "info.circle.fill", tint: DS.Color.info)
         } else if t.matches {
-            DSNoteCard(L10n.t("المتقدّم كتب «\(JoinNameCompare.threeNames(applicantName, family: member?.familyName))» — يطابق هذا الفرع.",
+            DSNoteCard(L10n.t((female ? "المتقدّمة كتبت" : "المتقدّم كتب") + " «\(JoinNameCompare.threeNames(applicantName, family: member?.familyName))» — يطابق هذا الفرع.",
                               "The applicant wrote «\(JoinNameCompare.threeNames(applicantName, family: member?.familyName))» — this branch matches."),
                        icon: "checkmark.seal.fill", tint: DS.Color.success)
+            if let d = t.difference {
+                DSNoteCard(L10n.t("\(d.label) في الشجرة «\(d.tree)»، و" + (female ? "المتقدّمة كتبت" : "المتقدّم كتب") + " «\(d.typed)» — تحقّق منه.",
+                                  "\(d.label) in the tree is «\(d.tree)», the applicant wrote «\(d.typed)» — check it."),
+                           icon: "exclamationmark.triangle.fill", tint: DS.Color.warning)
+            }
         } else if let d = t.difference {
-            DSNoteCard(L10n.t("\(d.label) في الشجرة «\(d.tree)»، والمتقدّم كتب «\(d.typed)» — غالباً شخص آخر.",
+            DSNoteCard(L10n.t("\(d.label) في الشجرة «\(d.tree)»، و" + (female ? "المتقدّمة كتبت" : "المتقدّم كتب") + " «\(d.typed)» — غالباً شخص آخر.",
                               "\(d.label) in the tree is «\(d.tree)», the applicant wrote «\(d.typed)» — probably someone else."),
                        icon: "exclamationmark.triangle.fill", tint: DS.Color.warning)
         }
@@ -581,7 +1001,7 @@ struct AdminJoinBox: View {
         VStack(spacing: DS.Spacing.sm) {
             Group {
                 if matches {
-                    Text(L10n.t("سيُربط حسابه بسجلّ ", "His account will be linked to "))
+                    Text(female ? L10n.t("سيُربط حسابها بسجلّ ", "Her account will be linked to ") : L10n.t("سيُربط حسابه بسجلّ ", "His account will be linked to "))
                     + Text(verbatim: c.threeNames).fontWeight(.semibold).foregroundColor(DS.Color.textPrimary)
                 } else {
                     Text(L10n.t("تحقّق قبل الاختيار", "Check before picking"))
@@ -638,9 +1058,16 @@ struct AdminJoinBox: View {
         JoinMiniTree(ancestors: [JoinMiniNode(id: f.id.uuidString, name: first(f), caption: L10n.t("الأب", "Father"), style: .normal)],
                      row: row, legend: [(.newMember, L10n.t("العضو الجديد", "The new member"))])
         let fatherTwo = AdminJoinBoxRules.displayWords(f.fullName).prefix(2).joined(separator: " ")
-        DSNoteCard(L10n.t("يُضاف «\(applicantFirstWord)» ابناً لـ «\(fatherTwo)» بجانب إخوته، ويُربط حسابه به.",
-                          "«\(applicantFirstWord)» is added as «\(fatherTwo)»'s son next to his brothers, and his account is linked to it."),
+        DSNoteCard(L10n.t("تأكيد الإضافة: سيُضاف «\(applicantFirstWord)» ابناً تحت «\(fatherTwo)» بجانب إخوته، ويُربط حسابه به.",
+                          "Confirm adding: «\(applicantFirstWord)» will be added as a son under «\(fatherTwo)» next to his brothers, and his account linked to it."),
                    icon: "info.circle.fill", tint: DS.Color.info)
+    }
+
+    /// « (زوجة: فلان)» / « (بلا زوج مسجّل)» — يميّز البنت في «تأكيد الربط»
+    private func linkConfirmHusband(_ id: UUID) -> String {
+        guard let w = women.first(where: { $0.id == id }) else { return "" }
+        if let h = w.husbandId.flatMap(womanLookup) { return L10n.t(" (زوجة: \(h.chainThreeName))", " (wife of \(h.chainThreeName))") }
+        return L10n.t(" (بلا زوج مسجّل)", " (no husband recorded)")
     }
 
     /// «يعقوب ناصر» — أول اسمين للمتقدّم
@@ -652,7 +1079,7 @@ struct AdminJoinBox: View {
     /// تنبيه المرشّح المختار إن كان غير أكيد: تطابق رقم باسم أول آخر (نصّ التنبيه نفسه)، أو «اسم مشابه»
     private func linkConfirmWarning(_ c: JoinLinkCandidate) -> String? {
         if let p = phones.first(where: { $0.id == c.id }), !p.confident { return phoneNote }
-        if !c.name.lineageMatches {
+        if !(c.name.firstSame && c.name.fatherAndGrandfatherSame) {
             let a = c.name.applicantAtFirstDiff.map { L10n.t(" (المتقدّم: \($0))", " (applicant: \($0))") } ?? ""
             return L10n.t("الأب أو الجد مختلف عمّا كتبه المتقدّم", "Father or grandfather differs from what the applicant typed") + a
         }
@@ -864,8 +1291,13 @@ struct AdminJoinBox: View {
         } else if p.member == nil {
             text += L10n.t(" لم يعد هذا الاسم في الشجرة — لا شيء للربط به.", " That name is no longer in the tree — nothing to link.")
         } else if source == .familyTree, p.nameDiffers, !p.lineageDiffers {
-            return L10n.t("رقمه كان مسجّلاً لـ «\(p.shortName)» — نفس الأب والجد لكن الاسم الأول مختلف. قد يكون أخاه: تأكّد قبل الربط.",
-                          "His number was registered to «\(p.shortName)» — same father and grandfather but another first name. Could be his brother: check before linking.")
+            // والميلاد حين يُعرف للطرفين ويفرق (المنتقد ٢٠٢٦-١١-٢٩)
+            let birth: String = {
+                guard p.birthDiffers, let g = p.comparison?.birthGap else { return "" }
+                return L10n.t("، والميلاد يفرق " + JoinNameCompare.years(abs(g)), ", and births are \(abs(g)) years apart")
+            }()
+            return L10n.t("رقمه كان مسجّلاً لـ «\(p.shortName)» — نفس الأب والجد لكن الاسم الأول مختلف\(birth). قد يكون أخاه: تأكّد قبل الربط.",
+                          "His number was registered to «\(p.shortName)» — same father and grandfather but another first name\(birth). Could be his brother: check before linking.")
         } else if source == .familyTree, !p.confident {
             // الاسم أو الميلاد مختلف (عيّنة المنتقد): «رقمه كان مسجّلاً لـ «يوسف ناصر» في الشجرة. الاسم والميلاد مختلفان — تأكّد قبل الربط»
             let head = p.transferred
@@ -1424,6 +1856,11 @@ struct AdminJoinBox: View {
                 errorText = failure
             } else {
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
+                // «بنت جديدة»: مربّع «تمت الإضافة» بزرَّي «فتح في شجرة النساء» و«الطلب التالي» (new-daughter.png ٤)
+                if what == .addAndLink && female && usesShell {
+                    addedResult = true
+                    return
+                }
                 DSMomentToast.show(what == .approveOutside ? L10n.t("تم الاعتماد", "Approved")
                                    : what == .sendAsk ? L10n.t(T.askSent, "Request for missing details sent")
                                    : L10n.t("تم الربط", "Linked"))
@@ -1511,9 +1948,14 @@ struct AdminJoinBox: View {
     private func load() async {
         guard !loaded else { return }
         if initialStep != .applicant { step = initialStep }
-        if picked == nil, let preselected,
+        if picked == nil, !female, let preselected,
            suggestedMen.contains(where: { $0.id == preselected }) || phoneMatches.contains(where: { $0.id == preselected && $0.linkable }) {
             picked = preselected
+        }
+        if let id = confirmPick {
+            picked = id
+            step = .link
+            showLinkConfirm = true
         }
         // حساب الدخول لكل تطابق رقم من السيرفر نفسه (`profile_has_login`) — القوائم قد تفوّت بعضهم
         for p in phoneMatches where p.member != nil {
@@ -1526,6 +1968,12 @@ struct AdminJoinBox: View {
         case .womenDaughters:
             if let m = member { womanRequest = await adminRequestVM.fetchWomanJoinRequest(for: m.id) }
             women = (try? await WomenStore.fetch()) ?? WomenStore.cache
+            // اختيار مسبق: بنت واحدة فقط باسمها الأول تحت الأب الذي اختارته، بلا حساب لغيرها، ولا أخت بنفس الاسم
+            if picked == nil, confirmPick == nil, let fid = womanRequest?.fatherId, let m = member {
+                let key = NameMatcher.linkKey(m.nameUnits.first ?? m.firstName)
+                let same = daughters(of: fid).filter { NameMatcher.linkKey(first($0)) == key }
+                if same.count == 1, let w = same.first, !womanLocked(w) { picked = w.id }
+            }
         case .motherSuggestions:
             if case .completion(let r) = subject {
                 do {

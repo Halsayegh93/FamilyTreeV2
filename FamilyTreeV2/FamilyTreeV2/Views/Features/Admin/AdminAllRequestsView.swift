@@ -300,6 +300,8 @@ struct AdminAllRequestsView: View {
     // Join request states
     /// مربّعات الانضمام واستكمال التسجيل (R2): البيانات ← الربط ← التأكيد — مدخل الربط الوحيد
     @State private var joinBox: AdminJoinBoxSubject? = nil
+    /// «ربط» من «كل التفاصيل»: يفتح مربّع الانضمام على هذا المرشّح مختاراً ومعه «تأكيد الربط» (لا «تأكيد الدمج» القديم)
+    @State private var joinConfirmPick: UUID? = nil
     /// مربّع «المطابقات المحتملة» لطلب انضمام (العيّنة ١٨)
     @State private var joinMatchesFor: FamilyMember? = nil
     @State private var mergeTarget: (pendingMember: FamilyMember, treeMember: FamilyMember)? = nil
@@ -469,6 +471,7 @@ struct AdminAllRequestsView: View {
         .dsCenterBox(item: $joinBox, onBackgroundTap: { joinBox = nil }) { subject in
             AnyView(joinBoxView(subject))
         }
+        .onChange(of: joinBox?.id) { id in if id == nil { joinConfirmPick = nil } }
     }
 
     private func bulkAlertsLayer(_ content: AnyView) -> some View {
@@ -1770,15 +1773,20 @@ struct AdminAllRequestsView: View {
             return AnyView(EmptyView())
         }
         let tiers = joinTiers(for: member)
-        let ordered = (tiers.exact + tiers.near + tiers.weak).map(\.member)
+        var ordered = Array((tiers.exact + tiers.near + tiers.weak).map(\.member).prefix(6))
+        // المرشّح الذي اختير من «كل التفاصيل» حاضر في القائمة ولو بعد السادس
+        if let id = joinConfirmPick, !ordered.contains(where: { $0.id == id }),
+           let m = (tiers.all.first { $0.id == id })?.member { ordered.append(m) }
         return AnyView(AdminJoinBox(
             subject: subject,
-            suggestedMen: Array(ordered.prefix(6)),
+            suggestedMen: ordered,
             preselected: joinPickId(member, tiers),
+            confirmPick: joinConfirmPick,
             phoneMatches: joinPhoneMatches(for: member),
             exactIds: Set(tiers.exact.map(\.id)),
             requestAge: Self.requestDate(member.createdAt).map { ageText(days: daysWaiting(since: $0)) },
             canDecide: canApprove(.joinRequests),
+            canSeeFemalePhone: authVM.isAdmin,
             onReject: canReject(.joinRequests) ? { reason in
                 joinBox = nil
                 reject(.join(member), reason: reason)
@@ -2594,7 +2602,7 @@ struct AdminAllRequestsView: View {
             // ٢) احتياط محلّي بلا نداء: رقم مطابق ما زال في الشجرة
             for p in JoinPhoneMatcher.matches(for: member, among: memberVM.allMembers, hasLogin: login)
             where !found.contains(where: { $0.id == p.id }) { found.append(p) }
-            return found.map { $0.compared(with: member) }
+            return found.map { $0.compared(with: member, member: { memberVM.member(byId: $0) }) }
         }
     }
 
@@ -2605,11 +2613,18 @@ struct AdminAllRequestsView: View {
         if let id = joinPicks[member.id], tiers.entry(id) != nil || phones.contains(where: { $0.id == id && $0.linkable }) {
             return id
         }
-        return Self.joinAutoPick(tiers: tiers, phones: phones)
+        return Self.joinAutoPick(tiers: tiers, phones: phones, applicantLookup: member,
+                                 memberLookup: { memberVM.member(byId: $0) })
     }
 
-    static func joinAutoPick(tiers: JoinMatchTiers, phones: [JoinPhoneMatch]) -> UUID? {
-        guard !phones.isEmpty else { return tiers.autoPick?.id }
+    static func joinAutoPick(tiers: JoinMatchTiers, phones: [JoinPhoneMatch], applicantLookup: FamilyMember? = nil,
+                             memberLookup: (UUID) -> FamilyMember? = { _ in nil }) -> UUID? {
+        // «مطابق» وحيد ونسبه أكيد من روابط الآباء (الاسم الأول والأب والجد) — مثل `suggested` في الأندرويد
+        guard !phones.isEmpty else {
+            guard let e = tiers.autoPick, let applicant = applicantLookup,
+                  JoinNameCompare.compare(e.member, applicant: applicant, member: memberLookup).sure else { return nil }
+            return e.id
+        }
         // الاسم الأول والميلاد (إن عُرف) نفسهما — وإلا يختار المراجع (عيّنة المنتقد: يعقوب 1994 ≠ يوسف 1990)
         guard phones.count == 1, let p = phones.first, p.linkable, p.confident else { return nil }
         // مطابق اسم لشخص آخر = تعارض: المراجع يختار
@@ -3677,7 +3692,8 @@ struct AdminAllRequestsView: View {
         let placeId = results.first { $0.member.id == joinPlacePick[member.id] }?.member.id ?? results.first?.member.id
         let fromWeb = member.registrationPlatform == "web"
         let uname = member.username?.trimmingCharacters(in: .whitespaces) ?? ""
-        let phone = member.phoneNumber?.trimmingCharacters(in: .whitespaces) ?? ""
+        // رقم المتقدّمة للمالك والمدير وحدهما (قاعدة المالك: الأرقام المخفية لهما فقط)
+        let phone = (member.isFemale && !authVM.isAdmin) ? "" : (member.phoneNumber?.trimmingCharacters(in: .whitespaces) ?? "")
         let birth = member.birthDate?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let editPhone: (() -> Void)? = detailPhoneEditMember(.join(member)).map { m in { phoneEditPendingMember = m } }
         // «ربط» = قبول الانضمام بمطابقه — لمن يقبل طلبات الشجرة والقسم «يعدّل»
@@ -3768,10 +3784,11 @@ struct AdminAllRequestsView: View {
     /// «ربط» من صفّ مطابق: تأكيد الدمج نفسه (`modalsLayer`)، والمربّع ينتظر نتيجته لينتقل
     private func boxLink(_ member: FamilyMember, to match: FamilyMember) {
         guard boxPhase == .idle, authVM.adminCanEdit(.inbox), canApprove(.joinRequests) else { return }
-        boxMergeMember = member.id
-        boxMergeOrder = boxOrder()
-        mergeTarget = (pendingMember: member, treeMember: match)
-        showMergeConfirm = true
+        // نفس «تأكيد الربط» الجديد (لا تراجع + تنبيه حين لا يكون أكيداً): يُغلق مربّع التفاصيل ويُفتح مربّع الانضمام
+        // على هذا المرشّح مختاراً وتأكيده ظاهر
+        selectedDetail = nil
+        joinConfirmPick = match.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + DSMotion.boxHandoff) { openJoinBox(member) }
     }
 
     @ViewBuilder
@@ -4197,7 +4214,7 @@ struct AdminAllRequestsView: View {
         case .join(let member):
             infoCard(icon: "person.fill", label: L10n.t("الاسم الكامل", "Full Name"),
                      value: member.fullName, color: AppSection.admin.ink)
-            if let phone = member.phoneNumber, !phone.isEmpty {
+            if let phone = member.phoneNumber, !phone.isEmpty, !member.isFemale || authVM.isAdmin {
                 infoCard(icon: "phone.fill", label: L10n.t("رقم الهاتف", "Phone"),
                          value: KuwaitPhone.display(phone), color: DS.Color.sea, whatsapp: phone)
             }
