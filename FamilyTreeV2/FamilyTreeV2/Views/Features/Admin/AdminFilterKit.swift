@@ -50,6 +50,11 @@ enum AdminFilterRole {
     case order
 }
 
+/// لون المجموعة وشرائحها: العادي (كحلي القسم) أو «يحتاج مراجعة» (كهرماني — ورقة «العائلة» القائمة، ٢٠٢٦-١١-٢٩)
+enum AdminFilterTone: Equatable {
+    case standard, review
+}
+
 /// خيار واحد في مجموعة: القيمة بنوع الصفحة، الاسم، والعدد (nil = لم يُحمَّل بعد ← «—»، والخيار يبقى قابلاً للاختيار)
 struct AdminFilterOption<Value> {
     let value: Value
@@ -122,6 +127,15 @@ struct AdminFilterGroup<S>: Identifiable {
     let clear: (inout S) -> Void
     /// شريحة لكل خيار مختار — فارغة حين تكون المجموعة على «الكل»، ودائماً للترتيب
     let chips: (S) -> [Chip]
+    /// لون المجموعة (نقطة العنوان، المربّع المختار، الشريحة)
+    var tone: AdminFilterTone = .standard
+
+    /// المجموعة نفسها بلون آخر
+    func toned(_ tone: AdminFilterTone) -> AdminFilterGroup<S> {
+        var g = self
+        g.tone = tone
+        return g
+    }
 }
 
 extension AdminFilterGroup {
@@ -243,6 +257,11 @@ struct AdminFilterSet<S: Equatable> {
     let normalize: (inout S) -> Void
     /// معدود يتغيّر بالحالة نفسها («نساء العائلة»: «امرأة»، و«فرع خارج العائلة» «فرد») — nil = `noun` لكل حالة (F4 V39)
     var stateNoun: ((S, Int) -> String)? = nil
+    /// ورقة «قائمة» (موافقة المالك ٢٠٢٦-١١-٢٩، «العائلة»): «تصفية» و«مسح الكل» فوق، مجموعات بطاقات بلا صفّ «الكل»
+    /// ومربّعات ✓، وأسفلها «إلغاء» و«عرض N» — والشرائح معها «مسح الكل»
+    var listStyle = false
+    /// «مسح الكل» — يرجع الحالة لافتراض الصفحة (الترتيب يبقى). nil = بلا «مسح الكل»
+    var clearAll: ((inout S) -> Void)? = nil
 
     init(noun: @escaping (Int) -> String = { AdminFilterText.resultsNoun($0) },
          normalize: @escaping (inout S) -> Void = { _ in },
@@ -316,7 +335,7 @@ struct AdminFilterSet<S: Equatable> {
             return group.chips(state).map { chip in
                 .init(id: chip.id, groupTitle: group.title, title: chip.title,
                       count: group.showsCounts ? (chip.count.map { AdminNumberText.grouped($0) } ?? "—") : nil,
-                      remove: chip.remove)
+                      remove: chip.remove, tone: group.tone)
             }
         }
         let order = all.first { $0.role == .order }?.rows.first { $0.isSelected(state) }?.title
@@ -333,6 +352,7 @@ struct AdminFilterSnapshot<S> {
         let count: String?
         /// ✕ الشريحة — يزيل هذا الخيار وحده
         let remove: (inout S) -> Void
+        var tone: AdminFilterTone = .standard
     }
     let items: [Item]
     let orderTitle: String?
@@ -346,6 +366,11 @@ enum AdminFilterText {
     static var filters: String { L10n.t("تصفية", "Filter") }
     static var all: String { L10n.t("الكل", "All") }
     static var done: String { L10n.t("تم", "Done") }
+    static var clearAll: String { L10n.t("مسح الكل", "Clear all") }
+    static var cancel: String { L10n.t("إلغاء", "Cancel") }
+    /// «عرض 2,227 فرداً» — زرّ ورقة القائمة
+    static func show(_ phrase: String) -> String { L10n.t("عرض \(phrase)", "Show \(phrase)") }
+    static var choose: String { L10n.t("اختر", "Choose") }
     static var resultNow: String { L10n.t("النتيجة الآن:", "Results now:") }
     static var searchPlaceholder: String { L10n.t("ابحث بالاسم أو الرقم", "Search by name or number") }
     static var noResults: String { L10n.t("لا نتائج بهذه التصفية", "No results with this filter") }
@@ -507,7 +532,8 @@ struct AdminActiveFilterChips<S: Equatable>: View {
             DSChipFlow {
                 ForEach(snapshot.items) { item in
                     Button { remove(item) } label: {
-                        DSAdminChipLabel(title: item.title, count: item.count, selected: true, removable: true, compact: true)
+                        DSAdminChipLabel(title: item.title, count: item.count, selected: true, removable: true, compact: true,
+                                         fill: item.tone == .review ? DS.Color.warningFill : nil)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(item.count.map {
@@ -516,6 +542,17 @@ struct AdminActiveFilterChips<S: Equatable>: View {
                     // F4 V3: ✕ تأخذ معها غيرها («الشجرة» وأنواعها) — التلميح يسمّيها كلها
                     .accessibilityHint(AdminFilterText.removalHint(
                         set.removedTitles(by: item, among: snapshot.items, in: selection)))
+                }
+                // ورقة «القائمة»: «مسح الكل» شريحة هادئة بعد الشرائح
+                if let clearAll = set.clearAll {
+                    Button {
+                        let next = set.applying(clearAll, to: selection)
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        withAnimation(reduceMotion ? nil : DS.Anim.snappy) { selection = next }
+                    } label: {
+                        DSAdminChipLabel(title: AdminFilterText.clearAll, selected: false, compact: true)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             .transition(.opacity)
@@ -674,10 +711,14 @@ struct AdminFilterSheet<S: Equatable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// `startsLarge`: من أحجام إمكانية الوصول تفتح بالكامل (النصف لا يتّسع لمجموعة واحدة)
+    /// ورقة «القائمة»: الحالة عند الفتح — «إلغاء» يرجعها
+    @State private var opened: S
+
     init(set: AdminFilterSet<S>, selection: Binding<S>, startsLarge: Bool = false) {
         self.set = set
         self._selection = selection
-        self._detent = State(initialValue: startsLarge ? .large : .medium)
+        self._detent = State(initialValue: startsLarge || set.listStyle ? .large : .medium)
+        self._opened = State(initialValue: selection.wrappedValue)
     }
 
     private var ink: Color { section?.ink ?? DS.Color.primary }
@@ -708,7 +749,8 @@ struct AdminFilterSheet<S: Equatable>: View {
     private var root: some View {
         let state = selection
         let groups = set.groups(state)
-        return VStack(spacing: 0) {
+        if set.listStyle { return AnyView(listRoot(state, groups: groups)) }
+        return AnyView(VStack(spacing: 0) {
             navRow
             resultLine(state)
             ScrollView {
@@ -721,7 +763,140 @@ struct AdminFilterSheet<S: Equatable>: View {
                 .padding(.bottom, DS.Spacing.lg)
             }
         }
+        .background(DS.Hub.background.ignoresSafeArea()))
+    }
+
+    // MARK: ورقة «القائمة» (العائلة — موافقة المالك ٢٠٢٦-١١-٢٩)
+
+    /// «تصفية» + «مسح الكل» ← بطاقات المجموعات بلا «الكل» ← «إلغاء» و«عرض N»
+    private func listRoot(_ state: S, groups: [AdminFilterGroup<S>]) -> some View {
+        VStack(spacing: 0) {
+            listNavRow
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(groups) { group in
+                        listGroup(group, state: state)
+                    }
+                }
+                .padding(.horizontal, DS.Spacing.lg)
+                .padding(.bottom, DS.Spacing.lg)
+            }
+            listFooter(state)
+        }
         .background(DS.Hub.background.ignoresSafeArea())
+    }
+
+    private var listNavRow: some View {
+        HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.sm) {
+            Text(AdminFilterText.filters)
+                .dsFont(.emptyTitle)
+                .foregroundColor(DS.Color.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: DS.Spacing.sm)
+            if let clearAll = set.clearAll {
+                Button(AdminFilterText.clearAll) { pick(clearAll) }
+                    .buttonStyle(AdminFilterTextButtonStyle(role: .callout, color: DS.Color.error))
+            }
+        }
+        .padding(.horizontal, DS.Spacing.lg)
+        .padding(.top, DS.Spacing.md)
+    }
+
+    private func listGroup(_ group: AdminFilterGroup<S>, state: S) -> some View {
+        let review = group.tone == .review
+        let radio = group.selection == .single && group.pickerRow == nil
+        return VStack(alignment: .leading, spacing: DS.Spacing.xsm) {
+            HStack(spacing: DS.Spacing.xs) {
+                if review { reviewDot }
+                Text(group.title)
+                    .dsFont(.sectionTitle)
+                    .foregroundColor(DS.Color.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            .padding(.horizontal, DS.Spacing.xxs)
+            AdminFilterCard {
+                if let picker = group.pickerRow {
+                    listPickerRow(group, picker, state: state)
+                } else {
+                    ForEach(group.rows) { row in
+                        AdminFilterListRow(title: row.title, count: row.count, showsCount: group.showsCounts,
+                                           isSelected: row.isSelected(state), divider: row.id > 0,
+                                           radio: radio, review: review) {
+                            pick(row.select)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.top, DS.Hub.stackSpacing)
+    }
+
+    private var reviewDot: some View {
+        Circle().fill(DS.Color.warning)
+            .frame(width: DS.Spacing.sm, height: DS.Spacing.sm)
+            .accessibilityHidden(true)
+    }
+
+    /// «الفرع»: «كل الفروع» (أو الفرع المختار) بمربّع، و«اختر ‹» يفتح المنتقي
+    private func listPickerRow(_ group: AdminFilterGroup<S>, _ picker: AdminFilterGroup<S>.PickerRow,
+                               state: S) -> some View {
+        let chosen = picker.valueTitle
+        let active = group.isActive(state)
+        return HStack(spacing: DS.Spacing.smd) {
+            Button { if active { pick(group.clear) } } label: {
+                HStack(spacing: DS.Spacing.smd) {
+                    AdminFilterSquare(isOn: true, review: false)
+                    Text(chosen ?? group.allTitle ?? AdminFilterText.all)
+                        .dsFont(.body)
+                        .foregroundColor(DS.Color.textPrimary)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if chosen != nil, let count = picker.count {
+                        Text(verbatim: DSNumber.grouped(count))
+                            .dsFont(.subtitle).monospacedDigit()
+                            .foregroundColor(DS.Color.textTertiary)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(group.title): \(chosen ?? group.allTitle ?? AdminFilterText.all)")
+            .accessibilityHint(active ? AdminFilterText.clearsGroup(group.title) : "")
+            Button { path.append(group.id) } label: {
+                HStack(spacing: DS.Spacing.xxs) {
+                    Text(AdminFilterText.choose).dsFont(.callout)
+                    Image(systemName: AdminFilterText.forwardChevron)
+                        .dsGlyph(DS.Glyph.sm, weight: .semibold)
+                        .accessibilityHidden(true)
+                }
+                .foregroundColor(ink)
+                .frame(minHeight: DS.Icon.tapTarget)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.t("اختر \(group.title)", "Choose \(group.title)"))
+        }
+        .padding(.horizontal, DS.Hub.cardPadding)
+        .padding(.vertical, DS.Spacing.xs)
+        .frame(minHeight: DS.Hub.rowMinHeight)
+    }
+
+    /// «إلغاء» (يرجع ما كان عند الفتح) · «عرض N فرداً» (يغلق — كل لمسة طُبّقت على القائمة خلف الورقة)
+    private func listFooter(_ state: S) -> some View {
+        HStack(spacing: DS.Spacing.sm) {
+            DSButton(AdminFilterText.cancel, role: .cancel, fullWidth: false) {
+                selection = opened
+                dismiss()
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            DSButton(AdminFilterText.show(set.resultPhrase(for: state))) { dismiss() }
+        }
+        .padding(.horizontal, DS.Spacing.lg)
+        .padding(.vertical, DS.Spacing.sm)
+        .background(DS.Hub.background.ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) {
+            Rectangle().fill(DS.Hub.cardStroke).frame(height: DS.Border.width).accessibilityHidden(true)
+        }
     }
 
     /// «تصفية» (الوسط، ١٧ شبه عريض) · «تم» (الطرف، شبه عريض، كحلي لا أزرق). لا «إلغاء» — كل لمسة طُبّقت
@@ -1012,6 +1187,84 @@ private struct AdminFilterRowAccessibility: ViewModifier {
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .accessibilityHint(hint ?? "")
         }
+    }
+}
+
+/// صفّ ورقة «القائمة»: `[مربّع ✓ (أو دائرة للترتيب)][نقطة كهرمانية للمراجعة][الاسم][العدد رمادي]`
+struct AdminFilterListRow: View {
+    let title: String
+    var count: Int? = nil
+    var showsCount: Bool = true
+    let isSelected: Bool
+    var divider: Bool = false
+    /// اختيار واحد (الترتيب) — دائرة بدل المربّع
+    var radio: Bool = false
+    /// «يحتاج مراجعة»: كهرماني ونقطة قبل الاسم
+    var review: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: DS.Spacing.smd) {
+                if radio {
+                    AdminFilterRadio(isOn: isSelected)
+                } else {
+                    AdminFilterSquare(isOn: isSelected, review: review)
+                }
+                if review {
+                    Circle().fill(DS.Color.warning)
+                        .frame(width: DS.Spacing.xsm, height: DS.Spacing.xsm)
+                        .accessibilityHidden(true)
+                }
+                Text(title)
+                    .dsFont(.body)
+                    .foregroundColor(DS.Color.textPrimary)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if showsCount {
+                    Text(verbatim: DSNumber.groupedOrDash(count))
+                        .dsFont(.subtitle)
+                        .monospacedDigit()
+                        .foregroundColor(DS.Color.textTertiary)
+                }
+            }
+            .padding(.horizontal, DS.Hub.cardPadding)
+            .padding(.vertical, DS.Spacing.sm)
+            .frame(minHeight: DS.Hub.rowMinHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(AdminFilterRowPressStyle())
+        .overlay(alignment: .top) {
+            if divider { AdminFilterRowDivider() }
+        }
+        .accessibilityLabel(showsCount && count != nil
+                            ? L10n.t("\(title)، \(DSNumber.grouped(count ?? 0))", "\(title), \(DSNumber.grouped(count ?? 0))")
+                            : title)
+        .modifier(AdminFilterRowAccessibility(indicator: radio ? .radio : .check, isSelected: isSelected, hint: nil))
+    }
+}
+
+/// مربّع ✓ ٢٢: إطار رمادي فارغاً، وممتلئ بالكحلي (أو الكهرماني للمراجعة) بعلامة بيضاء
+struct AdminFilterSquare: View {
+    let isOn: Bool
+    let review: Bool
+    @Environment(\.dsSection) private var section
+
+    var body: some View {
+        let fill = review ? DS.Color.warningFill : (section?.fill ?? DS.Color.primaryFill)
+        let shape = RoundedRectangle(cornerRadius: DS.Spacing.xs + DS.Border.widthBold, style: .continuous)
+        ZStack {
+            if isOn {
+                shape.fill(fill)
+                Image(systemName: "checkmark")
+                    .dsGlyph(DS.Glyph.sm, weight: .bold)
+                    .foregroundColor(DS.Color.textOnPrimary)
+            } else {
+                shape.strokeBorder(DS.Color.textTertiary, lineWidth: DS.Border.widthBold)
+            }
+        }
+        .frame(width: DS.Hub.filterRadio, height: DS.Hub.filterRadio)
+        .accessibilityHidden(true)
     }
 }
 

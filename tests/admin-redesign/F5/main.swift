@@ -73,14 +73,34 @@ if let men = set.snapshot(F()).items.first {
     check(P.effective(none.people, seesOthers: true), [.men, .women, .outside], "no pick = all three")
     check(set.snapshot(none).result, 9, "all three: 4 men + 3 women + 2 living outside")
 }
-check(set.groups(F()).first?.id, "people", "«مَن» is the first group")
-check(set.groups(F()).first?.title, "مَن", "«مَن» title")
-check(set.groups(F()).first?.rows.map(\.title), ["رجال", "نساء", "خارج العائلة"], "«مَن» options in order")
-check(set.groups(F()).first?.selection == .multiple, true, "«مَن» is multi-select")
-check(set.allCount(set.groups(F())[0], in: F()), 9, "«الكل» in «مَن» = all three")
+// ورقة «القائمة» (موافقة المالك ٢٠٢٦-١١-٢٩): يحتاج مراجعة ← الأعضاء ← الحالة ← في التطبيق ← الفرع ← الترتيب
+func group(_ s: F, _ id: String, in fs: AdminFilterSet<F>? = nil) -> AdminFilterGroup<F>? {
+    (fs ?? set).groups(s).first { $0.id == id }
+}
+check(set.groups(F()).map(\.id), ["review", "people", "life", "account", "branch", "order"], "list sheet: the six groups in order")
+check(set.listStyle, true, "«العائلة» uses the list sheet")
+check(group(F(), "review")?.tone, .review, "«يحتاج مراجعة» is amber")
+check(group(F(), "review")?.rows.map(\.title), ["بيانات ناقصة", "لم يفتحوا التطبيق", "غائبون 21 يوماً"], "review options")
+check(group(F(), "people")?.title, "الأعضاء", "«الأعضاء» title")
+check(group(F(), "people")?.rows.map(\.title), ["رجال", "نساء", "خارج العائلة"], "«الأعضاء» options in order")
+check(group(F(), "people")?.selection == .multiple, true, "«الأعضاء» is multi-select")
+check(group(F(), "life")?.rows.map(\.title), ["أحياء", "متوفون"], "«الحالة» options")
+check(group(F(), "account")?.title, "في التطبيق", "«في التطبيق» title")
+check(group(F(), "order")?.rows.map(\.title), ["أبجدياً", "بالفروع", "الأحدث إضافة"], "«الترتيب» options")
+check(group(F(), "order")?.role, .order, "«الترتيب» is an order group (no chip)")
+check(set.allCount(group(F(), "people")!, in: F()), 9, "«الكل» in «الأعضاء» = all three")
+var sorted = F(people: [.women], reviews: [])
+sorted.sort = .newest
+var cleared = sorted
+set.clearAll?(&cleared)
+check(cleared.people, P.pageDefault, "«مسح الكل» → page default")
+check(cleared.sort, .newest, "«مسح الكل» keeps the order")
+check(P.order(sorted, seesOthers: true, searching: false), .newest, "order follows «الترتيب»")
+check(P.order(sorted, seesOthers: true, searching: true), .relevance, "searching → best match")
+check(set.snapshot(sorted).orderTitle, "الأحدث إضافة", "result line names the order")
 let monitorSet = P.filterSet(seesOthers: false, result: { count($0, sees: false) }, branchTitle: { _ in "" },
                              subTitle: { $0 }, branchPicker: { _, _ in "picker" })
-check(monitorSet.groups(F()).map(\.id), ["account", "life", "branch", "review"], "no women page (monitor) → no «مَن» group")
+check(monitorSet.groups(F()).map(\.id), ["review", "life", "account", "branch", "order"], "no women page (monitor) → no «مَن» group")
 check(monitorSet.snapshot(F()).items.count, 0, "monitor: no default chip (men only, as before)")
 check(count(F(people: [.women]), sees: false), 4, "monitor: a women pick still counts men only")
 
@@ -98,14 +118,14 @@ for (n, s) in states.enumerated() {
 check(count(F(people: [.women])), 3, "{نساء} = every family woman, living and deceased (the old «امرأة» box)")
 check(count(F(people: [.outside])), 2, "{خارج العائلة} = the living only (the old «46 حياً» box)")
 check(count(F(people: [.men])), 4, "{رجال} = the men list (the old «رجل» box)")
-let peopleGroup = set.groups(F(people: [], lives: [.alive]))[0]
+let peopleGroup = group(F(people: [], lives: [.alive]), "people")!
 check(peopleGroup.rows.map(\.count), [3, 2, 2], "«مَن» counts follow «الحالة»: living men/women/outside")
 for row in peopleGroup.rows {
     var probe = F(people: [], lives: [.alive])
     row.select(&probe)
     check(row.count, listed(probe), "«مَن» option \(row.title) count = its rows")
 }
-let accountGroup = set.groups(F(people: [.women, .outside]))[1]
+let accountGroup = group(F(people: [.women, .outside]), "account")!
 check(accountGroup.rows.map(\.count), [2, 3], "«الحساب» per population: women by linked account, outside by linked")
 
 // MARK: - «الحالة» و«الفرع» لكل فئة
@@ -119,13 +139,13 @@ check(rows(F(people: [], branch: a1)).first(where: { $0.population == .women })?
 
 // MARK: - المجموعات المخفية حين لا تنطبق
 
-check(set.groups(F(people: [.outside])).map(\.id), ["people", "account", "branch"],
+check(set.groups(F(people: [.outside])).map(\.id), ["people", "account", "branch", "order"],
       "{خارج العائلة} alone: «الحالة» hidden (living-only)")
-check(set.groups(F(people: [.men, .outside])).map(\.id), ["people", "account", "life", "branch", "review"],
+check(set.groups(F(people: [.men, .outside])).map(\.id), ["review", "people", "life", "account", "branch", "order"],
       "men with outside: «الحالة» shown")
-check(set.groups(F(people: [.men], sub: "noPush")).map(\.id), ["people", "account", "life", "branch", "review", "list"],
+check(set.groups(F(people: [.men], sub: "noPush")).map(\.id), ["review", "people", "life", "account", "branch", "order", "list"],
       "«القائمة» (old men link) shows while men are picked")
-check(set.groups(F(people: [.women], sub: "noPush")).map(\.id), ["people", "account", "life", "branch"],
+check(set.groups(F(people: [.women], sub: "noPush")).map(\.id), ["people", "life", "account", "branch", "order"],
       "«القائمة» hidden when men aren't picked")
 // «يحتاج مراجعة» (٢٠٢٦-١١-٢٩): بيانات ناقصة · لم يفتحوا · غائبون — للرجال وحدهم
 check(set.groups(F(people: [.women])).map(\.id).contains("review"), false, "«يحتاج مراجعة» hidden without men")
@@ -137,7 +157,7 @@ P.normalize(&reviewNoMen, seesOthers: true)
 check(reviewNoMen.reviews, [], "review filter cleared when men aren't picked (no chip left without its group)")
 check(F(reviews: [.gaps, .living]).reviews, [.gaps], "only the three filter lists are accepted")
 var outsideOnly = F(people: [.men, .outside], lives: [.deceased])
-if let menRow = set.groups(outsideOnly)[0].rows.first {
+if let menRow = group(outsideOnly, "people")?.rows.first {
     outsideOnly = set.applying(menRow.select, to: outsideOnly)
 }
 check(outsideOnly.people, [.outside], "dropping «رجال» leaves {خارج العائلة}")
@@ -242,7 +262,7 @@ check(AdminMembersLanding(population: [.women]).overridden(by: AdminMembersLandi
 check(AdminMembersLanding(population: [.women]).overridden(by: AdminMembersLanding(population: [.outside])).population,
       [.outside], "an explicit population wins")
 var linked = F(AdminMembersLogic.opening(chip: "registered", sub: "all", womenOutside: false))
-check(set.snapshot(linked).items.map(\.title), ["رجال", "نساء", "لهم حساب", "الأحياء"], "old «مسجّلون» link: default + its two chips")
+check(set.snapshot(linked).items.map(\.title), ["رجال", "نساء", "أحياء", "لهم حساب"], "old «مسجّلون» link: default + its two chips (sheet order)")
 linked = F(AdminMembersLogic.opening(chip: "all", sub: "all", womenOutside: false))
 check(linked, F(), "plain open = page default")
 

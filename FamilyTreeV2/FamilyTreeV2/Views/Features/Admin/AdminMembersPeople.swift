@@ -42,6 +42,8 @@ enum AdminPeopleLogic {
         /// «يحتاج مراجعة» (٢٠٢٦-١١-٢٩): «بيانات ناقصة» · «لم يفتحوا التطبيق» · «غائبون 21 يوماً» — اختيار متعدّد (أيّها)،
         /// للرجال وحدهم (قوائمهم من فهرس الرجال)؛ فارغة = بلا فلتر
         var reviews: Set<Review>
+        /// «الترتيب» — يبقى مع «مسح الكل»
+        var sort: AdminMembersLogic.Sort = .alphabetical
 
         init(people: Set<Population> = AdminPeopleLogic.pageDefault, accounts: Set<Account> = [], lives: Set<Life> = [],
              branch: UUID? = nil, sub: String? = nil, reviews: Set<Review> = []) {
@@ -108,7 +110,14 @@ enum AdminPeopleLogic {
     /// أبجدياً (أو بالأقرب) دائماً
     static func order(_ s: Filters, seesOthers: Bool, searching: Bool) -> AdminMembersLogic.Order {
         if searching { return .relevance }
-        return .alphabetical   // بلا أقسام الفروع (المالك ٢٠٢٦-١١-٢٧)
+        return s.sort.order   // أبجدياً افتراضاً؛ «بالفروع» و«الأحدث إضافة» من «الترتيب» (٢٠٢٦-١١-٢٩)
+    }
+
+    /// «مسح الكل»: افتراض الصفحة (رجال + نساء، بلا فلتر) — الترتيب يبقى
+    static func clearAll(_ s: inout Filters) {
+        let sort = s.sort
+        s = Filters()
+        s.sort = sort
     }
 
     // MARK: النصوص
@@ -131,7 +140,7 @@ enum AdminPeopleLogic {
         }
     }
 
-    static var groupTitle: String { L10n.t("مَن", "Who") }
+    static var groupTitle: String { L10n.t("الأعضاء", "Members") }
 
     static func title(_ a: Account) -> String {
         switch a {
@@ -144,8 +153,8 @@ enum AdminPeopleLogic {
     static func title(_ l: Life) -> String {
         switch l {
         case .all:      return AdminFilterText.all
-        case .alive:    return L10n.t("الأحياء", "Living")
-        case .deceased: return L10n.t("المتوفون", "Deceased")
+        case .alive:    return L10n.t("أحياء", "Living")
+        case .deceased: return L10n.t("متوفون", "Deceased")
         }
     }
 
@@ -274,34 +283,37 @@ enum AdminPeopleLogic {
             normalize: { normalize(&$0, seesOthers: seesOthers) },
             resultCount: result,
             groups: { s in
+                // ورقة «القائمة» (موافقة المالك ٢٠٢٦-١١-٢٩): يحتاج مراجعة ← الأعضاء ← الحالة ← في التطبيق ← الفرع ←
+                // الترتيب (و«القائمة» من رابط قديم آخرها)
                 var groups: [AdminFilterGroup<Filters>] = []
+                if showsList(s.people, seesOthers: seesOthers) {
+                    groups.append(AdminFilterGroup<Filters>.choices("review", title: reviewGroupTitle, values: \.reviews,
+                                                                    options: AdminMembersLogic.filterReviews.map { r in
+                        AdminFilterOption(r, title(r), count: probe(s) { $0.reviews = [r] })
+                    }).toned(.review))
+                }
                 if seesOthers {
                     groups.append(.choices("people", title: groupTitle, values: \.people, options: Population.allCases.map { p in
                         AdminFilterOption(p, title(p), count: probe(s) { $0.people = [p] })
                     }))
                 }
-                groups.append(.choices("account", title: L10n.t("الحساب", "Account"), values: \.accounts,
-                                       options: [Account.with, .without].map { a in
-                    AdminFilterOption(a, title(a), count: probe(s) { $0.accounts = [a] })
-                }))
                 if showsLife(s.people, seesOthers: seesOthers) {
                     groups.append(.choices("life", title: L10n.t("الحالة", "Status"), values: \.lives,
                                            options: [Life.alive, .deceased].map { l in
                         AdminFilterOption(l, title(l), count: probe(s) { $0.lives = [l] })
                     }))
                 }
+                groups.append(.choices("account", title: L10n.t("في التطبيق", "In the app"), values: \.accounts,
+                                       options: [Account.with, .without].map { a in
+                    AdminFilterOption(a, title(a), count: probe(s) { $0.accounts = [a] })
+                }))
                 groups.append(.picker("branch", title: L10n.t("الفرع", "Branch"), value: \.branch, all: nil,
                                       allTitle: L10n.t("كل الفروع", "All branches"), valueTitle: s.branch.map(branchTitle),
                                       chooseTitle: L10n.t("اختر فرعاً", "Pick a branch"),
                                       count: s.branch == nil ? nil : result(s), ownsHeader: true,
                                       destination: branchPicker))
-                // «يحتاج مراجعة» (٢٠٢٦-١١-٢٩) — في الورقة الحالية بأقلّ تغيير حتى يُعتمد ترتيبها الجديد
-                if showsList(s.people, seesOthers: seesOthers) {
-                    groups.append(.choices("review", title: reviewGroupTitle, values: \.reviews,
-                                           options: AdminMembersLogic.filterReviews.map { r in
-                        AdminFilterOption(r, title(r), count: probe(s) { $0.reviews = [r] })
-                    }))
-                }
+                groups.append(.order("order", title: L10n.t("الترتيب", "Order"), value: \.sort, standard: .alphabetical,
+                                     options: AdminMembersLogic.Sort.allCases.map { AdminFilterOption($0, $0.title) }))
                 if let sub = s.sub, showsList(s.people, seesOthers: seesOthers) {
                     groups.append(.single("list", title: L10n.t("القائمة", "List"), value: \.sub, neutral: nil, options: [
                         AdminFilterOption<String?>(nil, AdminFilterText.all, count: probe(s) { $0.sub = nil }),
@@ -311,6 +323,8 @@ enum AdminPeopleLogic {
                 return groups
             })
         set.stateNoun = { s, n in noun(s, seesOthers: seesOthers, n) }
+        set.listStyle = true
+        set.clearAll = { clearAll(&$0) }
         return set
     }
 }

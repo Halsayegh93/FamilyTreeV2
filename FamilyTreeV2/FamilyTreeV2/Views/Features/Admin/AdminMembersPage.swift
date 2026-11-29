@@ -694,6 +694,8 @@ struct AdminMembersPage: View {
                 }
             } else if order == .branches {
                 AnyView(groupedList(section.rows))
+            } else if order == .newest {
+                AnyView(flatList(newestFirst(section.rows)))
             } else {
                 AnyView(flatList(section.rows))
             }
@@ -727,10 +729,26 @@ struct AdminMembersPage: View {
         }
     }
 
+    /// «الأحدث إضافة»: بتاريخ الإضافة تنازلياً (بلا تاريخ آخراً، والتعادل أبجدياً كما كان)
+    private func newestFirst(_ rows: [Int]) -> [Int] {
+        let dates = Dictionary(uniqueKeysWithValues: rows.map { ($0, ApprovalWorkflow.date(index.entries[$0].member.createdAt)) })
+        return rows.enumerated().sorted { a, b in
+            switch (dates[a.element] ?? nil, dates[b.element] ?? nil) {
+            case let (x?, y?) where x != y: return x > y
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return a.offset < b.offset
+            }
+        }.map(\.element)
+    }
+
     /// بالفروع («فرع جاسم · 214»، `BranchPickerSheet.familyRoot` والأسماء المخصّصة) — «عرض المزيد» يمرّ على الفروع بالترتيب.
-    /// بلا تصفية ولا بحث فقط: صفوف القسم = كل الرجال
+    /// صفوف كل فرع = صفوف القسم المصفّاة فيه («الترتيب ← بالفروع» مع أي تصفية — ٢٠٢٦-١١-٢٩)
     private func groupedList(_ rows: [Int]) -> some View {
-        let groups = index.branches
+        let shownRows = Set(rows)
+        let groups = index.branches.map { b in
+            AdminMembersIndex.Branch(id: b.id, title: b.title, rows: b.rows.filter { shownRows.contains($0) })
+        }.filter { !$0.rows.isEmpty }
         let ids = groups.flatMap { $0.rows.map { index.entries[$0].id } }
         var sections: [(branch: AdminMembersIndex.Branch, shown: [Int], offset: Int)] = []
         var offset = 0

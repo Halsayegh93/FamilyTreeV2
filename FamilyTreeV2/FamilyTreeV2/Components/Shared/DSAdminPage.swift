@@ -279,12 +279,14 @@ struct DSAdminChipLabel: View {
     var removable: Bool = false
     /// شريحة الفلتر المفعّل: أصغر وبلا ✓ (طلب المالك ٢٠٢٦-١١-٢٧) — الكحلي و✕ تكفيان علامةً
     var compact: Bool = false
+    /// تعبئة أخرى للمختارة (الكهرماني لشرائح «يحتاج مراجعة») — nil = تعبئة القسم
+    var fill: Color? = nil
     @Environment(\.dsSection) private var section
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         // تعبئة القسم الكحلية (`primaryFill` في الإدارة) — النص الأبيض ≥ ٦:١ في الوضعين
-        let fill = section?.fill ?? DS.Color.primaryFill
+        let fill = self.fill ?? section?.fill ?? DS.Color.primaryFill
         // العدد ذهبي على الكحلي (spec A.9)؛ في الداكن التعبئة أفتح (#2B5F90) فالذهبي ٢٫٥:١ — الذهبي الفاتح ٤٫٥:١
         let countOnFill = scheme == .dark ? DS.Hub.rolePillInk : DS.Color.accentLight
         let height = compact ? DS.Hub.activeFilterChipHeight : DS.Hub.filterChipHeight

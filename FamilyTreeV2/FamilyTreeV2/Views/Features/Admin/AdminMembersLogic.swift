@@ -243,7 +243,7 @@ nonisolated enum AdminMembersLogic {
 
     /// سطر الملخّص تحت الشريط: الترتيب الظاهر — بالفروع (بلا فلتر ولا بحث)، أبجدياً، أو الأقرب للبحث
     enum Order: Equatable {
-        case branches, alphabetical, relevance
+        case branches, alphabetical, relevance, newest
 
         static func make(filtered: Bool, searching: Bool) -> Order {
             if searching { return .relevance }
@@ -257,6 +257,28 @@ nonisolated enum AdminMembersLogic {
             case .branches:     return L10n.t("بالفروع", "by branch")
             case .alphabetical: return L10n.t("أبجدياً", "A–Z")
             case .relevance:    return L10n.t("الأقرب أولاً", "best match")
+            case .newest:       return L10n.t("الأحدث إضافة", "newest added")
+            }
+        }
+    }
+
+    /// «الترتيب» في ورقة «العائلة» (٢٠٢٦-١١-٢٩): أبجدياً (الافتراضي) · بالفروع · الأحدث إضافة — البحث يرتّب بالأقرب
+    nonisolated enum Sort: String, CaseIterable, Hashable {
+        case alphabetical, branches, newest
+
+        var title: String {
+            switch self {
+            case .alphabetical: return L10n.t("أبجدياً", "A–Z")
+            case .branches:     return L10n.t("بالفروع", "By branch")
+            case .newest:       return L10n.t("الأحدث إضافة", "Newest added")
+            }
+        }
+
+        var order: Order {
+            switch self {
+            case .alphabetical: return .alphabetical
+            case .branches:     return .branches
+            case .newest:       return .newest
             }
         }
     }
