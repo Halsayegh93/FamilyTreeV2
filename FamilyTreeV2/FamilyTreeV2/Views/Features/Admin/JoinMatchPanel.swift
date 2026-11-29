@@ -1,11 +1,13 @@
 import SwiftUI
+import Combine
+import Supabase
 
 // MARK: - «الوارد» ← طلب انضمام ← المطابقة في الشجرة: «أ — الأرجح أولاً» (اختيار المالك ٢٠٢٦-١١-٠٦)
 //
 // samples/occasions-and-matching — كانت تظهر ~٢٠ اسماً لأن «الاسم الأول + الأب» يكفي، فيضيع المطابق الحقيقي بينها.
 // القاعدة (ترتيب على الجهاز فقط، فوق `NameMatcher.linkSuggestions` بلا تغيير على السيرفر):
 // ١) المقارنة بالترتيب بعد حذف اسم العائلة: الأول ← الأب ← الجد ← جد الأب.
-// ٢) «مطابق»: كل أسماء المتقدّم بالترتيب — يظهر أولاً ومحدّداً جاهزاً.
+// ٢) «مطابق»: كل أسماء المتقدّم بالترتيب — يظهر أولاً، ويُحدَّد جاهزاً فقط إن كان وحيداً (`autoPick`، ٢٠٢٦-١١-٢٩).
 // ٣) «قريب»: السجلّ ينتهي قبلها بلا اختلاف، ثم من يطابق حتى الجد — ٣ كحدّ أقصى.
 // ٤) «أضعف»: الأول والأب فقط — مخفيّ خلف «N أسماء أضعف»، ولا يظهر وحده إلا إذا ما في غيره.
 // ٥) داخل الدرجة: الأقرب في سنة الميلاد، ومن يفرق ١٥ سنة فأكثر ينزل للأضعف.
@@ -40,8 +42,10 @@ struct JoinMatchTiers {
 
     var total: Int { exact.count + near.count + weak.count }
     var strongCount: Int { exact.count + near.count }
-    /// الأرجح — محدّد جاهزاً
+    /// الأرجح (مطابق ثم قريب) — لوصف الصفّ «له تطابق في الشجرة» فقط، لا للاختيار المسبق
     var suggested: Entry? { exact.first ?? near.first }
+    /// الاختيار المسبق (خطة إصلاح «الوارد» ٢٠٢٦-١١-٢٩ البند ٢): مطابق واحد وحيد فقط — «قريب» وحده أو مطابقان فأكثر = لا شيء
+    var autoPick: Entry? { exact.count == 1 ? exact.first : nil }
     var all: [Entry] { exact + near + weak }
     func entry(_ id: UUID?) -> Entry? { id.flatMap { id in all.first { $0.id == id } } }
 
@@ -122,6 +126,158 @@ struct JoinMatchTiers {
         if let y = e.birthYear { return head + L10n.t(" · مواليد \(y)", " · born \(y)") }
         return head + L10n.t(" · بلا تاريخ ميلاد", " · no birth date")
     }
+}
+
+// MARK: - تطابق الرقم (خطة إصلاح «الوارد» ٢٠٢٦-١١-٢٩ البند ١)
+//
+// مرشّحو الاسم يستبعدون كل من له رقم أو حساب، فالعضو الذي رقمه = رقم المتقدّم لا يظهر أبداً و«ربط» يُنشئ مكرّراً.
+// والمقارنة الحيّة وحدها لا تكفي: `trg_profiles_free_conflicting_phone` ينقل الرقم من عضو الشجرة (بلا حساب) إلى
+// المتقدّم عند التسجيل، فيبقى العضو بلا رقم. المصدر الأول إذن سجلّ النقل `profile_phone_transfers` (`PhoneTransferStore`):
+// `from_profile_id` = العضو الذي كان الرقم له. والمقارنة الحيّة بأرقام الشجرة المحمّلة احتياط محلّي بلا نداء.
+// من له حساب دخول يظهر ولا يُربط به (السيرفر يرفض الدمج أصلاً)، ومن لم يعد في الشجرة (دُمج/حُذف) اسمه المحفوظ فقط.
+
+struct JoinPhoneMatch: Identifiable, Equatable {
+    let id: UUID
+    /// العضو في الشجرة — nil لم يعد فيها (دُمج أو حُذف): يُعرض الاسم المحفوظ بلا ربط
+    let member: FamilyMember?
+    /// الاسم المحفوظ وقت نقل الرقم (أو اسم العضو)
+    let name: String
+    /// له حساب دخول — nil لم يُعرف بعد
+    var hasLogin: Bool?
+    /// الرقم نُقل منه إلى المتقدّم عند التسجيل (`profile_phone_transfers`)
+    var transferred = false
+    /// الرقم كان لامرأة في شجرة النساء (`women_members` أو ملف أنثى) — تنبيه بلا ربط
+    var inWomenTree = false
+
+    init(member: FamilyMember, hasLogin: Bool?, transferred: Bool = false) {
+        id = member.id; self.member = member; name = member.fullName; self.hasLogin = hasLogin
+        self.transferred = transferred
+    }
+
+    init(id: UUID, member: FamilyMember?, name: String, hasLogin: Bool?, transferred: Bool) {
+        self.id = id; self.member = member; self.name = name; self.hasLogin = hasLogin; self.transferred = transferred
+    }
+
+    /// الاسم الأول يختلف عن اسم المتقدّم الأول (عيّنة المنتقد ٢٠٢٦-١١-٢٩: يعقوب ≠ يوسف)
+    var nameDiffers = false
+    /// سنة الميلاد معروفة عند الاثنين وتفرق أكثر من سنتين
+    var birthDiffers = false
+    /// الأب أو الجد يختلف عمّا كتبه المتقدّم
+    var lineageDiffers = false
+
+    var displayName: String {
+        let n = member?.chainThreeName ?? name
+        return inWomenTree ? n + L10n.t(" (شجرة النساء)", " (women's tree)") : n
+    }
+    /// «يوسف ناصر» — أول اسمين
+    var shortName: String {
+        let w = (member?.fullName ?? name).split(whereSeparator: \.isWhitespace).prefix(2)
+        return w.isEmpty ? name : w.joined(separator: " ")
+    }
+    /// يُربط به: في الشجرة ومعروف أنه بلا حساب دخول
+    var linkable: Bool { member != nil && hasLogin == false }
+    /// تطابق مؤكّد: في الشجرة، والاسم الأول نفسه، والميلاد نفسه أو غير معروف — وحده يُختار مسبقاً
+    var confident: Bool { member != nil && !nameDiffers && !lineageDiffers && !birthDiffers }
+
+    /// «الاسم مختلف · الميلاد مختلف» — nil حين لا اختلاف
+    var differenceLine: String? {
+        var parts: [String] = []
+        if nameDiffers { parts.append(L10n.t("الاسم مختلف", "Name differs")) }
+        if birthDiffers { parts.append(L10n.t("الميلاد مختلف", "Birth year differs")) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// يملأ `nameDiffers`/`lineageDiffers`/`birthDiffers` بمقارنة المتقدّم (الاسم كلمةً بكلمة — النسب في الاسم نفسه،
+    /// والميلاد فقط حين يُعرف عند الاثنين)
+    func compared(with applicant: FamilyMember) -> JoinPhoneMatch {
+        var p = self
+        let r = JoinNameCompare.compare(candidate: member?.fullName ?? name, candidateFamily: member?.familyName,
+                                        applicant: applicant)
+        p.nameDiffers = r.firstDiffers
+        p.lineageDiffers = !r.fatherAndGrandfatherSame
+        if let a = JoinMatchTiers.year(applicant.birthDate), let b = JoinMatchTiers.year(member?.birthDate) {
+            p.birthDiffers = abs((Int(a) ?? 0) - (Int(b) ?? 0)) > 2
+        }
+        return p
+    }
+}
+
+/// سجلّ نقل الأرقام عند التسجيل (`public.profile_phone_transfers`، يقرؤه المالك والمدير والمراقب) — نداء واحد لكل
+/// طلبات الانضمام المعلّقة، مرة كل ٣٠ ثانية على الأكثر (مثل `OutsideJoinStore`)
+@MainActor
+final class PhoneTransferStore: ObservableObject {
+    static let shared = PhoneTransferStore()
+
+    nonisolated struct Row: Decodable, Equatable {
+        let from_profile_id: UUID
+        let from_full_name: String?
+        let to_profile_id: UUID
+    }
+
+    /// بمعرّف المتقدّم (`to_profile_id`)
+    @Published private(set) var byApplicant: [UUID: [Row]] = [:]
+    private var lastFetch: Date?
+    private var lastIds: Set<UUID> = []
+
+    func transfers(to id: UUID) -> [Row] { byApplicant[id] ?? [] }
+
+    func refresh(for applicantIds: [UUID], force: Bool = false) async {
+        let ids = Set(applicantIds)
+        guard !ids.isEmpty else { return }
+        if !force, ids == lastIds, let lastFetch, Date().timeIntervalSince(lastFetch) < 30 { return }
+        lastFetch = Date()
+        lastIds = ids
+        do {
+            let rows: [Row] = try await SupabaseConfig.client
+                .from("profile_phone_transfers")
+                .select("from_profile_id,from_full_name,to_profile_id")
+                .in("to_profile_id", values: ids.map(\.uuidString))
+                .order("created_at", ascending: false)
+                .execute()
+                .value
+            let next = Dictionary(grouping: rows, by: \.to_profile_id)
+            if next != byApplicant { byApplicant = next }
+        } catch {
+            lastFetch = nil
+            if !ErrorHelper.isCancellation(error) {
+                Log.warning("[PhoneTransfers] profile_phone_transfers: \(error.localizedDescription)")
+            }
+        }
+    }
+}
+
+enum JoinPhoneMatcher {
+    /// مفتاح المقارنة — nil لرقم قصير أو فارغ
+    static func key(_ raw: String?) -> String? {
+        guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let k = KuwaitPhone.banKey(raw)
+        return k.count >= 8 ? k : nil
+    }
+
+    /// أعضاء الشجرة الذين رقمهم = رقم المتقدّم (بلا المتقدّم نفسه ولا طلبات الانضمام الأخرى ولا المتوفين).
+    /// `sameTreeOnly`: للرجل رجال الشجرة فقط (الأنثى تُربط بشجرة النساء — تطابقها تنبيه لا ربط)
+    static func matches(for applicant: FamilyMember, among members: [FamilyMember],
+                        hasLogin: (UUID) -> Bool?) -> [JoinPhoneMatch] {
+        guard let target = key(applicant.phoneNumber) else { return [] }
+        return members.compactMap { m in
+            guard m.id != applicant.id, m.role != .pending, m.isDeceased != true,
+                  applicant.isFemale || !m.isFemale,
+                  key(m.phoneNumber) == target else { return nil }
+            return JoinPhoneMatch(member: m, hasLogin: hasLogin(m.id))
+        }
+    }
+
+    static var badge: String { L10n.t("رقمه مطابق", "Same phone number") }
+    static var rowLine: String { L10n.t("رقمه مطابق لعضو في الشجرة", "Phone matches a tree member") }
+    /// سطر الصفّ حين نُقل الرقم: «رقمه كان مسجّلاً لـ فلان»
+    static func transferredLine(_ name: String) -> String {
+        L10n.t("رقمه كان مسجّلاً لـ \(name)", "His number was registered to \(name)")
+    }
+    /// شارتا الاسم المتكرّر بين المرشّحين
+    static var birthMatchesTag: String { L10n.t("الميلاد مطابق", "Birth year matches") }
+    static var nameOnlyTag: String { L10n.t("الاسم فقط", "Name only") }
+    static var loginLocked: String { L10n.t("هذا العضو له حساب دخول — لا يمكن الربط به",
+                                    "This member has a login account — can't link to them") }
 }
 
 // MARK: - اللوحة داخل بطاقة طلب الانضمام
@@ -341,6 +497,16 @@ final class JoinTierCache {
         let t = build()
         store[id] = (key, t)
         return t
+    }
+
+    /// تطابقات الرقم (`AdminAllRequestsView.joinPhoneMatches`) — بحث في كل الأعضاء، فيُحفظ بالمفتاح
+    private var phoneStore: [UUID: (key: String, phones: [JoinPhoneMatch])] = [:]
+
+    func phones(for id: UUID, key: String, build: () -> [JoinPhoneMatch]) -> [JoinPhoneMatch] {
+        if let hit = phoneStore[id], hit.key == key { return hit.phones }
+        let p = build()
+        phoneStore[id] = (key, p)
+        return p
     }
 
     /// «الأب المحتمل» لطلب بلا مطابقة (العيّنة ١٨) — بحث في كل الأعضاء، فيُحفظ بالمفتاح نفسه

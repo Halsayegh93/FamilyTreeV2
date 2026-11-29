@@ -308,6 +308,8 @@ struct AdminAllRequestsView: View {
     @State private var mergeSuccessMessage = ""
     /// مطابقات التسجيل من السيرفر (matched_ids من admin_requests)
     @State private var registrationMatches: [UUID: [UUID]] = [:]
+    /// سجلّ نقل الأرقام عند التسجيل — مصدر تطابق الرقم الأول (خطة إصلاح «الوارد» البند ١)
+    @ObservedObject private var phoneTransfers = PhoneTransferStore.shared
     /// الأعضاء اللي المدير فتح كل المتطابقين حقهم
     @State private var expandedMatchMembers: Set<UUID> = []
     /// «الأرجح أولاً»: السجلّ المختار لكل طلب انضمام (بلا اختيار = الأرجح) ودرجاته المحفوظة
@@ -463,7 +465,8 @@ struct AdminAllRequestsView: View {
                                    },
                                    onClose: { joinMatchesFor = nil }))
         }
-        .dsCenterBox(item: $joinBox) { subject in
+        // الضغط خارج المربّع يغلقه (الشكل المعتمد link-box)
+        .dsCenterBox(item: $joinBox, onBackgroundTap: { joinBox = nil }) { subject in
             AnyView(joinBoxView(subject))
         }
     }
@@ -505,7 +508,7 @@ struct AdminAllRequestsView: View {
             Text(bulkApproveResult ?? "")
         }
         .dsAlert(
-            AdminInboxText.bulkApproveQuestion(selectedIds.count),
+            AdminInboxText.bulkApproveQuestion(selectedIds.count - selectedJoinCount),
             isPresented: $showBulkApproveConfirm
         ) {
             Button(L10n.t("قبول", "Approve")) {
@@ -1772,6 +1775,8 @@ struct AdminAllRequestsView: View {
             subject: subject,
             suggestedMen: Array(ordered.prefix(6)),
             preselected: joinPickId(member, tiers),
+            phoneMatches: joinPhoneMatches(for: member),
+            exactIds: Set(tiers.exact.map(\.id)),
             requestAge: Self.requestDate(member.createdAt).map { ageText(days: daysWaiting(since: $0)) },
             canDecide: canApprove(.joinRequests),
             onReject: canReject(.joinRequests) ? { reason in
@@ -1915,6 +1920,7 @@ struct AdminAllRequestsView: View {
             typeFill: look.fill,
             time: AdminInboxClock.text(e.date),
             ask: rowAsk(e.item),
+            askTint: rowAskTint(e.item),
             pills: pills,
             joinOutside: { if case .join(let m) = e.item { return outsideJoins.contains(m.id) } else { return nil } }(),
             stateWord: word,
@@ -1969,6 +1975,13 @@ struct AdminAllRequestsView: View {
         }
     }
 
+    /// تطابق رقم غير مؤكّد (الاسم أو الميلاد مختلف، أو لم يعد في الشجرة) — سطر الطلب كهرماني
+    private func rowAskTint(_ item: AllItem) -> Color? {
+        guard case .join(let m) = item, !m.isFemale, !outsideJoins.contains(m.id) else { return nil }
+        let phones = joinPhoneMatches(for: m)
+        return !phones.isEmpty && !phones.contains(where: \.confident) ? DS.Color.warning : nil
+    }
+
     /// ما يطلبه بجملة قصيرة: «يطلب إضافة ابن: محمد» · «يبلّغ عن وفاة: جاسم محمد عبدالله»
     private func rowAsk(_ item: AllItem) -> String {
         func short(_ m: FamilyMember?) -> String { m?.chainThreeName ?? L10n.t("عضو", "a member") }
@@ -1987,6 +2000,12 @@ struct AdminAllRequestsView: View {
                 return family.isEmpty ? base : base + " · " + L10n.t("العائلة: \(family)", "Family: \(family)")
             }
             if m.isFemale { return base + L10n.t(" · أنثى · تُربط بشجرة النساء", " · Female · goes in the women's tree") }
+            // تطابق الرقم قبل الاسم (خطة إصلاح «الوارد» ٢٠٢٦-١١-٢٩ البند ١) — لا «اسم جديد» ورقمه في الشجرة
+            let phones = joinPhoneMatches(for: m)
+            if let t = phones.first(where: \.transferred) {
+                return base + " · " + JoinPhoneMatcher.transferredLine(t.shortName)
+            }
+            if !phones.isEmpty { return base + " · " + JoinPhoneMatcher.rowLine }
             return base + (joinTiers(for: m).suggested != nil
                            ? L10n.t(" · له تطابق في الشجرة", " · matches the tree")
                            : L10n.t(" · اسم جديد", " · new name"))
@@ -2104,13 +2123,25 @@ struct AdminAllRequestsView: View {
                 }
             },
             onApprove: { showBulkApproveConfirm = true },
-            onReject: { showBulkRejectConfirm = true })
+            onReject: { showBulkRejectConfirm = true },
+            approveCount: selectedIds.count - selectedJoinCount,
+            note: selectedJoinCount > 0 ? Self.joinsOneByOne : nil)
+    }
+
+    /// طلبات الانضمام لا تُقبل جماعياً (المنتقد ٢٠٢٦-١١-٢٩): كل قواعد الربط وتطابق الرقم في مربّعها وحده
+    static var joinsOneByOne: String { L10n.t("طلبات الانضمام تُراجع واحداً واحداً", "Join requests are reviewed one by one") }
+
+    private var selectedJoinCount: Int {
+        let joins = Set(pendingMembers.map(\.id))
+        return selectedIds.filter(joins.contains).count
     }
 
     /// عدد ما ستحاوله العملية الجماعية (بعد مسار الموافقات ومجال الدور) — لعرض «تم قبول N من M»
     private func bulkAttemptCount(approving: Bool) -> Int {
         let scope = idsInRoleScope(approving: approving)
-        return approvalScopedIds(Array(selectedIds), approving: approving).filter { scope.contains($0) }.count
+        let joins = approving ? Set(pendingMembers.map(\.id)) : []
+        return approvalScopedIds(Array(selectedIds), approving: approving)
+            .filter { scope.contains($0) && !joins.contains($0) }.count
     }
 
     /// نتيجة العملية الجماعية بالعدد الحقيقي — ما فشل أو رفضه حارس لا يُحسب، ويُذكر آخر سبب
@@ -2343,13 +2374,14 @@ struct AdminAllRequestsView: View {
         var content: [AdminContentDecisionCheck.Table: [UUID]] = [:]
         // ما خرج عن مجال الدور لا يُقبل ولو حُدّد (فحص الثغرات ب-٧)
         let idSet = idsInRoleScope(approving: true)
-        // طلبات النساء لا تُقبل جماعياً — تُربط واحدة واحدة بشجرة النساء (تُحسب «لم تُقبل»)
-        var skippedWomen = 0
+        // طلبات الانضمام كلها لا تُقبل جماعياً (المنتقد ٢٠٢٦-١١-٢٩ — كانت تتجاوز قواعد الربط وتطابق الرقم):
+        // تُراجع واحداً واحداً في مربّعها، والنساء كما كنّ (شجرة النساء)
+        var skippedJoins = 0
 
         for id in ids where idSet.contains(id) {
-            if let joiner = pendingMembers.first(where: { $0.id == id }) {
-                if joiner.isFemale { skippedWomen += 1; continue }
-                count += await adminRequestVM.bulkApproveJoinRequests(memberIds: [id])
+            if pendingMembers.contains(where: { $0.id == id }) {
+                skippedJoins += 1
+                continue
             } else if let post = newsVM.pendingNewsRequests.first(where: { $0.id == id }) {
                 await newsVM.approveNewsPost(postId: post.id); content[.news, default: []].append(post.id)
             } else if let req = adminRequestVM.newsReportRequests.first(where: { $0.id == id }) {
@@ -2384,8 +2416,8 @@ struct AdminAllRequestsView: View {
             }
         }
         count += await confirmedContentCount(content, approve: true)
-        if skippedWomen > 0 {
-            adminRequestVM.errorMessage = AdminRequestViewModel.womenOneByOneMessage
+        if skippedJoins > 0 {
+            adminRequestVM.errorMessage = Self.joinsOneByOne
         }
         return count
     }
@@ -2534,10 +2566,55 @@ struct AdminAllRequestsView: View {
         }
     }
 
-    /// المختار — أو الأرجح (مطابق ثم قريب) إن لم يختر المراجع
+    /// أعضاء الشجرة الذين رقمهم = رقم المتقدّم — مقارنة حيّة بالشجرة المحمّلة (`JoinPhoneMatcher`). حساب الدخول من قوائم
+    /// الاستخدام (nil قبل وصولها)، ومربّع الانضمام يتأكّد بـ`profile_has_login`
+    func joinPhoneMatches(for member: FamilyMember) -> [JoinPhoneMatch] {
+        let accounts = AdminAccountsStore.shared
+        let moved = phoneTransfers.transfers(to: member.id)
+        let key = "\(memberVM.allMembers.count)-\(accounts.accounts.count)-\(accounts.loaded)-\(member.phoneNumber ?? "")-\(moved.map(\.from_profile_id))"
+        return joinTierCache.phones(for: member.id, key: key) {
+            let login: (UUID) -> Bool? = { id in
+                if accounts.info(id) != nil || accounts.outsideSeen[id] != nil { return true }
+                return accounts.loaded ? false : nil
+            }
+            // ١) سجلّ النقل: من كان الرقم له قبل أن ينقله السيرفر للمتقدّم — وإن لم يعد في الشجرة اسمه المحفوظ فقط
+            var found: [JoinPhoneMatch] = []
+            for t in moved where !found.contains(where: { $0.id == t.from_profile_id }) {
+                let any = memberVM.member(byId: t.from_profile_id)
+                let m = any.flatMap { $0.role != .pending && (member.isFemale || !$0.isFemale) ? $0 : nil }
+                // ليس في شجرة الرجال: قبل «لم يعد في الشجرة» — شجرة النساء (عقدة، أو ملف أنثى لطلب رجل)
+                let woman = m == nil ? (WomenStore.cache.first { $0.id == t.from_profile_id } ?? any.flatMap { $0.isFemale ? $0 : nil }) : nil
+                let stored = (t.from_full_name ?? "").trimmingCharacters(in: .whitespaces)
+                var p = JoinPhoneMatch(id: t.from_profile_id, member: m,
+                                       name: !stored.isEmpty ? stored : (m ?? woman)?.fullName ?? "—",
+                                       hasLogin: m == nil ? nil : login(t.from_profile_id), transferred: true)
+                p.inWomenTree = woman != nil
+                found.append(p)
+            }
+            // ٢) احتياط محلّي بلا نداء: رقم مطابق ما زال في الشجرة
+            for p in JoinPhoneMatcher.matches(for: member, among: memberVM.allMembers, hasLogin: login)
+            where !found.contains(where: { $0.id == p.id }) { found.append(p) }
+            return found.map { $0.compared(with: member) }
+        }
+    }
+
+    /// المختار — وإلا الاختيار المسبق حين لا لبس فقط (البند ٢): تطابق رقم وحيد يُربط به ولا يعارضه مطابق اسم آخر،
+    /// أو بلا تطابق رقم: مطابق اسم وحيد. «قريب» وحده أو تطابقان فأكثر = لا شيء (الزرّ «اختر الشخص الصحيح»)
     private func joinPickId(_ member: FamilyMember, _ tiers: JoinMatchTiers) -> UUID? {
-        if let id = joinPicks[member.id], tiers.entry(id) != nil { return id }
-        return tiers.suggested?.id
+        let phones = joinPhoneMatches(for: member)
+        if let id = joinPicks[member.id], tiers.entry(id) != nil || phones.contains(where: { $0.id == id && $0.linkable }) {
+            return id
+        }
+        return Self.joinAutoPick(tiers: tiers, phones: phones)
+    }
+
+    static func joinAutoPick(tiers: JoinMatchTiers, phones: [JoinPhoneMatch]) -> UUID? {
+        guard !phones.isEmpty else { return tiers.autoPick?.id }
+        // الاسم الأول والميلاد (إن عُرف) نفسهما — وإلا يختار المراجع (عيّنة المنتقد: يعقوب 1994 ≠ يوسف 1990)
+        guard phones.count == 1, let p = phones.first, p.linkable, p.confident else { return nil }
+        // مطابق اسم لشخص آخر = تعارض: المراجع يختار
+        if tiers.exact.contains(where: { $0.id != p.id }) { return nil }
+        return p.id
     }
 
     /// زرّ البطاقة والسحب: «ربط» بالمختار (تأكيد الدمج نفسه) — وبلا مختار «اختر من الشجرة» (المنتقي نفسه)
@@ -2545,8 +2622,21 @@ struct AdminAllRequestsView: View {
         openJoinBox(member)
     }
 
+    /// سحب «الموافقة» على طلب انضمام (يفتح مربّعه): «ربط بـ «فلان»» حين يُختار أحد · «إضافة عضو جديد للشجرة» بلا أي
+    /// تطابق · وإلا «اختر الشخص الصحيح» (خطة إصلاح «الوارد» ٢٠٢٦-١١-٢٩)
     private func joinApproveLabel(_ member: FamilyMember) -> String {
-        joinCardInfo(for: member).approveLabel
+        if member.isFemale { return joinCardInfo(for: member).approveLabel }
+        let tiers = joinTiers(for: member)
+        let phones = joinPhoneMatches(for: member)
+        if let id = joinPickId(member, tiers),
+           let pick = tiers.entry(id)?.member ?? phones.first(where: { $0.id == id })?.member {
+            let n = pick.nameUnits.first ?? pick.firstName
+            return L10n.t("ربط بـ «\(n)»", "Link to «\(n)»")
+        }
+        if tiers.total == 0 && !phones.contains(where: { $0.member != nil }) {
+            return L10n.t("إضافة عضو جديد للشجرة", "Add a new member to the tree")
+        }
+        return L10n.t("اختر الشخص الصحيح", "Pick the right person")
     }
 
     /// صورة المنضم في صفّه (= مساحة الضغط) وفي بطاقة تفاصيله
@@ -2687,6 +2777,8 @@ struct AdminAllRequestsView: View {
     /// - + RPC search_members_by_name الحي (v2: exact word + 75% + top-4 parts)
     /// ثم نُدمج النتائج (set) عشان نضمن أحدث وأدق match.
     private func fetchAllRegistrationMatches() async {
+        // تطابق الرقم: نداء واحد لكل الطلبات المعلّقة
+        await phoneTransfers.refresh(for: pendingMembers.map(\.id))
         for member in pendingMembers {
             async let stored = adminRequestVM.fetchMatchedMemberIds(for: member.id)
             async let live = adminRequestVM.searchMembersByNameRPC(member.fullName, excluding: member.id)
@@ -3590,6 +3682,7 @@ struct AdminAllRequestsView: View {
         let editPhone: (() -> Void)? = detailPhoneEditMember(.join(member)).map { m in { phoneEditPendingMember = m } }
         // «ربط» = قبول الانضمام بمطابقه — لمن يقبل طلبات الشجرة والقسم «يعدّل»
         let canLink = canApprove(.joinRequests)
+        let phones = joinPhoneMatches(for: member)
         return VStack(alignment: .leading, spacing: DS.Hub.sectionGap) {
             AdminBoxSection(title: AdminRequestBoxText.details) {
                 AdminRowsCard(dividerInset: AdminRowDivider.iconInset) {
@@ -3621,13 +3714,28 @@ struct AdminAllRequestsView: View {
                 }
             } else {
                 AdminBoxSection(title: L10n.t("يطابق في الشجرة", "Matches in the tree"),
-                                trailing: results.isEmpty ? nil : "\(results.count)") {
+                                trailing: results.isEmpty && phones.isEmpty ? nil : "\(results.count + phones.count)") {
                     VStack(alignment: .leading, spacing: DS.Hub.cardGap) {
-                        if results.isEmpty {
-                            DSNoteCard(L10n.t("لا يوجد اسم مطابق في الشجرة — عند «ربط بالشجرة» يُضاف عضواً جديداً.",
-                                              "No matching name in the tree — linking adds them as a new member."),
+                        // تطابق الرقم أولاً (البند ١) — من له حساب دخول يظهر بلا «ربط»
+                        if !phones.isEmpty {
+                            AdminRowsCard {
+                                ForEach(phones) { p in
+                                    JoinBoxMatchRow(name: p.member?.displayFullName ?? p.name,
+                                                    reason: p.member == nil
+                                                        ? L10n.t("لم يعد في الشجرة — لا شيء للربط به", "No longer in the tree — nothing to link")
+                                                        : p.hasLogin == true ? JoinPhoneMatcher.loginLocked : JoinPhoneMatcher.badge,
+                                                    birth: JoinMatchTiers.year(p.member?.birthDate).map { L10n.t("مواليد \($0)", "Born \($0)") },
+                                                    depth: 1, total: 1,
+                                                    onShowPlace: {},
+                                                    onLink: canLink && p.linkable ? { if let m = p.member { boxLink(member, to: m) } } : nil)
+                                }
+                            }
+                        }
+                        if results.isEmpty && phones.isEmpty {
+                            DSNoteCard(L10n.t("لا يوجد تطابق في الشجرة. الموافقة تُضيفه عضواً جديداً بعد التأكيد.",
+                                              "No match in the tree. Approving adds him as a new member after confirmation."),
                                        icon: "person.badge.plus", tint: DS.Color.warning)
-                        } else {
+                        } else if !results.isEmpty {
                             AdminRowsCard {
                                 ForEach(results) { e in
                                     JoinBoxMatchRow(name: e.member.displayFullName,

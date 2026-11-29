@@ -428,6 +428,8 @@ struct AdminInboxRowModel {
     var time: String
     /// ما يطلبه: «يطلب إضافة ابن: محمد»
     var ask: String
+    /// لون سطر الطلب — nil رمادي (كهرماني لتطابق رقم غير مؤكّد في الانضمام)
+    var askTint: Color? = nil
     var pills: [Pill] = []
     /// طلب انضمام: أصله («من العائلة» / «من خارج العائلة») شارة أول سطر الحالة — nil لغير الانضمام
     var joinOutside: Bool? = nil
@@ -476,7 +478,7 @@ struct AdminInboxRow: View {
                 if !model.ask.isEmpty {
                     Text(model.ask)
                         .dsFont(.body)
-                        .foregroundColor(DS.Color.textSecondary)
+                        .foregroundColor(model.askTint ?? DS.Color.textSecondary)
                         .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
@@ -700,6 +702,10 @@ struct AdminInboxSelectionBar: View {
     let onToggleAll: () -> Void
     let onApprove: () -> Void
     let onReject: () -> Void
+    /// ما تقبله «موافقة» فعلاً — طلبات الانضمام خارجها (خطة إصلاح «الوارد» ٢٠٢٦-١١-٢٩)؛ nil = `count`
+    var approveCount: Int? = nil
+    /// سطر تحت الأزرار: «طلبات الانضمام تُراجع واحداً واحداً»
+    var note: String? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
 
     /// العيّنة inbox-header (٢٠٢٦-١١-٢٨): «موافقة (N)» أخضر · «رفض (N)» إطار أحمر · «تحديد الكل» رمادي في صفّ واحد —
@@ -708,14 +714,16 @@ struct AdminInboxSelectionBar: View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(spacing: DS.Spacing.sm))
             : AnyLayout(HStackLayout(spacing: DS.Spacing.sm))
+        let approvable = approveCount ?? count
+        VStack(spacing: DS.Spacing.xs) {
         layout {
             Button(action: onApprove) {
-                AdminBoxActionFace(title: count > 0 ? L10n.t("موافقة (\(count))", "Approve (\(count))") : L10n.t("موافقة", "Approve"),
+                AdminBoxActionFace(title: approvable > 0 ? L10n.t("موافقة (\(approvable))", "Approve (\(approvable))") : L10n.t("موافقة", "Approve"),
                                    style: .approve, busy: busy)
             }
             .buttonStyle(DSPressStyle())
-            .disabled(count == 0 || busy)
-            .opacity(count == 0 ? DSActionFill.disabledOpacity : 1)
+            .disabled(approvable == 0 || busy)
+            .opacity(approvable == 0 ? DSActionFill.disabledOpacity : 1)
             if canReject {
                 Button(action: onReject) {
                     AdminBoxActionFace(title: count > 0 ? L10n.t("رفض (\(count))", "Reject (\(count))") : L10n.t("رفض", "Reject"),
@@ -731,6 +739,14 @@ struct AdminInboxSelectionBar: View {
             }
             .buttonStyle(DSPressStyle())
             .disabled(!canPickAll)
+        }
+            if let note {
+                Text(note)
+                    .dsFont(.footnote)
+                    .foregroundColor(DS.Color.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(AdminInboxText.selected(count))

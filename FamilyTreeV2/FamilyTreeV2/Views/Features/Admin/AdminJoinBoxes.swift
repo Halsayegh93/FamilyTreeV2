@@ -30,8 +30,12 @@ struct AdminJoinBox: View {
     let subject: AdminJoinBoxSubject
     /// الرجل: الأقرب لاسمه من شجرة العائلة (مطابقة الاسم الموجودة في «الوارد»)
     var suggestedMen: [FamilyMember] = []
-    /// الأرجح من مطابقة الاسم — مختار مسبقاً (المراجع يؤكّد أو يبدّل)
+    /// الأرجح — مختار مسبقاً فقط حين لا لبس (مطابق وحيد، أو تطابق رقم وحيد بلا تعارض — `AdminAllRequestsView.joinPickId`)
     var preselected: UUID? = nil
+    /// أعضاء الشجرة الذين رقمهم = رقم المتقدّم (خطة إصلاح «الوارد» ٢٠٢٦-١١-٢٩ البند ١) — أولاً في الاقتراحات بشارة «رقمه مطابق»
+    var phoneMatches: [JoinPhoneMatch] = []
+    /// مرشّحو «مطابق» (الاسم كاملاً بالترتيب) — شارة «الميلاد مطابق / الاسم فقط» لهم وحدهم، لا لـ«قريب»
+    var exactIds: Set<UUID> = []
     var requestAge: String? = nil
     /// يقرّر فيه (ربط/اعتماد) — `canApprove(.joinRequests)` في «الوارد»
     var canDecide: Bool = true
@@ -61,6 +65,21 @@ struct AdminJoinBox: View {
     /// «طلب استكمال البيانات»: الحقول المحدّدة والملاحظة
     @State private var missing: Set<Rules.MissingField> = []
     @State private var askNote = ""
+    /// جواب `profile_has_login` لكل تطابق رقم (أدقّ من قوائم الاستخدام)
+    @State private var phoneLogin: [UUID: Bool] = [:]
+    /// «لا يوجد تطابق… سيُضاف عضو جديد» / «رقمه مطابق… تُضيف عضواً جديداً؟» — قبل خطوة «عضو جديد»
+    @State private var askNewMember = false
+    /// تأكيد «عضو جديد» بالشكل المعتمد (مربّع صغير فوق المربّع) — خطوتا الشكل الجديد
+    @State private var showNewMemberBox = false
+    /// «تأكيد الربط» قبل الدمج (لا تراجع عنه — قرار المالك ٢٠٢٦-١١-٢٩)
+    @State private var showLinkConfirm = false
+    /// «مكانه في الشجرة» داخل المربّع نفسه — المرشّح المعروض (link-tree.png)
+    @State private var placeFor: UUID? = nil
+    /// «أين سيُضاف» — العضو الجديد بين أبناء أبيه
+    @State private var newPlaceOpen = false
+    /// «ابحث في الشجرة يدوياً»: حقل بحث بأسماء رجال الشجرة (بلا حساب) — النتائج تُضاف للمرشّحين
+    @State private var manualOpen = false
+    @State private var manualQuery = ""
 
     // التحميل
     @State private var loaded = false
@@ -96,6 +115,26 @@ struct AdminJoinBox: View {
         member?.fullName ?? L10n.t("العضو", "the member")
     }
 
+    /// تطابقات الرقم بحساب الدخول المؤكّد من السيرفر إن وصل
+    private var phones: [JoinPhoneMatch] {
+        phoneMatches.map { p in
+            var p = p
+            if let known = phoneLogin[p.id] { p.hasLogin = known }
+            return p
+        }
+    }
+
+    private func lockedPhone(_ id: UUID) -> Bool {
+        phones.contains { $0.id == id && !$0.linkable }
+    }
+
+    /// خطوة «الربط» بلا أي اقتراح ولا تطابق رقم — الزرّ الرئيسي «إضافة عضو جديد للشجرة» بتأكيد
+    private var nothingToLink: Bool {
+        guard step == .link, kind == .familyJoin else { return false }
+        if source == .womenDaughters && !loaded { return false }
+        return (usesShell ? shellCandidateList.isEmpty : suggestions.isEmpty) && !linkPhones
+    }
+
     private var applicantFirst: String {
         let f = (member?.firstName ?? "").trimmingCharacters(in: .whitespaces)
         return f.isEmpty ? (applicantName.split(separator: " ").first.map(String.init) ?? applicantName) : f
@@ -104,21 +143,8 @@ struct AdminJoinBox: View {
     // MARK: الجسم
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: DS.Spacing.md) {
-                if let dot = Rules.dotIndex(kind, step: step) {
-                    SignupStepDots(count: Rules.steps(kind).count, current: dot)
-                }
-                content
-                if let errorText {
-                    DSNoteCard(errorText, icon: "exclamationmark.triangle.fill", tint: DS.Color.error)
-                }
-                buttons
-            }
-            .padding(DS.Spacing.lg)
-            .id(step == .confirm ? "confirm" : "\(step)")
-            .transition(.opacity)
-            .dsPanelContentHeight(extra: 0)
+        Group {
+            if usesShell { shellBody } else { classicBody }
         }
         .background(DS.Color.surface)
         .animation(reduceMotion ? nil : DSMotion.fade, value: step)
@@ -136,6 +162,542 @@ struct AdminJoinBox: View {
         } message: {
             Text(L10n.t("سيصل السبب كرسالة إلى مقدّم الطلب.", "The reason will be sent as a message to the requester."))
         }
+        // «إضافة عضو جديد» لا تمرّ بلا تأكيد: بلا تطابق (البند ٣)، أو مع تطابق رقم — تأكيد ثانٍ صريح (المكرّر)
+        .dsAlert(newMemberAlertTitle, isPresented: $askNewMember) {
+            Button(L10n.t("متابعة", "Continue"), role: linkPhones ? .destructive : nil) {
+                errorText = nil
+                step = .newMember
+            }
+            Button(L10n.t("إلغاء", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(newMemberAlertMessage)
+        }
+    }
+
+    private var classicBody: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: DS.Spacing.md) {
+                if let dot = Rules.dotIndex(kind, step: step) {
+                    SignupStepDots(count: Rules.steps(kind).count, current: dot)
+                }
+                content
+                if let errorText {
+                    DSNoteCard(errorText, icon: "exclamationmark.triangle.fill", tint: DS.Color.error)
+                }
+                buttons
+            }
+            .padding(DS.Spacing.lg)
+            .id(step == .confirm ? "confirm" : "\(step)")
+            .transition(.opacity)
+            .dsPanelContentHeight(extra: 0)
+        }
+    }
+
+    // MARK: الشكل المعتمد (link-box.png) — خطوتا الرجل في «من العائلة»
+
+    private var usesShell: Bool {
+        kind == .familyJoin && !female && (step == .applicant || step == .link)
+    }
+
+    /// ٥٦٠ نقطة، أو أقل على الشاشات الصغيرة
+    private var shellHeight: CGFloat { min(560, UIScreen.main.bounds.height * 0.78) }
+
+    private var shellBody: some View {
+        VStack(spacing: 0) {
+            JoinLinkHeader(title: shellTitle, subtitle: shellSubtitle,
+                           step: step == .link ? 1 : 0, currentLabel: shellStepLabel,
+                           onClose: onClose)
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: DS.Spacing.md) {
+                    if let pid = placeFor, let c = shellCandidateList.first(where: { $0.id == pid }),
+                       let m = shellMen.first(where: { $0.id == pid }) {
+                        placeContent(c, m)
+                    } else if newPlaceOpen, let f = newMemberUnder {
+                        newPlaceContent(f)
+                    } else {
+                    JoinLinkApplicantCard(name: applicantName, line: shellApplicantLine,
+                                          phone: step == .link ? member?.phoneNumber : nil)
+                    phoneNoteCard
+                    if step == .applicant {
+                        VStack(spacing: 0) {
+                            ForEach(Array(dataRows.enumerated()), id: \.offset) { i, row in
+                                if i > 0 { Divider() }
+                                dataRow(row.label, row.value)
+                            }
+                        }
+                    } else {
+                        shellCandidates
+                    }
+                    }
+                    if let errorText {
+                        DSNoteCard(errorText, icon: "exclamationmark.triangle.fill", tint: DS.Color.error)
+                    }
+                }
+                .padding(DS.Spacing.lg)
+                .id("\(step)-\(placeFor?.uuidString ?? "")-\(newPlaceOpen)")
+                .transition(.opacity)
+            }
+            shellFooter
+        }
+        .frame(height: shellHeight)
+        // اللوح بارتفاع المربّع نفسه (يقرأ القياس ويضيف هامشه) — زواياه على المربّع لا فوقه
+        .dsPanelContentHeight(extra: -DS.Spacing.lg)
+        .overlay {
+            if showNewMemberBox {
+                ZStack {
+                    DS.Color.textPrimary.opacity(DS.Opacity.tintStroke)
+                        .onTapGesture { showNewMemberBox = false }
+                    JoinNewMemberConfirm(subtitle: newMemberBoxSubtitle, sentence: newMemberBoxSentence,
+                                         under: newMemberUnder?.chainThreeName,
+                                         onBack: { showNewMemberBox = false },
+                                         onConfirm: {
+                                             showNewMemberBox = false
+                                             errorText = nil
+                                             openNewPlace()
+                                         })
+                }
+                .transition(.opacity)
+            }
+        }
+        .overlay {
+            if showLinkConfirm, let p = pickedCandidate {
+                ZStack {
+                    DS.Color.textPrimary.opacity(DS.Opacity.tintStroke)
+                        .onTapGesture { showLinkConfirm = false }
+                    let warn = linkConfirmWarning(p)
+                    JoinNewMemberConfirm(title: L10n.t("تأكيد الربط", "Confirm link"),
+                                         subtitle: L10n.t("لا يمكن التراجع عن الربط", "Linking can't be undone"),
+                                         sentence: Text(L10n.t("سيُربط حساب \(applicantTwoNames) بسجلّ ", "\(applicantTwoNames)'s account will be linked to "))
+                                             + Text(verbatim: p.threeNames).fontWeight(.semibold)
+                                             + Text(L10n.t(" في الشجرة. لا يمكن التراجع عن الربط.", " in the tree. This can't be undone.")),
+                                         under: nil, warning: warn, linkIcon: warn == nil,
+                                         confirmTitle: L10n.t("نعم، اربطه", "Yes, link him"),
+                                         onBack: { showLinkConfirm = false },
+                                         onConfirm: {
+                                             showLinkConfirm = false
+                                             confirmFrom = .link
+                                             execute(.link)
+                                         })
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : DSMotion.fade, value: showNewMemberBox)
+        .animation(reduceMotion ? nil : DSMotion.fade, value: showLinkConfirm)
+    }
+
+    /// «المتقدّم · ذكر» (المالك ٢٠٢٦-١١-٢٩)
+    private var shellApplicantLine: String {
+        L10n.t("المتقدّم", "Applicant") + " · " + L10n.t(T.male, "Male")
+    }
+
+    /// المرشّحون بالشكل الجديد: تطابق الرقم أولاً ثم مطابقات الاسم — والحقائق القصيرة
+    private var shellCandidateList: [JoinLinkCandidate] {
+        guard let applicant = member else { return [] }
+        let phoneIds = Set(phones.map(\.id))
+        var men = phones.compactMap(\.member) + suggestedMen.filter { !phoneIds.contains($0.id) }
+        let shown = Set(men.map(\.id))
+        men += manualResults.filter { !shown.contains($0.id) }
+        let applicantYear = JoinMatchTiers.year(applicant.birthDate).flatMap { Int($0) }
+        return men.map { m in
+            let r = JoinNameCompare.compare(candidate: m.fullName, candidateFamily: m.familyName, applicant: applicant)
+            let phone = phones.first { $0.id == m.id }
+            var chips: [JoinLinkChip] = []
+            if let phone {
+                chips.append(JoinLinkChip(text: JoinPhoneMatcher.badge, tone: phone.confident ? .solidGreen : .solidAmber))
+            }
+            if phone != nil && r.firstDiffers {
+                chips.append(JoinLinkChip(text: L10n.t("الاسم الأول مختلف", "First name differs"), tone: .amber))
+            } else if r.lineageMatches {
+                chips.append(JoinLinkChip(text: L10n.t("الأب والجد مطابقان", "Father and grandfather match"), tone: .green))
+            } else {
+                chips.append(JoinLinkChip(text: L10n.t("الأب أو الجد مختلف", "Father or grandfather differs"), tone: .amber))
+            }
+            let year = JoinMatchTiers.year(m.birthDate)
+            if let y = year.flatMap({ Int($0) }), let a = applicantYear {
+                let d = a - y
+                if abs(d) <= 2 {
+                    chips.append(JoinLinkChip(text: L10n.t("مواليد \(y)", "Born \(y)"), tone: .green))
+                } else {
+                    let gap = d > 0 ? L10n.t("أكبر بـ \(d) سنة", "\(d) yrs older") : L10n.t("أصغر بـ \(-d) سنة", "\(-d) yrs younger")
+                    chips.append(JoinLinkChip(text: L10n.t("مواليد \(y) · ", "Born \(y) · ") + gap, tone: .red))
+                }
+            }
+            let locked = phone.map { $0.hasLogin == true } ?? false
+            if locked {
+                chips.append(JoinLinkChip(text: L10n.t("له حساب دخول", "Has a login"), tone: .grey))
+            } else if phone == nil || phone?.hasLogin == false {
+                chips.append(JoinLinkChip(text: L10n.t("بلا حساب", "No account"), tone: .grey))
+            }
+            return JoinLinkCandidate(id: m.id, name: r, spokenName: m.fullName, chips: chips,
+                                     lockReason: locked ? JoinPhoneMatcher.loginLocked : nil,
+                                     threeNames: JoinNameCompare.threeNames(m.fullName, family: m.familyName),
+                                     birthYear: year)
+        }
+    }
+
+    @ViewBuilder
+    private var shellCandidates: some View {
+        let list = shellCandidateList
+        HStack {
+            Text(L10n.t("اختر سجلّه في الشجرة", "Pick his record in the tree"))
+            Spacer(minLength: DS.Spacing.sm)
+            Text(list.count == 0 ? L10n.t("لا تطابق", "No match")
+                 : list.count == 1 ? L10n.t("تطابق واحد", "One match")
+                 : list.count == 2 ? L10n.t("مرشّحان", "Two candidates")
+                 : L10n.t("\(list.count) مرشّحين", "\(list.count) candidates"))
+        }
+        .dsFont(.caption)
+        .foregroundColor(DS.Color.textTertiary)
+        if list.isEmpty {
+            DSNoteCard(L10n.t("لا يوجد تطابق في الشجرة. الموافقة تُضيفه عضواً جديداً بعد التأكيد.",
+                              "No match in the tree. Approving adds him as a new member after confirmation."),
+                       icon: "person.badge.plus", tint: DS.Color.warning)
+        }
+        ForEach(Array(list.enumerated()), id: \.element.id) { i, c in
+            JoinLinkCandidateCard(candidate: c, selected: picked == c.id, onTap: {
+                picked = picked == c.id ? nil : c.id
+            }, onPlace: { placeFor = c.id })
+            .dsStaggerIn(i)
+        }
+        if manualOpen {
+            DSSearchField(text: $manualQuery, placeholder: L10n.t("اسم صاحب السجلّ", "Name of the record"))
+        } else {
+            JoinLinkManualRow { manualOpen = true }
+        }
+    }
+
+    /// نتائج البحث اليدوي: رجال الشجرة الأحياء بلا رقم ولا حساب (نفس شرط مرشّحي الربط)
+    private var manualResults: [FamilyMember] {
+        let q = manualQuery.trimmingCharacters(in: .whitespaces)
+        guard manualOpen, q.count >= 2, let m = member else { return [] }
+        let accounts = AdminAccountsStore.shared
+        let men = memberVM.allMembers.filter { x in
+            !x.isFemale && x.role != .pending && x.id != m.id && x.hasName && x.isDeceased != true
+                && (x.phoneNumber ?? "").trimmingCharacters(in: .whitespaces).isEmpty && accounts.info(x.id) == nil
+        }
+        return Array(NameSearch.filter(men, query: q) { $0.fullName }.prefix(6))
+    }
+
+    private var pickedCandidate: JoinLinkCandidate? {
+        guard let picked else { return nil }
+        return shellCandidateList.first { $0.id == picked && $0.lockReason == nil }
+    }
+
+    @ViewBuilder
+    private var shellFooter: some View {
+        if let pid = placeFor, let c = shellCandidateList.first(where: { $0.id == pid }),
+           let m = shellMen.first(where: { $0.id == pid }) {
+            placeFooter(c, matches: placeTree(m).matches)
+        } else if newPlaceOpen, let f = newMemberUnder {
+            JoinLinkFooter(summary: nil, rejectEnabled: canDecide,
+                           primaryTitle: L10n.t("إضافة \(applicantFirstWord) هنا", "Add \(applicantFirstWord) here"),
+                           primaryGreen: true, primaryEnabled: canDecide, busy: busy,
+                           links: [(L10n.t("‹ رجوع للبيانات", "‹ Back to details"), { newPlaceOpen = false; errorText = nil; step = .applicant }),
+                                   (L10n.t("اختيار أب آخر", "Pick another father"), { newPlaceOpen = false; errorText = nil; step = .newMember })],
+                           onReject: onReject == nil ? nil : { reason = ""; askReason = true },
+                           onPrimary: { fatherPick = f; confirmFrom = .newMember; execute(.addAndLink) })
+        } else if step == .applicant {
+            JoinLinkFooter(summary: Text(L10n.t("راجع البيانات ثم انتقل لاختيار سجلّه في الشجرة.",
+                                                "Review the details, then pick his record in the tree.")),
+                           rejectEnabled: canDecide, primaryTitle: L10n.t(T.toLink, "Next: link"),
+                           primaryGreen: false, primaryEnabled: canDecide, busy: busy,
+                           links: shellApplicantLinks,
+                           onReject: onReject == nil ? nil : { reason = ""; askReason = true },
+                           onPrimary: { errorText = nil; step = .link })
+        } else if nothingToLink {
+            JoinLinkFooter(summary: Text(L10n.t("لا يوجد سجلّ له في الشجرة.", "He has no record in the tree.")),
+                           rejectEnabled: canDecide,
+                           primaryTitle: L10n.t("إضافة عضو جديد للشجرة", "Add a new member to the tree"),
+                           primaryGreen: true, primaryEnabled: canDecide, busy: busy,
+                           links: [(L10n.t("‹ رجوع للبيانات", "‹ Back to details"), { errorText = nil; step = .applicant })],
+                           onReject: onReject == nil ? nil : { reason = ""; askReason = true },
+                           onPrimary: { openNewPlace() })
+        } else {
+            let pick = pickedCandidate
+            let summary: Text = pick.map { p in
+                Text(L10n.t("سيُربط حسابه بسجلّ ", "His account will be linked to "))
+                + Text(verbatim: p.threeNames).fontWeight(.semibold).foregroundColor(DS.Color.textPrimary)
+            } ?? Text(L10n.t("لم تختر سجلاً بعد", "No record picked yet"))
+            JoinLinkFooter(summary: summary, rejectEnabled: canDecide,
+                           primaryTitle: pick.map { L10n.t("ربط بـ \($0.threeNames)", "Link to \($0.threeNames)") }
+                               ?? L10n.t("اختر الشخص الصحيح", "Pick the right person"),
+                           primaryGreen: true, primaryEnabled: canDecide && pick != nil, busy: busy,
+                           links: [(L10n.t("‹ رجوع للبيانات", "‹ Back to details"), { errorText = nil; step = .applicant }),
+                                   (L10n.t("عضو جديد بدل الربط", "New member instead"), {
+                                       errorText = nil
+                                       if linkPhones { showNewMemberBox = true } else { openNewPlace() }
+                                   })],
+                           onReject: onReject == nil ? nil : { reason = ""; askReason = true },
+                           onPrimary: { showLinkConfirm = true })
+        }
+    }
+
+    private var shellApplicantLinks: [(title: String, action: () -> Void)] {
+        var out: [(title: String, action: () -> Void)] = []
+        if let onDetails { out.append((L10n.t(T.details, "All details"), onDetails)) }
+        if canDecide { out.append((L10n.t(T.askMissing, "Request missing details"), { errorText = nil; step = .askMissing })) }
+        return out
+    }
+
+    // MARK: «مكانه في الشجرة» و«أين سيُضاف» (link-tree.png)
+
+    private var shellTitle: String {
+        if placeFor != nil { return L10n.t("مكانه في الشجرة", "His place in the tree") }
+        if newPlaceOpen { return L10n.t("أين سيُضاف", "Where he'll be added") }
+        return L10n.t("ربط بالشجرة", "Link to the tree")
+    }
+
+    private var shellSubtitle: String {
+        if let pid = placeFor, let m = shellMen.first(where: { $0.id == pid }) { return m.fullName }
+        if newPlaceOpen { return applicantName }
+        return L10n.t(T.joinTitle, "Join request") + " · "
+            + (kind == .outsideJoin ? L10n.t(T.fromOutside, "From outside the family") : L10n.t(T.fromFamily, "From the family"))
+    }
+
+    private var shellStepLabel: String? {
+        if placeFor != nil { return L10n.t("٢ الربط — تحقّق من مكانه", "2 Link — check his place") }
+        if newPlaceOpen { return L10n.t("٢ إضافة عضو جديد", "2 Add a new member") }
+        return nil
+    }
+
+    private var applicantFirstWord: String { member?.nameUnits.first ?? applicantFirst }
+
+    /// «عضو جديد»: صفحة «أين سيُضاف» إن عُرف أب مطابق، وإلا اختيار الوالد
+    private func openNewPlace() {
+        errorText = nil
+        placeFor = nil
+        if let f = newMemberUnder {
+            fatherPick = f
+            newPlaceOpen = true
+        } else {
+            step = .newMember
+        }
+    }
+
+    /// رجال المرشّحين كما في القائمة (تطابق الرقم ثم الاسم ثم البحث اليدوي)
+    private var shellMen: [FamilyMember] {
+        let phoneIds = Set(phones.map(\.id))
+        var men = phones.compactMap(\.member) + suggestedMen.filter { !phoneIds.contains($0.id) }
+        let shown = Set(men.map(\.id))
+        men += manualResults.filter { !shown.contains($0.id) }
+        return men
+    }
+
+    private func first(_ m: FamilyMember) -> String { m.nameUnits.first ?? m.firstName }
+
+    private func sons(of id: UUID) -> [FamilyMember] {
+        memberVM.allMembers.filter { $0.fatherId == id && !$0.isFemale && $0.role != .pending }
+            .sorted { ($0.sortOrder ?? 0) < ($1.sortOrder ?? 0) }
+    }
+
+    private struct PlaceTree {
+        let ancestors: [JoinMiniNode]
+        let row: [JoinMiniNode]
+        let matches: Bool
+        /// «الجد في الشجرة «سالم»، والمتقدّم كتب «عبدالله»» — أول اختلاف
+        let difference: (label: String, tree: String, typed: String)?
+    }
+
+    /// الأب والجد وجدّ الأب من روابط الآباء، كلٌّ أمام ما كتبه المتقدّم في موضعه، ثم السجلّ وإخوته
+    private func placeTree(_ m: FamilyMember) -> PlaceTree {
+        let typed = member.map(JoinNameCompare.typedWords) ?? []
+        let key = NameMatcher.linkKey
+        let labels = [L10n.t("الأب", "Father"), L10n.t("الجد", "Grandfather"), L10n.t("جدّ الأب", "Great-grandfather")]
+        var chain: [FamilyMember] = []
+        var cur = m
+        for _ in 0..<3 {
+            guard let fid = cur.fatherId, let f = memberVM.member(byId: fid) else { break }
+            chain.append(f)
+            cur = f
+        }
+        // أول اختلاف من الأب صعوداً (الأقرب أوضح)، وإلا الاسم الأول
+        var diff: (label: String, tree: String, typed: String)? = nil
+        for (i, a) in chain.enumerated() where i + 1 < typed.count && key(first(a)) != key(typed[i + 1]) {
+            diff = (labels[i], first(a), typed[i + 1])
+            break
+        }
+        if diff == nil, typed.count > 0, key(first(m)) != key(typed[0]) {
+            diff = (L10n.t("الاسم الأول", "The first name"), first(m), typed[0])
+        }
+        var ancestors: [JoinMiniNode] = []
+        for (i, a) in chain.enumerated().reversed() {
+            let pos = i + 1
+            let differs = pos < typed.count && key(first(a)) != key(typed[pos])
+            var caption = labels[i]
+            if i == 1 { caption += L10n.t(" · \(sons(of: a.id).count) أبناء", " · \(sons(of: a.id).count) sons") }
+            if differs { caption = labels[i] + L10n.t(" — المتقدّم: \(typed[pos])", " — applicant: \(typed[pos])") }
+            ancestors.append(JoinMiniNode(id: a.id.uuidString, name: first(a), caption: caption,
+                                          style: differs ? .differs : (i == 2 ? .faded : .normal)))
+        }
+        let year = JoinMatchTiers.year(m.birthDate)
+        var row = [JoinMiniNode(id: m.id.uuidString, name: first(m),
+                                caption: year.map { L10n.t("مواليد \($0)", "Born \($0)") } ?? L10n.t("هذا السجلّ", "This record"),
+                                style: .target)]
+        if let fid = m.fatherId {
+            let brothers = sons(of: fid).filter { $0.id != m.id }
+            row += brothers.prefix(3).map { JoinMiniNode(id: $0.id.uuidString, name: first($0), caption: L10n.t("أخ", "Brother"), style: .normal) }
+            if brothers.count > 3 {
+                row.append(JoinMiniNode(id: "more", name: "+\(brothers.count - 3)", caption: L10n.t("إخوة", "Brothers"), style: .normal))
+            }
+        }
+        let anyDiff = ancestors.contains { $0.style == .differs } || diff != nil
+        return PlaceTree(ancestors: ancestors, row: row, matches: !anyDiff && !chain.isEmpty, difference: diff)
+    }
+
+    @ViewBuilder
+    private func placeContent(_ c: JoinLinkCandidate, _ m: FamilyMember) -> some View {
+        let t = placeTree(m)
+        HStack {
+            Text(t.matches ? L10n.t("عمّه وإخوته كما في الشجرة", "His uncle and brothers as in the tree")
+                           : L10n.t("فرع مختلف", "A different branch"))
+            Spacer(minLength: DS.Spacing.sm)
+            Text(t.matches ? L10n.t("الأب والجد مطابقان", "Father and grandfather match") : L10n.t("الأب أو الجد مختلف", "Father or grandfather differs"))
+        }
+        .dsFont(.caption)
+        .foregroundColor(DS.Color.textTertiary)
+        JoinMiniTree(ancestors: t.ancestors, row: t.row,
+                     legend: t.matches ? [(.target, L10n.t("سيُربط به", "Will be linked")), (.normal, L10n.t("في الشجرة", "In the tree"))]
+                                       : [(.differs, L10n.t("يختلف عن المتقدّم", "Differs from applicant")), (.target, L10n.t("السجلّ", "The record"))])
+        if t.ancestors.isEmpty {
+            DSNoteCard(L10n.t("لا أب مسجّلاً لهذا السجلّ في الشجرة — تحقّق من المتقدّم قبل الاختيار.",
+                              "This record has no father in the tree — check with the applicant before picking."),
+                       icon: "info.circle.fill", tint: DS.Color.info)
+        } else if t.matches {
+            DSNoteCard(L10n.t("المتقدّم كتب «\(JoinNameCompare.threeNames(applicantName, family: member?.familyName))» — يطابق هذا الفرع.",
+                              "The applicant wrote «\(JoinNameCompare.threeNames(applicantName, family: member?.familyName))» — this branch matches."),
+                       icon: "checkmark.seal.fill", tint: DS.Color.success)
+        } else if let d = t.difference {
+            DSNoteCard(L10n.t("\(d.label) في الشجرة «\(d.tree)»، والمتقدّم كتب «\(d.typed)» — غالباً شخص آخر.",
+                              "\(d.label) in the tree is «\(d.tree)», the applicant wrote «\(d.typed)» — probably someone else."),
+                       icon: "exclamationmark.triangle.fill", tint: DS.Color.warning)
+        }
+        if let r = c.lockReason {
+            DSNoteCard(r, icon: "lock.fill", tint: DS.Color.slate)
+        }
+    }
+
+    private func placeFooter(_ c: JoinLinkCandidate, matches: Bool) -> some View {
+        VStack(spacing: DS.Spacing.sm) {
+            Group {
+                if matches {
+                    Text(L10n.t("سيُربط حسابه بسجلّ ", "His account will be linked to "))
+                    + Text(verbatim: c.threeNames).fontWeight(.semibold).foregroundColor(DS.Color.textPrimary)
+                } else {
+                    Text(L10n.t("تحقّق قبل الاختيار", "Check before picking"))
+                }
+            }
+            .dsFont(.caption)
+            .foregroundColor(DS.Color.textSecondary)
+            .frame(maxWidth: .infinity)
+            HStack(spacing: DS.Spacing.sm) {
+                Button { placeFor = nil } label: {
+                    AdminBoxActionFace(title: L10n.t("‹ رجوع للقائمة", "‹ Back to list"), style: .plain, fills: false)
+                }
+                .buttonStyle(DSPressStyle())
+                if c.lockReason == nil {
+                    let pick = { picked = c.id; placeFor = nil }
+                    if matches {
+                        DSButton(L10n.t("اختيار هذا السجلّ", "Pick this record"), tint: DS.Color.success, action: pick)
+                            .frame(maxWidth: .infinity)
+                    } else {
+                        Button(action: pick) {
+                            Text(L10n.t("اختياره رغم الاختلاف", "Pick it despite the difference"))
+                                .dsFont(.button)
+                                .foregroundColor(DS.Color.primary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(DSBox.buttonLabelMinScale)
+                                .frame(maxWidth: .infinity, minHeight: DSBox.buttonHeight)
+                                .overlay(DSBox.buttonShape.strokeBorder(DS.Color.primary, lineWidth: DS.Border.widthBold))
+                                .contentShape(DSBox.buttonShape)
+                        }
+                        .buttonStyle(DSPressStyle())
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, DS.Spacing.lg)
+        .padding(.vertical, DS.Spacing.sm)
+        .background(DS.Color.surface)
+        .overlay(alignment: .top) { Rectangle().fill(DS.Color.cardBorder).frame(height: DS.Border.width) }
+    }
+
+    @ViewBuilder
+    private func newPlaceContent(_ f: FamilyMember) -> some View {
+        HStack {
+            Text(L10n.t("تحت الأب المطابق لاسم أبيه", "Under the father matching his father's name"))
+            Spacer(minLength: DS.Spacing.sm)
+            Text(L10n.t("لا تطابق", "No match"))
+        }
+        .dsFont(.caption)
+        .foregroundColor(DS.Color.textTertiary)
+        let brothers = sons(of: f.id)
+        let row = brothers.prefix(3).map { JoinMiniNode(id: $0.id.uuidString, name: first($0), caption: L10n.t("أخ", "Brother"), style: .normal) }
+            + (brothers.count > 3 ? [JoinMiniNode(id: "more", name: "+\(brothers.count - 3)", caption: L10n.t("إخوة", "Brothers"), style: .normal)] : [])
+            + [JoinMiniNode(id: "new", name: applicantFirstWord, caption: L10n.t("سيُضاف هنا", "Added here"), style: .newMember)]
+        JoinMiniTree(ancestors: [JoinMiniNode(id: f.id.uuidString, name: first(f), caption: L10n.t("الأب", "Father"), style: .normal)],
+                     row: row, legend: [(.newMember, L10n.t("العضو الجديد", "The new member"))])
+        let fatherTwo = AdminJoinBoxRules.displayWords(f.fullName).prefix(2).joined(separator: " ")
+        DSNoteCard(L10n.t("يُضاف «\(applicantFirstWord)» ابناً لـ «\(fatherTwo)» بجانب إخوته، ويُربط حسابه به.",
+                          "«\(applicantFirstWord)» is added as «\(fatherTwo)»'s son next to his brothers, and his account is linked to it."),
+                   icon: "info.circle.fill", tint: DS.Color.info)
+    }
+
+    /// «يعقوب ناصر» — أول اسمين للمتقدّم
+    private var applicantTwoNames: String {
+        let w = AdminJoinBoxRules.displayWords(applicantName)
+        return w.prefix(2).joined(separator: " ")
+    }
+
+    /// تنبيه المرشّح المختار إن كان غير أكيد: تطابق رقم باسم أول آخر (نصّ التنبيه نفسه)، أو «اسم مشابه»
+    private func linkConfirmWarning(_ c: JoinLinkCandidate) -> String? {
+        if let p = phones.first(where: { $0.id == c.id }), !p.confident { return phoneNote }
+        if !c.name.lineageMatches {
+            let a = c.name.applicantAtFirstDiff.map { L10n.t(" (المتقدّم: \($0))", " (applicant: \($0))") } ?? ""
+            return L10n.t("الأب أو الجد مختلف عمّا كتبه المتقدّم", "Father or grandfather differs from what the applicant typed") + a
+        }
+        return nil
+    }
+
+    /// الوالد المحتمل لـ«سيُضاف تحت» — أقرب مطابق لاسم أبيه وجدّه
+    private var newMemberUnder: FamilyMember? { fatherPick ?? fatherCandidates.first }
+
+    private var newMemberBoxSubtitle: String {
+        linkPhones ? L10n.t("بدل الربط بسجلّ موجود", "Instead of linking an existing record")
+                   : L10n.t("لا يوجد تطابق في الشجرة", "No match in the tree")
+    }
+
+    private var newMemberBoxSentence: Text {
+        if linkPhones, let p = phones.first(where: { $0.member != nil }) {
+            let first = member?.nameUnits.first ?? applicantFirst
+            return Text(L10n.t("رقم «\(first)» كان مسجّلاً لـ ", "«\(first)»'s number was registered to "))
+                + Text(verbatim: p.shortName).fontWeight(.semibold)
+                + Text(L10n.t(". إن أضفته عضواً جديداً فقد يصير في الشجرة شخصان لنفس الإنسان.",
+                              ". Adding him as new may put the same person in the tree twice."))
+        }
+        return Text(L10n.t("لا يوجد تطابق في الشجرة. سيُضاف عضو جديد باسم «\(applicantName)».",
+                           "No match in the tree. A new member named «\(applicantName)» will be added."))
+    }
+
+    /// تطابق رقم في شجرة الرجال يُربط به — للأنثى والخارج تنبيه فقط
+    private var linkPhones: Bool { source == .familyTree && phones.contains { $0.member != nil } }
+
+    private var newMemberAlertTitle: String {
+        !linkPhones
+            ? (female ? L10n.t("إضافة بنت جديدة", "Add a new daughter") : L10n.t("إضافة عضو جديد", "Add a new member"))
+            : L10n.t("رقمه مطابق لعضو في الشجرة", "Phone matches a tree member")
+    }
+
+    private var newMemberAlertMessage: String {
+        if linkPhones, let p = phones.first(where: { $0.member != nil }) {
+            return L10n.t("رقم «\(applicantFirst)» مطابق لرقم «\(p.displayName)» في الشجرة. إضافته عضواً جديداً قد تُنشئ اسماً مكرّراً. هل تتابع؟",
+                          "«\(applicantFirst)»'s phone matches «\(p.displayName)» in the tree. Adding a new member may create a duplicate. Continue?")
+        }
+        return female
+            ? L10n.t("لا يوجد تطابق في شجرة النساء. ستُضاف بنت جديدة باسم «\(applicantName)». هل تتابع؟",
+                     "No match in the women's tree. A new daughter named «\(applicantName)» will be added. Continue?")
+            : L10n.t("لا يوجد تطابق في الشجرة. سيُضاف عضو جديد باسم «\(applicantName)». هل تتابع؟",
+                     "No match in the tree. A new member named «\(applicantName)» will be added. Continue?")
     }
 
     @ViewBuilder
@@ -153,6 +715,7 @@ struct AdminJoinBox: View {
         case .link:
             title(L10n.t(T.linkTitle, "Link"))
             if female { applicantHeader(compact: true) }
+            phoneNoteCard
             suggestionsBlock
         case .newMember:
             title(Rules.title(.newMember, female: female))
@@ -285,6 +848,49 @@ struct AdminJoinBox: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// «رقمه مطابق لعضو في الشجرة: فلان» — قبل أي قرار، لكل أنواع الانضمام
+    private var phoneNote: String? {
+        guard kind != .completion, !phones.isEmpty else { return nil }
+        let p = phones.first { $0.member != nil } ?? phones[0]
+        let names = phones.map(\.displayName).joined(separator: "، ")
+        var text = p.transferred
+            ? (female ? L10n.t("رقمها كان مسجّلاً لـ \(names) في الشجرة.", "Her number was registered to \(names) in the tree.")
+                      : JoinPhoneMatcher.transferredLine(names) + L10n.t(" في الشجرة.", " in the tree."))
+            : female
+            ? L10n.t("رقمها مطابق لرقم عضو في الشجرة: \(names).", "Her phone matches a tree member: \(names).")
+            : L10n.t("رقمه مطابق لعضو في الشجرة: \(names).", "Phone matches a tree member: \(names).")
+        if p.inWomenTree {
+            text += L10n.t(" لا ربط بها من هنا.", " Not linkable from here.")
+        } else if p.member == nil {
+            text += L10n.t(" لم يعد هذا الاسم في الشجرة — لا شيء للربط به.", " That name is no longer in the tree — nothing to link.")
+        } else if source == .familyTree, p.nameDiffers, !p.lineageDiffers {
+            return L10n.t("رقمه كان مسجّلاً لـ «\(p.shortName)» — نفس الأب والجد لكن الاسم الأول مختلف. قد يكون أخاه: تأكّد قبل الربط.",
+                          "His number was registered to «\(p.shortName)» — same father and grandfather but another first name. Could be his brother: check before linking.")
+        } else if source == .familyTree, !p.confident {
+            // الاسم أو الميلاد مختلف (عيّنة المنتقد): «رقمه كان مسجّلاً لـ «يوسف ناصر» في الشجرة. الاسم والميلاد مختلفان — تأكّد قبل الربط»
+            let head = p.transferred
+                ? L10n.t("رقمه كان مسجّلاً لـ «\(p.shortName)» في الشجرة.", "His number was registered to «\(p.shortName)» in the tree.")
+                : L10n.t("رقمه مطابق لرقم «\(p.shortName)» في الشجرة.", "His phone matches «\(p.shortName)» in the tree.")
+            let diff = p.nameDiffers && p.birthDiffers ? L10n.t("الاسم والميلاد مختلفان", "Name and birth year differ")
+                : p.nameDiffers ? L10n.t("الاسم مختلف", "Name differs") : L10n.t("الميلاد مختلف", "Birth year differs")
+            return head + " " + diff + L10n.t(" — تأكّد قبل الربط", " — check before linking")
+        } else if source == .familyTree {
+            text += p.linkable
+                ? L10n.t(" يُربط به ولا يُضاف عضو جديد.", " Link to him instead of adding a new member.")
+                : (p.hasLogin == true ? " " + JoinPhoneMatcher.loginLocked + "." : "")
+        }
+        return text
+    }
+
+    /// مؤكّد = أخضر، غير مؤكّد أو تنبيه فقط = كهرماني — في خطوة البيانات وأعلى خطوة الربط
+    @ViewBuilder
+    private var phoneNoteCard: some View {
+        if let note = phoneNote {
+            DSNoteCard(note, icon: "phone.badge.checkmark",
+                       tint: source == .familyTree && phones.contains(where: \.confident) ? DS.Color.success : DS.Color.warning)
+        }
+    }
+
     /// «ذكر · مواليد 1999 · 26 سنة · قبل ساعتين» — «استكمال التسجيل»: «الأم من العائلة»
     private var applicantSubline: String {
         if kind == .completion { return L10n.t("الأم من العائلة", "Mother from the family") }
@@ -298,6 +904,7 @@ struct AdminJoinBox: View {
     private var applicantBlock: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
             applicantHeader(compact: false)
+            phoneNoteCard
             VStack(spacing: 0) {
                 ForEach(Array(dataRows.enumerated()), id: \.offset) { i, row in
                     if i > 0 { Divider() }
@@ -348,6 +955,16 @@ struct AdminJoinBox: View {
         let fullName: String
         let words: [Rules.NameWord]
         let chips: [Rules.Chip]
+        /// رقمه = رقم المتقدّم (يظهر أولاً بشارة «رقمه مطابق»)
+        var phoneMatch = false
+        /// له حساب دخول — يظهر ولا يُختار
+        var locked = false
+        /// «الاسم مختلف · الميلاد مختلف» تحت اسم تطابق الرقم (كهرماني)
+        var difference: String? = nil
+        /// «الأم: نورة» حين تُعرف
+        var mother: String? = nil
+        /// اسم مكرّر بين المرشّحين: «الميلاد مطابق» (true) / «الاسم فقط» (false)
+        var birthTag: Bool? = nil
 
         init(_ c: Rules.Candidate, among: [Rules.Candidate], expect: Rules.Expect, women: Bool) {
             id = c.id
@@ -357,7 +974,16 @@ struct AdminJoinBox: View {
         }
 
         /// القارئ الصوتي: الاسم الكامل ثم الشرائح
-        var spoken: String { ([fullName] + chips.map(Rules.spoken)).joined(separator: "، ") }
+        var spoken: String {
+            var parts = [fullName]
+            if phoneMatch { parts.append(JoinPhoneMatcher.badge) }
+            if let difference { parts.append(difference) }
+            parts += chips.map(Rules.spoken)
+            if let mother { parts.append(mother) }
+            if let birthTag { parts.append(birthTag ? JoinPhoneMatcher.birthMatchesTag : JoinPhoneMatcher.nameOnlyTag) }
+            if locked { parts.append(JoinPhoneMatcher.loginLocked) }
+            return parts.joined(separator: "، ")
+        }
     }
 
     private var suggestionsTitle: String {
@@ -379,7 +1005,10 @@ struct AdminJoinBox: View {
     private var candidates: [Rules.Candidate] {
         switch source {
         case .familyTree:
-            return suggestedMen.map { Rules.candidate(id: $0.id, fullName: $0.fullName, birthDate: $0.birthDate, husband: nil) }
+            // تطابق الرقم أولاً، ثم مطابقات الاسم (بلا تكرار)
+            let phoneIds = Set(phones.map(\.id))
+            return (phones.compactMap(\.member) + suggestedMen.filter { !phoneIds.contains($0.id) })
+                .map { Rules.candidate(id: $0.id, fullName: $0.fullName, birthDate: $0.birthDate, husband: nil) }
         case .womenDaughters:
             return womenSuggestions.map { w in
                 let husband = w.husbandId.flatMap { id in memberVM.member(byId: id)?.chainThreeName
@@ -399,7 +1028,26 @@ struct AdminJoinBox: View {
 
     private var suggestions: [Suggestion] {
         let all = candidates
-        return all.map { Suggestion($0, among: all, expect: expect, women: source != .familyTree) }
+        let phoneIds = source == .familyTree ? Set(phones.map(\.id)) : []
+        let men = source == .familyTree ? phones.compactMap(\.member) + suggestedMen : []
+        // الاسم نفسه لأكثر من مرشّح ← شارة الميلاد تفرّق بينهم
+        let nameKey = { (c: Rules.Candidate) in Rules.words(c.fullName).joined(separator: " ") }
+        let repeated = Dictionary(grouping: all, by: nameKey).filter { $0.value.count > 1 }
+        return all.map { c in
+            var s = Suggestion(c, among: all, expect: expect, women: source != .familyTree)
+            s.phoneMatch = phoneIds.contains(c.id)
+            s.locked = s.phoneMatch && lockedPhone(c.id)
+            if s.phoneMatch { s.difference = phones.first { $0.id == c.id }?.differenceLine }
+            if source == .familyTree, let mid = men.first(where: { $0.id == c.id })?.motherId,
+               let mom = (WomenStore.cache.first { $0.id == mid } ?? memberVM.member(byId: mid)) {
+                let first = mom.nameUnits.first ?? mom.firstName
+                if !first.isEmpty { s.mother = L10n.t("الأم: \(first)", "Mother: \(first)") }
+            }
+            if repeated[nameKey(c)] != nil, exactIds.contains(c.id) {
+                s.birthTag = c.birthYear != nil && c.birthYear == expect.birthYear
+            }
+            return s
+        }
     }
 
     /// بنات الأب (من طلبها إن اختارته) ثم الأقرب لاسمها في شجرة النساء — بلا المربوطة بحساب آخر
@@ -441,7 +1089,10 @@ struct AdminJoinBox: View {
                     // المقترحات تصعد تباعاً مرة عند ظهور الخطوة — «تقليل الحركة»: تلاشٍ
                     VStack(spacing: 0) {
                         if i > 0 { Divider() }
-                        suggestionRow(s, selected: picked == s.id) { picked = picked == s.id ? nil : s.id }
+                        suggestionRow(s, selected: picked == s.id) {
+                            guard !s.locked else { return }
+                            picked = picked == s.id ? nil : s.id
+                        }
                     }
                     .dsStaggerIn(i)
                 }
@@ -473,11 +1124,31 @@ struct AdminJoinBox: View {
                 DSMemberAvatar(name: s.fullName, avatarUrl: nil, size: DS.Icon.row,
                                roleColor: source == .familyTree ? DS.Color.brand : DS.Color.female)
                 VStack(alignment: .leading, spacing: DS.Spacing.xs) {
+                    if s.phoneMatch {
+                        DSStatusChip(text: JoinPhoneMatcher.badge, icon: "phone.fill", tint: DS.Color.success, size: .mini)
+                    }
                     AdminFullNameText(words: s.words)
+                    if let d = s.difference {
+                        Text(d).dsFont(.footnote).fontWeight(.medium)
+                            .foregroundColor(DS.Color.warning)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if !s.chips.isEmpty { AdminValueChips(chips: s.chips) }
+                    if let mom = s.mother {
+                        Text(mom).dsFont(.caption).foregroundColor(DS.Color.textSecondary)
+                    }
+                    if let tag = s.birthTag {
+                        DSStatusChip(text: tag ? JoinPhoneMatcher.birthMatchesTag : JoinPhoneMatcher.nameOnlyTag,
+                                     tint: tag ? DS.Color.success : DS.Color.warning, size: .mini)
+                    }
+                    if s.locked {
+                        Text(JoinPhoneMatcher.loginLocked)
+                            .dsFont(.footnote).foregroundColor(DS.Color.error)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: 0)
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                Image(systemName: s.locked ? "lock.fill" : selected ? "checkmark.circle.fill" : "circle")
                     .dsGlyph(DS.Glyph.xl)
                     .foregroundColor(selected ? DS.Color.primary : DS.Color.textTertiary)
                     .accessibilityHidden(true)
@@ -498,6 +1169,7 @@ struct AdminJoinBox: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .opacity(s.locked ? DS.Opacity.disabled : 1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(s.spoken)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
@@ -572,7 +1244,7 @@ struct AdminJoinBox: View {
         }
         switch source {
         case .familyTree:
-            return suggestedMen.first { $0.id == picked }?.fullName ?? ""
+            return (phones.compactMap(\.member) + suggestedMen).first { $0.id == picked }?.fullName ?? ""
         case .womenDaughters:
             return women.first { $0.id == picked }?.fullName ?? ""
         case .motherSuggestions:
@@ -603,7 +1275,9 @@ struct AdminJoinBox: View {
     private func enabled(_ action: Rules.Action) -> Bool {
         guard canDecide, !busy else { return false }
         switch action {
-        case .link, .linkMother: return picked != nil && motherWarning == nil
+        case .link, .linkMother:
+            guard let picked, !lockedPhone(picked) else { return false }
+            return motherWarning == nil
         case .addAndLink: return fatherPick != nil && (!female || womanRequest != nil)
         case .confirm: return true
         case .toLink, .newMember: return true
@@ -617,6 +1291,9 @@ struct AdminJoinBox: View {
     private func disabledReason(_ action: Rules.Action) -> String? {
         guard canDecide, !busy, !enabled(action) else { return nil }
         switch action {
+        case .link where step == .link:
+            // الزرّ نفسه يقول «اختر الشخص الصحيح» — لا سطر مكرّر
+            return nil
         case .link, .linkMother:
             return motherWarning == nil ? L10n.t(T.pickSuggestion, "Pick one of the suggestions.") : nil
         case .addAndLink:
@@ -642,15 +1319,30 @@ struct AdminJoinBox: View {
                         step = step == .confirm ? confirmFrom : (step == .askMissing ? .applicant : .link)
                     }
                     .disabled(busy)
-                    DSButton(Rules.title(primary, female: female), isLoading: busy) { run(primary) }
+                    DSButton(Rules.title(primary, female: female), tint: Self.executes(primary) ? DS.Color.success : nil,
+                             isLoading: busy) { run(primary) }
                         .disabled(!enabled(primary))
                 }
             } else if canDecide {
-                DSButton(Rules.title(primary, female: female), isLoading: busy) { run(primary) }
-                    .disabled(!enabled(primary))
-                if let second = Rules.secondary(kind, step: step) {
-                    DSButton(Rules.title(second, female: female), role: .cancel) { run(second) }
+                if nothingToLink {
+                    // بلا أي تطابق: «إضافة عضو جديد للشجرة» بتأكيد (البند ٣) — بدل «ربط» معطّل و«عضو جديد» بجانبه
+                    DSButton(female ? L10n.t("إضافة بنت جديدة لشجرة النساء", "Add a new daughter to the women's tree")
+                                    : L10n.t("إضافة عضو جديد للشجرة", "Add a new member to the tree"),
+                             tint: DS.Color.success) {
+                        askNewMember = true
+                    }
+                    .disabled(busy)
+                } else {
+                    DSButton(primaryTitle(primary), tint: Self.executes(primary) ? DS.Color.success : nil,
+                             isLoading: busy) { run(primary) }
+                        .disabled(!enabled(primary))
+                    if let second = Rules.secondary(kind, step: step) {
+                        DSButton(Rules.title(second, female: female), role: .cancel) {
+                            // عضو جديد مع تطابق رقم = تأكيد ثانٍ صريح (لا مكرّر بلا قصد)
+                            if second == .newMember && linkPhones { askNewMember = true } else { run(second) }
+                        }
                         .disabled(busy)
+                    }
                 }
             }
             if step != .confirm && step != .newMember && step != .askMissing {
@@ -660,6 +1352,19 @@ struct AdminJoinBox: View {
                     .disabled(busy)
             }
         }
+    }
+
+    /// الزرّ المنفّذ أخضر (خطة إصلاح «الوارد» البند ١٣ مبكّراً)؛ «التالي» وما ينقل لخطوة يبقى كحلياً
+    private static func executes(_ action: Rules.Action) -> Bool {
+        action == .confirm || action == .approveOutside
+    }
+
+    /// «ربط» بلا اختيار في خطوة الربط: «اختر الشخص الصحيح» (معطّل) — لا يُختار أحد نيابةً عن المراجع
+    private func primaryTitle(_ action: Rules.Action) -> String {
+        if step == .link, action == .link, picked == nil || picked.map(lockedPhone) == true {
+            return L10n.t("اختر الشخص الصحيح", "Pick the right person")
+        }
+        return Rules.title(action, female: female)
     }
 
     private var footerLinks: some View {
@@ -806,7 +1511,17 @@ struct AdminJoinBox: View {
     private func load() async {
         guard !loaded else { return }
         if initialStep != .applicant { step = initialStep }
-        if picked == nil, let preselected, suggestedMen.contains(where: { $0.id == preselected }) { picked = preselected }
+        if picked == nil, let preselected,
+           suggestedMen.contains(where: { $0.id == preselected }) || phoneMatches.contains(where: { $0.id == preselected && $0.linkable }) {
+            picked = preselected
+        }
+        // حساب الدخول لكل تطابق رقم من السيرفر نفسه (`profile_has_login`) — القوائم قد تفوّت بعضهم
+        for p in phoneMatches where p.member != nil {
+            if let has = await memberVM.profileHasLogin(p.id) {
+                phoneLogin[p.id] = has
+                if has, picked == p.id { picked = nil }
+            }
+        }
         switch source {
         case .womenDaughters:
             if let m = member { womanRequest = await adminRequestVM.fetchWomanJoinRequest(for: m.id) }

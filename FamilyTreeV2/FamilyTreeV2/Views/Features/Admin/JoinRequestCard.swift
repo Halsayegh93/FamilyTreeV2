@@ -70,7 +70,10 @@ struct JoinCardInfo {
             }
             return L10n.t("ربط بشجرة النساء", "Link in the women's tree")
         }
-        guard let p = pick else { return L10n.t("اختر من الشجرة", "Pick from the tree") }
+        guard let p = pick else {
+            return tiers.total == 0 ? L10n.t("إضافة عضو جديد للشجرة", "Add a new member to the tree")
+                                    : L10n.t("اختر الشخص الصحيح", "Pick the right person")
+        }
         let n = p.member.nameUnits.first ?? p.member.firstName
         return L10n.t("ربط بـ «\(n)»", "Link to «\(n)»")
     }
