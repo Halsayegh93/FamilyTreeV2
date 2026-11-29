@@ -8,7 +8,7 @@
 # يغيّر ثلاثة أماكن:
 #   ١) الآيفون: MARKETING_VERSION و CURRENT_PROJECT_VERSION في FamilyTreeV2.xcodeproj/project.pbxproj
 #   ٢) الأندرويد: version في pubspec.yaml
-#   ٣) الأندرويد: kAppBuild في lib/core/data/admin_settings.dart
+#   ٣) الأندرويد: kAppBuild و kAppVersionName في lib/core/data/admin_settings.dart
 # ولا يحفظ (commit) شيئاً — راجع التغيير ثم احفظه في كل مستودع.
 
 set -euo pipefail
@@ -50,6 +50,7 @@ print "الأندرويد: $AND_VERSION ($AND_BUILD)  →  $NEW_VERSION ($NEW_BU
 sed -i '' "s/CURRENT_PROJECT_VERSION = [0-9]*;/CURRENT_PROJECT_VERSION = $NEW_BUILD;/; s/MARKETING_VERSION = [0-9.]*;/MARKETING_VERSION = $NEW_VERSION;/" "$PBX"
 sed -i '' -E "s/^version: .*/version: $NEW_VERSION+$NEW_BUILD/" "$PUBSPEC"
 sed -i '' -E "s/const int kAppBuild = [0-9]+;/const int kAppBuild = $NEW_BUILD;/" "$SETTINGS"
+sed -i '' -E "s/kAppVersionName = '[0-9.]+'/kAppVersionName = '$NEW_VERSION'/" "$SETTINGS"
 
 # تحقّق بعد التغيير
 grep -q "CURRENT_PROJECT_VERSION = $NEW_BUILD;" "$PBX" || die "لم يتغيّر رقم البناء في الآيفون"
