@@ -3358,11 +3358,14 @@ struct WomanDetailSheet: View {
                                             gender: woman.gender, isHidden: woman.isHiddenFromTree)
             }
             if mirrorsProfile {
+                let birthEdited = birthKey != startBirthKey
                 try await WomenStore.updateMirroredProfileLife(id: woman.id, isDeceased: deceased,
-                                                               deathDate: deathToWrite, birthDate: birthToWrite)
+                                                               deathDate: deathToWrite, birthDate: birthToWrite,
+                                                               writesBirth: birthEdited)
                 await MainActor.run {
                     vm.updateMemberLocally(memberId: woman.id, isDeceased: deceased,
-                                           birthDate: birthToWrite, deathDate: deceased ? deathToWrite : nil)
+                                           birthDate: birthEdited ? birthToWrite : vm.member(byId: woman.id)?.birthDate,
+                                           deathDate: deceased ? deathToWrite : nil)
                 }
             }
             if woman.isFemale, married != (woman.isMarried == true) {

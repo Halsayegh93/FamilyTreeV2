@@ -292,13 +292,15 @@ enum WomenStore {
 
     /// ذكر من الشجرة العامة معروض هنا بنفس المعرّف: الوفاة والتواريخ تُكتب في `profiles` أيضاً — المزامنة
     /// باتجاه واحد (profiles → women_members)، فالكتابة هنا وحدها لا تظهر في شجرة العائلة وتمحوها المزامنة لاحقاً
+    /// - writesBirth: الميلاد يُكتب فقط حين غيّره المحرّر — ميلاد صاحب الملف المخفي فارغ في عقدة شجرة النساء
+    ///   (20261128221000)، فكتابته كما هي كانت تمسح الميلاد الحقيقي من `profiles` (ملاحظة «المنتقد» ٢٠٢٦-١١-٢٩)
     static func updateMirroredProfileLife(id: UUID, isDeceased: Bool, deathDate: String?,
-                                          birthDate: String?) async throws {
-        let payload: [String: AnyEncodable] = [
+                                          birthDate: String?, writesBirth: Bool) async throws {
+        var payload: [String: AnyEncodable] = [
             "is_deceased": AnyEncodable(isDeceased),
-            "death_date": AnyEncodable(isDeceased ? deathDate : Optional<String>.none),
-            "birth_date": AnyEncodable(birthDate)
+            "death_date": AnyEncodable(isDeceased ? deathDate : Optional<String>.none)
         ]
+        if writesBirth { payload["birth_date"] = AnyEncodable(birthDate) }
         try await SupabaseConfig.client.from("profiles").update(payload, returning: .minimal).eq("id", value: id.uuidString).execute()
     }
 
