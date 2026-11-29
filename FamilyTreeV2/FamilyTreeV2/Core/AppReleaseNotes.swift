@@ -71,9 +71,9 @@ enum AppReleaseNotes {
         Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
     }
 
+    /// الإصدار وحده («1.0.2») — رقم البناء لا يظهر للأعضاء (قاعدة المالك ٢٠٢٦-١١-٢٩)
     static var currentVersionLabel: String {
-        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
-        return currentBuild.isEmpty ? v : "\(v) (\(currentBuild))"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
     }
 
     /// ملاحظات الإصدار الحالي بلغة الواجهة، أو nil إن لم تُكتب بعد

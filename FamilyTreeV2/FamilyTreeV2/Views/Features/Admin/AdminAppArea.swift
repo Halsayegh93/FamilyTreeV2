@@ -615,7 +615,7 @@ struct AdminAppStatusCard: View {
         AdminSectionCard(title: AdminAreaGroup.operations.title, spacing: 0,
                          status: AdminStatePill(health: health, title: head.text, tone: head.tone.pill, icon: head.icon,
                                                 retry: { model.retrySettings() }),
-                         subtitle: AdminAppLogic.versionLine(short: AppVersionText.short, build: nil)) {
+                         subtitle: AdminAppLogic.versionLine(short: AppVersionText.short)) {
             AdminRowsCardBody {
                 AdminAppActingRow(model: model, setting: .maintenance, icon: "wrench.and.screwdriver.fill",
                                   tint: DS.Color.slateFill, title: AdminAppSetting.maintenance.rowTitle,

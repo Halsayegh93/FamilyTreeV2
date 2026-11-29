@@ -138,12 +138,11 @@ nonisolated struct RequestSentVia: Codable, Hashable, Sendable {
         }
     }
 
-    /// «آيفون 1.0.2 (51)» — النسخة والبناء إن سُجّلا
+    /// «آيفون 1.0.2» — الإصدار وحده إن سُجّل؛ رقم البناء لا يظهر (قاعدة المالك ٢٠٢٦-١١-٢٩)
     var deviceLine: String {
         var line = platformName
         if let v = appVersion, !v.isEmpty {
             line += " \u{2066}\(v)\u{2069}"
-            if let b = appBuild, !b.isEmpty { line += " \u{2066}(\(b))\u{2069}" }
         }
         return line
     }

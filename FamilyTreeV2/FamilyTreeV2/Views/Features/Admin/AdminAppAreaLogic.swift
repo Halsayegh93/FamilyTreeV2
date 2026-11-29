@@ -120,10 +120,9 @@ nonisolated enum AdminAppLogic {
         L10n.t("للمالك فقط. أي تغيير هنا يصل لكل الأعضاء.", "Owner only. Any change here reaches every member.")
     }
 
-    /// «الإصدار 1.0.1 (51)» — الرقمان معزولان من اليسار فلا ينقلب ترتيبهما في السطر العربي
-    static func versionLine(short: String, build: String?) -> String {
-        let b = build?.trimmingCharacters(in: .whitespaces) ?? ""
-        let number = b.isEmpty || b == short ? short : "\(short) (\(b))"
+    /// «الإصدار 1.0.2» — الإصدار وحده معزولاً من اليسار؛ رقم البناء لا يظهر في الواجهة (قاعدة المالك ٢٠٢٦-١١-٢٩)
+    static func versionLine(short: String) -> String {
+        let number = short.trimmingCharacters(in: .whitespaces)
         return L10n.t("الإصدار \u{2066}\(number)\u{2069}", "Version \(number)")
     }
 

@@ -5,9 +5,9 @@ enum AppBuild {
     static var current: Int {
         Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0
     }
+    /// الإصدار وحده («1.0.2») — رقم البناء لا يظهر للأعضاء (قاعدة المالك ٢٠٢٦-١١-٢٩)
     static var versionLabel: String {
-        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
-        return "\(v) (\(current))"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
     }
 }
 

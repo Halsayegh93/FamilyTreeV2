@@ -31,12 +31,12 @@ nonisolated struct AppUpdatePolicy: Equatable {
     var forceMessage: String?
     var serverNow: Date?
 
-    /// «النسخة 1.0.1 — 50» (أو الرقم وحده)
+    /// «النسخة 1.0.2» — الإصدار وحده، بلا رقم البناء (قاعدة المالك ٢٠٢٦-١١-٢٩)
     var versionLine: String {
-        if let v = latestVersion, !v.isEmpty {
-            return L10n.t("النسخة \(v) — \(latestBuild)", "Version \(v) — \(latestBuild)")
+        if let v = latestVersion?.trimmingCharacters(in: .whitespaces), !v.isEmpty {
+            return L10n.t("النسخة \u{2066}\(v)\u{2069}", "Version \(v)")
         }
-        return L10n.t("النسخة \(latestBuild)", "Build \(latestBuild)")
+        return L10n.t("النسخة الجديدة", "New version")
     }
 }
 

@@ -192,13 +192,11 @@ enum AdminRequestDevice {
         }
     }
 
-    /// «آيفون · 1.0.2 (52)» / «آيفون · قديمة» / «الموقع»
+    /// «آيفون · 1.0.2» / «آيفون · قديمة» / «الموقع» — رقم البناء لا يظهر (قاعدة المالك ٢٠٢٦-١١-٢٩)؛ يبقى لحساب «قديمة» فقط
     static func text(_ via: RequestSentVia) -> String {
         var parts = [via.platformName]
         if let v = via.appVersion?.trimmingCharacters(in: .whitespaces), !v.isEmpty {
-            var version = "\u{2066}\(v)"
-            if let b = via.appBuild?.trimmingCharacters(in: .whitespaces), !b.isEmpty { version += " (\(b))" }
-            parts.append(version + "\u{2069}")
+            parts.append("\u{2066}\(v)\u{2069}")
         }
         if isOld(via) { parts.append(L10n.t("قديمة", "Old version")) }
         return parts.joined(separator: " · ")

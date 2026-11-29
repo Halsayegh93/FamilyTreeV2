@@ -886,10 +886,9 @@ struct LineageDetailsGroups: View {
 
     private func deviceNote(_ d: LineageFullDetails.Device, count: Int) -> String {
         var parts: [String] = []
+        // الإصدار وحده — رقم البناء لا يظهر في الواجهة (قاعدة المالك ٢٠٢٦-١١-٢٩)
         if let v = nonEmpty(d.appVersion) {
-            parts.append(L10n.t("النسخة ", "Version ") + v + (d.appBuild.map { " (\($0))" } ?? ""))
-        } else if let b = d.appBuild {
-            parts.append(L10n.t("البناء ", "Build ") + "\(b)")
+            parts.append(L10n.t("النسخة ", "Version ") + v)
         }
         if let date = LineageFullDetails.date(d.createdAt) { parts.append(date) }
         if count > 1 { parts.append(L10n.t("\(count) أجهزة", "\(count) devices")) }

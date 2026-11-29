@@ -236,6 +236,16 @@ final class AdminErrorsStore: ObservableObject {
 enum AdminErrorsText {
     static let pageTitle = L10n.t("الأخطاء", "Errors")
 
+    /// إصدار Sentry «Hasan.FamilyTreeV2@1.0.2+52» → «1.0.2» — رقم البناء يبقى في Sentry، لا في الواجهة
+    /// (قاعدة المالك ٢٠٢٦-١١-٢٩)
+    static func versionOnly(_ release: String) -> String {
+        var s = Substring(release)
+        if let at = s.lastIndex(of: "@") { s = s[s.index(after: at)...] }
+        if let plus = s.firstIndex(of: "+") { s = s[..<plus] }
+        let v = s.trimmingCharacters(in: .whitespaces)
+        return v.isEmpty ? release : v
+    }
+
     static func period(_ days: Int) -> String {
         switch days {
         case 1: return L10n.t("آخر 24 ساعة", "Last 24 hours")
@@ -621,7 +631,7 @@ private struct AdminErrorDetailContent: View {
                 if let detail {
                     if let release = detail.release {
                         AdminInfoRow(icon: "app.badge.fill", tint: DS.Color.primary, title: L10n.t("الإصدار", "Version"),
-                                     subtitle: SmsAttemptsText.isolatedLTR(release))
+                                     subtitle: SmsAttemptsText.isolatedLTR(AdminErrorsText.versionOnly(release)))
                     }
                     if let system = [detail.device, detail.os, detail.browser].compactMap({ $0 }).joined(separator: " · ").nilIfEmpty {
                         AdminInfoRow(icon: "cpu", tint: DS.Color.primary, title: L10n.t("الجهاز والنظام", "Device and system"),

@@ -60,9 +60,10 @@ check(L.pushHint(paused: false), "يسأل قبل التغيير", "hint: stoppi
 check(L.pushHint(paused: true) == "يسأل قبل التغيير", false, "hint: resuming push does not claim to ask")
 
 // MARK: الأسطر
-check(L.versionLine(short: "1.0.1", build: "51"), "الإصدار \u{2066}1.0.1 (51)\u{2069}", "version + build, isolated")
-check(L.versionLine(short: "1.0.1", build: nil), "الإصدار \u{2066}1.0.1\u{2069}", "version without build")
-check(L.versionLine(short: "2", build: "2"), "الإصدار \u{2066}2\u{2069}", "build equal to version not repeated")
+// رقم البناء لا يظهر في الواجهة (قاعدة المالك ٢٠٢٦-١١-٢٩) — الإصدار وحده معزولاً
+check(L.versionLine(short: "1.0.2"), "الإصدار \u{2066}1.0.2\u{2069}", "version only, isolated")
+check(L.versionLine(short: " 1.0.2 "), "الإصدار \u{2066}1.0.2\u{2069}", "version trimmed")
+check(L.versionLine(short: "1.0.2").contains("("), false, "no build number in brackets")
 check(L.storeLine(ios: 49, android: 0), "آخر إصدار في المتجر: آيفون 49", "store line iphone only")
 check(L.storeLine(ios: 49, android: 31), "آخر إصدار في المتجر: آيفون 49 · أندرويد 31", "store line both")
 check(L.storeLine(ios: 0, android: 0), "آخر إصدار في المتجر لم يُحدَّد بعد", "store line none")
