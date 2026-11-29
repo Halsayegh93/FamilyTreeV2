@@ -422,9 +422,11 @@ struct SignupFormBox: View {
                 .transition(.dsReveal(reduceMotion: reduceMotion))
             }
             HStack(spacing: DS.Spacing.sm) {
-                DSButton(L10n.t(SignupText.back, "Back"), role: .cancel) { onBack() }
-                    .frame(maxWidth: .infinity)
-                    .layoutPriority(0)
+                // «رجوع» بعرض نصّه (بحشوة) و«إرسال» يأخذ الباقي — كان الإرسال يأخذ السطر كله فيختفي «رجوع» (قرار المالك
+                // ٢٠٢٦-١١-٢٩ «خله زر الرجوع»، مطابقة الأندرويد)
+                DSButton(L10n.t(SignupText.back, "Back"), role: .cancel, fullWidth: false) { onBack() }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(2)
                 DSButton(L10n.t(SignupText.submit, "Send the request to the admins"), isLoading: authVM.isLoading) { submit() }
                     .disabled(!canSubmit || authVM.isLoading)
                     .layoutPriority(1)
