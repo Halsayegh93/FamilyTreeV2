@@ -13,8 +13,8 @@ typealias L = AdminReviewTilesLogic
 
 // MARK: الترتيب — مربّعات النموذج أولاً بترتيبه، ثم بقية القوائم الحقيقية
 check(L.columns, 3, "three per row (option «ب»)")
-check(L.kinds, [.issues, .death, .living, .photos],
-      "four tiles: «المكرر والأخطاء» (merged), death dates, still alive?, no photo")
+check(L.kinds, [.issues, .lifeDeath, .photos],
+      "three tiles in one row: «المكرر والأخطاء» · «الأحياء والوفيات» · «مسجّلون بلا صورة»")
 check(Set(L.kinds), Set(AdminReviewTileKind.allCases), "every tile kind shown")
 check(AdminReviewTileKind.allCases.map(\.rawValue).contains("problems"), false, "no separate «مشكلات الشجرة» tile")
 check(AdminReviewTileKind.allCases.map(\.rawValue).contains("married"), false, "no separate «متزوجة بلا زوج» tile")
@@ -59,7 +59,18 @@ check(L.tone(L.mergedIssues(duplicates: 0, problems: 0, married: 0)), .grey, "al
 check(L.issuesSummary(duplicates: 3, problems: 2, married: 1), "مكرر 3 · مشكلات 2 · بلا زوج 1", "line lists what's inside")
 check(L.issuesSummary(duplicates: 0, problems: 5, married: nil), "مشكلات 5", "line: non-zero parts only")
 check(L.issuesSummary(duplicates: 0, problems: 0, married: 0), nil, "line: nothing inside → no line")
-check(L.showsFiller(tileCount: L.kinds.count), true, "4 tiles → «الباقي سليم» fills the last row")
+check(L.showsFiller(tileCount: L.kinds.count), false, "3 tiles = one full row, no filler")
+for gone in ["living", "death"] {
+    check(AdminReviewTileKind.allCases.map(\.rawValue).contains(gone), false, "«\(gone)» merged into «الأحياء والوفيات»")
+}
+check(AdminReviewTileKind.lifeDeath.title, "الأحياء والوفيات", "merged tile title")
+check(L.lifeDeathCount(living: 549, death: 363), 912, "merged = living check + missing dates")
+check(L.lifeDeathCount(living: nil, death: 363), 363, "one side arrived → its number")
+check(L.lifeDeathCount(living: nil, death: nil), nil, "nothing arrived → «—»")
+check(L.tone(L.lifeDeathCount(living: 0, death: 0)), .grey, "both zero → grey")
+check(L.lifeDeathSummary(living: 549, death: 363), "تحقّق 549 · تواريخ 363", "merged line")
+check(L.lifeDeathSummary(living: 0, death: 12), "تواريخ 12", "merged line: non-zero only")
+check(L.lifeDeathSummary(living: 0, death: 0), nil, "merged line: none")
 
 print(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

@@ -20,9 +20,13 @@ struct AdminReviewListPage: View {
     let branchSet: Set<UUID>?
 
     /// - start: الشريحة المختارة عند الفتح («المكرر والأخطاء» يفتح «مشكلات في الشجرة» على نوع المشكلة)
-    init(review: AdminMemberReview, branchSet: Set<UUID>?, start: AdminReviewFilter = .all) {
+    /// قسم داخل «الأحياء والوفيات» (`AdminLifeDeathPage`) — بلا رأس الصفحة ولا تمريرها
+    let embedded: Bool
+
+    init(review: AdminMemberReview, branchSet: Set<UUID>?, start: AdminReviewFilter = .all, embedded: Bool = false) {
         self.review = review
         self.branchSet = branchSet
+        self.embedded = embedded
         _filter = State(initialValue: start)
     }
 
@@ -47,16 +51,38 @@ struct AdminReviewListPage: View {
     // حارس المكدس: الصفحة والمربّعات طبقات خلف `AnyView`
     var body: some View {
         if review == .death {
-            // بيت واحد لاستكمال تواريخ الوفاة (spec E.19)
-            AnyView(DeathDatesCampaignPage())
+            // بيت واحد لاستكمال تواريخ الوفاة (spec E.19) — صار قسماً في «الأحياء والوفيات» (٢٠٢٦-١١-٢٩)
+            AnyView(AdminLifeDeathPage(start: .death))
+        } else if review == .living && !embedded {
+            // «هل ما زالوا أحياء؟» قسم أول «الأحياء والوفيات» — كل رابط قديم يفتحها عليه
+            AnyView(AdminLifeDeathPage(start: .living))
+        } else if embedded {
+            AnyView(decorated(embeddedBody))
         } else {
             AnyView(page)
                 .debugStackProbe("AdminReviewListPage")
         }
     }
 
+    /// القسم داخل الصفحة المدموجة: الشريط والقائمة نفسهما بلا رأس كحلي
+    private var embeddedBody: some View {
+        VStack(alignment: .leading, spacing: DS.Hub.stackSpacing) {
+            Text(review.explanation)
+                .dsFont(.subtitle)
+                .foregroundColor(DS.Color.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let p = progress { AdminReviewProgress(progress: p) }
+            content
+        }
+    }
+
     private var page: some View {
-        AdminPage(header: header, content: AnyView(content))
+        decorated(AdminPage(header: header, content: AnyView(content)))
+            .refreshable { await reload(force: true) }
+    }
+
+    private func decorated<V: View>(_ base: V) -> some View {
+        base
             .dsTallBox(item: $sheet) { context in
                 AdminMemberSheet(ids: context.ids, start: context.start)
             }
@@ -64,7 +90,6 @@ struct AdminReviewListPage: View {
             .fullScreenCover(item: $photoURL) { p in
                 ProjectPhotoViewer(urls: [p.url], startIndex: 0, section: .admin)
             }
-            .refreshable { await reload(force: true) }
             .task { await reload(force: false) }
             .onChange(of: memberVM.membersVersion) { _ in rebuild() }
             .onChange(of: accounts.accounts) { _ in rebuild() }

@@ -589,7 +589,9 @@ struct AdminMembersPage: View {
                                                         AdminReviewTilesLogic.issuesSummary(duplicates: $0.duplicates,
                                                                                             problems: $0.problems,
                                                                                             married: $0.married)
-                                                    } ?? nil))
+                                                    } ?? nil,
+                                                    lifeDeathLine: AdminReviewTilesLogic.lifeDeathSummary(
+                                                        living: reviewCounts[.living], death: reviewCounts[.death])))
                         .padding(.bottom, DS.Spacing.lg)
                 }
                 AdminSectionLabel(title: AdminAreaGroup.members.title)
@@ -615,6 +617,7 @@ struct AdminMembersPage: View {
                 out[kind] = reviewCounts[list]
             }
         }
+        out[.lifeDeath] = AdminReviewTilesLogic.lifeDeathCount(living: reviewCounts[.living], death: reviewCounts[.death])
         if let parts = issuesTileParts {
             out[.issues] = AdminReviewTilesLogic.mergedIssues(duplicates: parts.duplicates, problems: parts.problems,
                                                               married: parts.married)

@@ -22,15 +22,14 @@ import SwiftUI
 
 /// مربّع في «يحتاج مراجعتك» — بالترتيب المعروض
 nonisolated enum AdminReviewTileKind: String, CaseIterable, Hashable {
-    case issues, death, living, photos
+    case issues, lifeDeath, photos
 
     /// الاسم القصير تحت الرقم
     var title: String {
         switch self {
         case .issues:    return L10n.t("المكرر والأخطاء", "Duplicates & errors")
-        case .death:     return L10n.t("تواريخ وفاة ناقصة", "Missing death dates")
+        case .lifeDeath: return L10n.t("الأحياء والوفيات", "Living & deaths")
         case .photos:    return L10n.t("مسجّلون بلا صورة", "Registered, no photo")
-        case .living:    return L10n.t("هل ما زالوا أحياء؟", "Still alive?")
         }
     }
 
@@ -38,9 +37,8 @@ nonisolated enum AdminReviewTileKind: String, CaseIterable, Hashable {
     var icon: String {
         switch self {
         case .issues:    return "arrow.left.arrow.right"
-        case .death:     return "moon.fill"
+        case .lifeDeath: return "heart.text.square.fill"
         case .photos:    return "person.crop.circle.badge.exclamationmark"
-        case .living:    return "heart.text.square.fill"
         }
     }
 }
@@ -49,7 +47,8 @@ nonisolated enum AdminReviewTilesLogic {
     /// ثلاثة في كل صف (اختيار المالك «ب»)
     static let columns = 3
 
-    /// المربّعات الظاهرة بترتيبها (أربعة — «المكرر والأخطاء» يضمّ مشكلات الشجرة والمتزوجات بلا زوج؛ «بيانات ناقصة» و«لم
+    /// المربّعات الظاهرة بترتيبها (ثلاثة في صفّ واحد — «الأحياء والوفيات» يضمّ «هل ما زالوا أحياء؟» و«تواريخ وفاة ناقصة»،
+    /// ٢٠٢٦-١١-٢٩؛ كانت أربعة — «المكرر والأخطاء» يضمّ مشكلات الشجرة والمتزوجات بلا زوج؛ «بيانات ناقصة» و«لم
     /// يفتحوا التطبيق» و«غائبون 21 يوماً» صارت فلاتر «يحتاج مراجعة» في «تصفية» القائمة نفسها — ٢٠٢٦-١١-٢٩)
     static var kinds: [AdminReviewTileKind] { AdminReviewTileKind.allCases }
 
@@ -90,6 +89,20 @@ nonisolated enum AdminReviewTilesLogic {
         return max(0, duplicates) + max(0, problems ?? 0) + max(0, married ?? 0)
     }
 
+    /// رقم «الأحياء والوفيات» = من لم يُراجَع + تواريخ ناقصة (nil حتى يصل أحدهما؛ الغائب صفر)
+    static func lifeDeathCount(living: Int?, death: Int?) -> Int? {
+        guard living != nil || death != nil else { return nil }
+        return max(0, living ?? 0) + max(0, death ?? 0)
+    }
+
+    /// سطره: «تحقّق 549 · تواريخ 363» (غير الصفر فقط)
+    static func lifeDeathSummary(living: Int?, death: Int?) -> String? {
+        var parts: [String] = []
+        if let l = living, l > 0 { parts.append(L10n.t("تحقّق", "Check") + " " + AdminNumberText.grouped(l)) }
+        if let d = death, d > 0 { parts.append(L10n.t("تواريخ", "Dates") + " " + AdminNumberText.grouped(d)) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     /// سطر المربّع: ما فيه بإيجاز — «مكرر 3 · مشكلات 2 · بلا زوج 1» (غير الصفر فقط؛ nil حين لا شيء)
     static func issuesSummary(duplicates: Int?, problems: Int?, married: Int?) -> String? {
         var parts: [String] = []
@@ -107,9 +120,8 @@ extension AdminReviewTileKind {
     var fill: Color {
         switch self {
         case .issues:    return DS.Color.goldFill
-        case .death:     return DS.Color.saduFill
+        case .lifeDeath: return DS.Color.saduFill
         case .photos:    return DS.Color.seaFill
-        case .living:    return DS.Color.palmFill
         }
     }
 
@@ -117,19 +129,16 @@ extension AdminReviewTileKind {
     var ink: Color {
         switch self {
         case .issues:    return DS.Color.accent
-        case .death:     return DS.Color.sadu
+        case .lifeDeath: return DS.Color.sadu
         case .photos:    return DS.Color.sea
-        case .living:    return DS.Color.palm
         }
     }
 
     /// قائمة «يحتاج مراجعتك» وراء المربّع (nil = «المكرر والأخطاء» — صفحة المكرر بأقسامها الثلاثة)
     var hubList: AdminReviewHubLogic.List? {
         switch self {
-        case .death:     return .death
         case .photos:    return .photos
-        case .living:    return .living
-        case .issues:    return nil
+        case .issues, .lifeDeath: return nil
         }
     }
 
@@ -137,7 +146,7 @@ extension AdminReviewTileKind {
     func page() -> AnyView {
         switch self {
         case .issues:           return AnyView(AdminIssuesPage())
-        case .death:            return AnyView(DeathDatesCampaignPage())
+        case .lifeDeath:        return AnyView(AdminLifeDeathPage())
         case .photos:           return AnyView(AdminPhotoNudgePage())
         default:
             guard let review = hubList?.review else { return AnyView(EmptyView()) }
@@ -153,6 +162,8 @@ struct AdminReviewTilesSection: View {
     let kinds: [AdminReviewTileKind]
     /// سطر «المكرر والأخطاء» الصغير («مكرر 3 · مشكلات 2 · بلا زوج 1») — nil بلا سطر
     var issuesLine: String? = nil
+    /// سطر «الأحياء والوفيات» («تحقّق 549 · تواريخ 363»)
+    var lifeDeathLine: String? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
     /// الفتح «يتوسّع» من المربّع (طلب المالك ٢٠٢٦-١١-٢٨ — `adminZoomSource`/`adminZoomDestination`، iOS 18)
     @Namespace private var zoom
@@ -184,7 +195,7 @@ struct AdminReviewTilesSection: View {
     @ViewBuilder
     private func tile(_ kind: AdminReviewTileKind, row: Bool) -> some View {
         let count = counts[kind]
-        let line = kind == .issues ? issuesLine : nil
+        let line = kind == .issues ? issuesLine : (kind == .lifeDeath ? lifeDeathLine : nil)
         let face = AdminReviewTileFace(kind: kind, count: count, row: row, line: line)
         let spoken = "\(kind.title): \(count == nil ? AdminStoreHealthText.loading : AdminReviewTilesLogic.text(count))"
             + (line.map { L10n.t("، ", ", ") + $0 } ?? "")

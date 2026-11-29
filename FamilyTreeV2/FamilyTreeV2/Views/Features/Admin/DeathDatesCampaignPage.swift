@@ -85,25 +85,53 @@ struct DeathDatesCampaignPage: View {
 
     static let pageSize = 40
 
-    init() {}
+    /// قسم داخل «الأحياء والوفيات» (`AdminLifeDeathPage`) — بلا رأس الصفحة ولا تمريرها
+    let embedded: Bool
+
+    /// الصفحة نفسها صارت قسماً في «الأحياء والوفيات» (٢٠٢٦-١١-٢٩): كل من يفتحها بلا `embedded` يصل إليها على قسمها
+    init(embedded: Bool = false) { self.embedded = embedded }
 
     static var title: String { L10n.t("تواريخ الوفاة", "Death dates") }
 
     // حارس المكدس: الصفحة والمربّعات طبقات خلف `AnyView`
     var body: some View {
-        AnyView(page)
-            .debugStackProbe("DeathDatesCampaignPage")
+        if embedded {
+            AnyView(decorated(embeddedBody))
+                .debugStackProbe("DeathDatesCampaignPage")
+        } else {
+            AnyView(AdminLifeDeathPage(start: .death))
+        }
     }
 
-    private var page: some View {
-        AdminPage(header: header, content: AnyView(content))
+    /// القسم داخل الصفحة المدموجة: السطر والأرقام وأدوات المالك ثم القائمة نفسها
+    private var embeddedBody: some View {
+        VStack(alignment: .leading, spacing: DS.Hub.stackSpacing) {
+            HStack(alignment: .top, spacing: DS.Spacing.sm) {
+                DeathDatesHeadline(stats: built ? stats : nil)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if authVM.isOwner {
+                    Button { showTools = true } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .dsGlyph(DS.Glyph.lg, weight: .semibold)
+                            .foregroundColor(AppSection.admin.ink)
+                            .frame(width: DS.Icon.tapTarget, height: DS.Icon.tapTarget)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.t("أدوات الحملة", "Campaign tools"))
+                }
+            }
+            content
+        }
+    }
+
+    private func decorated<V: View>(_ base: V) -> some View {
+        base
             .dsCenterBox(item: $target) { m in
                 DeceasedDateBox(member: m)
             }
             .dsCenterBox(isPresented: $showTools) {
                 DeathDatesToolsBox(stats: built ? stats : nil)
             }
-            .refreshable { await reload(force: true) }
             .task { await reload(force: false) }
             .onChange(of: memberVM.membersVersion) { _ in rebuild() }
             .onChange(of: query) { _ in limit = Self.pageSize }

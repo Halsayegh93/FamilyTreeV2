@@ -893,7 +893,9 @@ struct AdminDashboardView: View {
             // «العائلة» حيث صفّ «يحتاج مراجعتك». قوائم الحسابات تنتظر قوائم الحسابات ما دام جلبها جارياً (لا عدد ناقص)
             // «مشكلات الشجرة» و«المكرر» و«متزوجة بلا زوج» مربّع واحد في «يحتاج مراجعتك» (٢٠٢٦-١١-٢٩) — يُعدّ مرة
             // ومربّعات «يحتاج مراجعتك» الأربعة وحدها (بيانات ناقصة · لم يفتحوا · غائبون صارت فلاتر — ٢٠٢٦-١١-٢٩)
-            let counts = [AdminReviewHubLogic.List.living, .death, .photos].map { reviewCounts[$0] }
+            // و«الأحياء والوفيات» مربّع واحد (٢٠٢٦-١١-٢٩) — ثلاثة مربّعات: المكرر · الأحياء والوفيات · بلا صورة
+            let counts = [AdminReviewTilesLogic.lifeDeathCount(living: reviewCounts[.living], death: reviewCounts[.death]),
+                          reviewCounts[.photos]]
                 + [AdminReviewTilesLogic.mergedIssues(duplicates: issueTileCounts.first ?? nil,
                                                       problems: reviewCounts[.problems],
                                                       married: issueTileCounts.count > 1 ? issueTileCounts[1] : nil)]
