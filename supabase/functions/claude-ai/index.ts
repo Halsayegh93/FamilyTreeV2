@@ -1,4 +1,7 @@
-import { authenticateRequest } from "../_shared/auth.ts";
+import { authenticateRequest, createServiceClient } from "../_shared/auth.ts";
+import {
+  AI_GENERIC_ERROR, AI_MAX_MESSAGE, AI_MAX_TURN_CHARS, AI_MESSAGE_TOO_LONG, AI_RATE_PER_MINUTE, capHistory,
+} from "../_shared/ai-limits.ts";
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 
@@ -49,18 +52,17 @@ function getUserClient(authorization: string) {
   });
 }
 
-// ---- Rate limiting (in-memory, resets on cold start) ----
-const rateLimitMap = new Map<string, number[]>();
-
-function checkRateLimit(userId: string, maxPerMinute = 10): boolean {
-  const now = Date.now();
-  const timestamps = (rateLimitMap.get(userId) ?? []).filter(
-    (t) => now - t < 60_000
-  );
-  if (timestamps.length >= maxPerMinute) return false;
-  timestamps.push(now);
-  rateLimitMap.set(userId, timestamps);
-  return true;
+// ---- Rate limiting (قاعدة البيانات — يصمد للتشغيل البارد وكل النسخ؛ تشديد ٢٠٢٦-١١-٢٩) ----
+// ai_rate_limit_hit ذرّية (قفل لكل مستخدم)، للخادم فقط. أي خطأ = رفض (لا نتجاوز الحد عند عطل).
+async function checkRateLimit(userId: string, maxPerMinute = AI_RATE_PER_MINUTE): Promise<"allowed" | "limited" | "error"> {
+  const { data, error } = await createServiceClient().rpc("ai_rate_limit_hit", {
+    p_user: userId, p_limit: maxPerMinute, p_window_seconds: 60,
+  });
+  if (error) {
+    console.error(JSON.stringify({ event: "ai_rate_limit_unavailable", code: error.code }));
+    return "error";
+  }
+  return data === true ? "allowed" : "limited";
 }
 
 // ---- Claude API caller ----
@@ -95,7 +97,8 @@ async function callClaude(
 
   if (!response.ok) {
     const errorText = await response.text();
-    throw new Error(`Claude API error ${response.status}: ${errorText}`);
+    // التفاصيل في سجل الخادم فقط — العميل يرى رسالة عامة
+    throw new Error(`Claude API error ${response.status}: ${errorText.slice(0, 500)}`);
   }
 
   const result = await response.json();
@@ -139,8 +142,10 @@ async function handleChat(payload: AIRequest, supabase: ReturnType<typeof getUse
     )
     .eq("status", "active");
 
-  if (error)
-    return json(500, { ok: false, message: `DB error: ${error.message}` });
+  if (error) {
+    console.error(JSON.stringify({ event: "ai_context_read_failed", code: error.code }));
+    return json(500, { ok: false, message: AI_GENERIC_ERROR });
+  }
 
   const treeText = buildFamilyTreeText(members ?? []);
   const memberCount = (members ?? []).length;
@@ -372,8 +377,10 @@ async function handleAnalyzeTree(payload: AIRequest, supabase: ReturnType<typeof
     )
     .eq("status", "active");
 
-  if (error)
-    return json(500, { ok: false, message: `DB error: ${error.message}` });
+  if (error) {
+    console.error(JSON.stringify({ event: "ai_context_read_failed", code: error.code }));
+    return json(500, { ok: false, message: AI_GENERIC_ERROR });
+  }
 
   const treeText = buildFamilyTreeText(members ?? []);
 
@@ -407,14 +414,16 @@ serve(async (req) => {
   }
 
   const auth = await authenticateRequest(req, ["member", "supervisor", "monitor", "admin", "owner"]);
-  if (auth instanceof Response) return auth;
+  // نفس رمز الحالة (401/403/503) برسالة عامة بالعربي
+  if (auth instanceof Response) return json(auth.status, { ok: false, message: AI_GENERIC_ERROR });
   const readClient = getUserClient(req.headers.get("authorization")!);
   let payload: AIRequest;
   try {
     payload = await req.json();
   } catch {
-    return json(400, { ok: false, message: "Invalid JSON body" });
+    return json(400, { ok: false, message: AI_GENERIC_ERROR });
   }
+  if (!payload || typeof payload !== "object") return json(400, { ok: false, message: AI_GENERIC_ERROR });
 
   // Never authorize or rate-limit by an identity supplied by the request body.
   payload.user_id = auth.profileId;
@@ -429,8 +438,26 @@ serve(async (req) => {
     });
   }
 
+  // حدود الحجم: الرسالة ≤ ٢٠٠٠، التاريخ آخر ٢٠ دوراً وكل دور ≤ ٢٠٠٠ والمجموع ≤ ١٦٠٠٠ (الأقدم يُحذف)
+  if (payload.message != null && typeof payload.message !== "string") {
+    return json(400, { ok: false, message: AI_GENERIC_ERROR });
+  }
+  if ((payload.message ?? "").length > AI_MAX_MESSAGE) {
+    return json(400, { ok: false, message: AI_MESSAGE_TOO_LONG });
+  }
+  payload.conversation_history = capHistory(payload.conversation_history, payload.message ?? "");
+  if (typeof payload.topic === "string") payload.topic = payload.topic.slice(0, AI_MAX_TURN_CHARS);
+  else payload.topic = undefined;
+  if (typeof payload.news_type === "string") payload.news_type = payload.news_type.slice(0, 50);
+  else payload.news_type = undefined;
+  if (payload.member_id != null && (typeof payload.member_id !== "string" || !/^[0-9a-f-]{36}$/i.test(payload.member_id))) {
+    return json(400, { ok: false, message: AI_GENERIC_ERROR });
+  }
+
   // Rate limiting
-  if (!checkRateLimit(user_id)) {
+  const rate = await checkRateLimit(user_id);
+  if (rate === "error") return json(503, { ok: false, message: AI_GENERIC_ERROR });
+  if (rate === "limited") {
     return json(429, {
       ok: false,
       message: "تم تجاوز الحد المسموح. انتظر قليلاً ثم حاول مرة أخرى.",
@@ -450,11 +477,11 @@ serve(async (req) => {
       case "analyze_tree":
         return await handleAnalyzeTree(payload, readClient);
       default:
-        return json(400, { ok: false, message: `Unknown action: ${action}` });
+        return json(400, { ok: false, message: AI_GENERIC_ERROR });
     }
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     console.error(`[claude-ai] Error for action=${action}:`, msg);
-    return json(500, { ok: false, message: msg });
+    return json(500, { ok: false, message: AI_GENERIC_ERROR });
   }
 });

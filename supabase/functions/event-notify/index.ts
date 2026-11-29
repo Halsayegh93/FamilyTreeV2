@@ -1,5 +1,5 @@
 import { deliveryGuard } from "../_shared/delivery-guard.ts";
-import { canSendEvent, withVerifiedRecipient } from "../_shared/event-policy.ts";
+import { canSendEvent, trustedOldStatus, withVerifiedRecipient } from "../_shared/event-policy.ts";
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { handleCors, validatePost, json } from "../_shared/cors.ts";
 import { authenticateRequest, createServiceClient, parseBody } from "../_shared/auth.ts";
@@ -86,7 +86,7 @@ interface EmailContent {
 
 function buildJoinRequestEmail(p: JoinRequestPayload): EmailContent {
   const subject = `طلب انضمام جديد — ${p.member_name}`;
-  const phoneRow = p.member_phone ? dataRow("رقم الهاتف", escapeHtml(p.member_phone)) : "";
+  const phoneRow = p.member_phone ? dataRow("رقم الهاتف", `<span dir="ltr" style="unicode-bidi:isolate">${escapeHtml(p.member_phone)}</span>`) : "";
   const html = renderEmail({
     title: "طلب انضمام جديد",
     badge: "طلب جديد",
@@ -324,7 +324,15 @@ serve(async (req) => {
     }
     // Names, destination and phone come only from the trusted profile.
     const payload = withVerifiedRecipient(body, target) as EventPayload;
-    if (payload.type === "contact_reply" && (typeof payload.reply_text !== "string" || payload.reply_text.length > 10000)) {
+    // status_changed (يرسله المراقب أيضاً): لا نص حرّ من المتصل في البريد — الحالة الجديدة = حالة الملف،
+    // والسابقة قيمة معروفة فقط وإلا «—».
+    if (payload.type === "status_changed") {
+      payload.new_status = target.status;
+      payload.old_status = trustedOldStatus(body.type === "status_changed" ? body.old_status : null) ?? "—";
+    }
+    if (payload.type === "role_changed") payload.new_role = target.role;
+    if (payload.type === "contact_reply" && (typeof payload.reply_text !== "string" || payload.reply_text.length > 10000 ||
+        (payload.original_message != null && (typeof payload.original_message !== "string" || payload.original_message.length > 10000)))) {
       return json(400, { ok: false, message: "Invalid reply" });
     }
 
