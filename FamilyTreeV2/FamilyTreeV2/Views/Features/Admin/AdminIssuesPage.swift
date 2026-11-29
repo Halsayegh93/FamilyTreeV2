@@ -294,6 +294,8 @@ struct AdminIssuesPage: View {
     @State private var merge: AdminMergeContext?
     /// «حذف» الاسم الفارغ — المرشّحون (`AdminDeleteDuplicateBox`)
     @State private var deleteBox: AdminDeleteDuplicateContext?
+    /// «متزوجة بلا زوج مربوط» مفتوحة؟ — تبدأ من حال الجلسة (`AdminMarriedFold.isOpen`)
+    @State private var marriedOpen = AdminMarriedFold.isOpen
 
     init() {}
 
@@ -769,21 +771,49 @@ struct AdminIssuesPage: View {
 
     private var marriedSection: some View {
         let rows = data.marriedNoHusband.compactMap { id in women.first { $0.id == id } }
+        let title = L10n.t("متزوجة بلا زوج مربوط", "Married, no husband linked")
+        let count = rows.isEmpty ? nil : AdminNumberText.grouped(rows.count)
         return VStack(alignment: .leading, spacing: DS.Hub.sectionHeadingGap) {
-            AdminSectionLabel(title: L10n.t("متزوجة بلا زوج مربوط", "Married, no husband linked"),
-                              trailing: rows.isEmpty ? nil : AdminNumberText.grouped(rows.count))
-            if rows.isEmpty {
-                emptyLine(L10n.t("كل المتزوجات مربوطات بأزواجهن", "Every married woman is linked to her husband"))
-            } else {
-                AdminRowsCard(dividerInset: 0) {
-                    ForEach(rows) { w in
-                        AnyView(marriedRow(w))
-                    }
+            // منطوية (طلب المالك ٢٠٢٦-١١-٢٩): العنوان والعدد والسهم، والضغط يفتح ويطوي — الحال للجلسة وحدها
+            Button {
+                withAnimation(reduceMotion ? nil : DS.Anim.smooth) { marriedOpen.toggle() }
+                AdminMarriedFold.isOpen = marriedOpen
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.sm) {
+                    AdminSectionLabel(title: title, trailing: count)
+                    Image(systemName: "chevron.down")
+                        .dsGlyph(DS.Glyph.sm, weight: .semibold)
+                        .foregroundColor(DS.Color.textTertiary)
+                        .rotationEffect(.degrees(marriedOpen ? 180 : 0))
+                        .accessibilityHidden(true)
                 }
+                .frame(minHeight: DS.Icon.tapTarget)
+                .contentShape(Rectangle())
             }
-            footnote(L10n.t("بنات العائلة المكتوب أنهن متزوجات ولا زوج مربوطاً بهن. اضغط الاسم لربط الزوج من بياناتها.",
-                            "Family daughters marked as married with no husband linked. Tap a name to link the husband."))
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(count.map { "\(title)، \($0)" } ?? title)
+            .accessibilityValue(marriedOpen ? L10n.t("مفتوحة", "Expanded") : L10n.t("منطوية", "Collapsed"))
+            .accessibilityHint(marriedOpen ? L10n.t("يطوي القائمة", "Collapses the list") : L10n.t("يفتح القائمة", "Expands the list"))
+            .accessibilityAddTraits(.isButton)
+            if marriedOpen {
+                VStack(alignment: .leading, spacing: DS.Hub.sectionHeadingGap) {
+                    if rows.isEmpty {
+                        emptyLine(L10n.t("كل المتزوجات مربوطات بأزواجهن", "Every married woman is linked to her husband"))
+                    } else {
+                        AdminRowsCard(dividerInset: 0) {
+                            ForEach(rows) { w in
+                                AnyView(marriedRow(w))
+                            }
+                        }
+                    }
+                    footnote(L10n.t("بنات العائلة المكتوب أنهن متزوجات ولا زوج مربوطاً بهن. اضغط الاسم لربط الزوج من بياناتها.",
+                                    "Family daughters marked as married with no husband linked. Tap a name to link the husband."))
+                }
+                .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .top)))
+            }
         }
+        .clipped()
     }
 
     /// «شهد بنت صلاح عبدالحميد» + «لها أبناء» — الأب والجد من شجرة النساء أو ملفاتهم
@@ -911,4 +941,9 @@ struct AdminIssuesPage: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, DS.Spacing.xxs)
     }
+}
+
+/// «متزوجة بلا زوج مربوط» منطوية أو مفتوحة — للجلسة وحدها (تبدأ منطوية مع كل تشغيل، لا تُحفظ على الجهاز)
+enum AdminMarriedFold {
+    @MainActor static var isOpen = false
 }
