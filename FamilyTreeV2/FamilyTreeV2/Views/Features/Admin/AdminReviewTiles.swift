@@ -259,22 +259,51 @@ private struct AdminReviewTileFace: View {
                 }
                 .padding(DS.Hub.cardPadding)
             } else {
-                VStack(spacing: DS.Spacing.xs) {
-                    icon
-                    number
-                    title.multilineTextAlignment(.center)
+                // مربّع أعداد (عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠، شكل «أ» المعتمد في «الوارد»): الرقم فوق ورمز صغير على يمينه
+                // والكلمة تحته بحجمها دائماً — يختفي الرمز أولاً ثم يصغر الرقم؛ محايد رمادي (اللون للحالات فقط)
+                VStack(spacing: DS.Spacing.xxs) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: DS.Spacing.xs) {
+                            smallIcon
+                            countNumber(tinted: tinted).fixedSize()
+                        }
+                        countNumber(tinted: tinted)
+                    }
+                    Text(kind.title)
+                        .dsFont(.inboxTileLabel)
+                        .foregroundColor(DS.Color.textSecondary)
+                        .lineLimit(1)
+                        .fixedSize()
                     if let sub { sub.multilineTextAlignment(.center) }
                 }
                 .padding(.horizontal, DS.Spacing.sm)
-                .padding(.vertical, DS.Spacing.md)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(.vertical, DS.Spacing.sm)
+                .frame(maxWidth: .infinity, minHeight: DS.Hub.inboxTileHeight, maxHeight: .infinity, alignment: .center)
             }
         }
         .frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: DS.Hub.cardRadius, style: .continuous).fill(DS.Color.cardBackground))
+        .background(RoundedRectangle(cornerRadius: DS.Hub.cardRadius, style: .continuous)
+            .fill(row ? DS.Color.cardBackground : DS.Color.cardBackgroundSoft))
         .overlay(RoundedRectangle(cornerRadius: DS.Hub.cardRadius, style: .continuous)
             .strokeBorder(DS.Color.textPrimary.opacity(DS.Opacity.cardStroke), lineWidth: DS.Border.width))
         .contentShape(RoundedRectangle(cornerRadius: DS.Hub.cardRadius, style: .continuous))
+    }
+
+    /// رقم مربّع الأعداد: رمادي للصفر وقبل الوصول، وإلا حبر النص (بلا لون قسم)
+    private func countNumber(tinted: Bool) -> some View {
+        Text(verbatim: AdminReviewTilesLogic.text(count))
+            .dsFont(.inboxTileNumber)
+            .monospacedDigit()
+            .foregroundColor(tinted ? DS.Color.textPrimary : DS.Color.textTertiary)
+            .lineLimit(1)
+            .minimumScaleFactor(DS.Hub.inboxTileNumberMinScale)
+    }
+
+    private var smallIcon: some View {
+        Image(systemName: kind.icon)
+            .dsGlyph(DS.Glyph.sm, weight: .semibold)
+            .foregroundColor(DS.Color.textTertiary)
+            .accessibilityHidden(true)
     }
 
     private var icon: some View {
