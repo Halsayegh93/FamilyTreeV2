@@ -1690,6 +1690,21 @@ class AdminRequestViewModel: ObservableObject {
                                   "This account isn't linked to the tree. Link it to its record with «Link to tree», or add it under its father first.")
             return false
         }
+        // لا قبول لمن له سجل بالاسم نفسه تحت الأب نفسه في الشجرة: القبول يفعّل السجل الجديد ويُظهره، فيصير للشخص عقدتان
+        // (سجل الشجرة القديم + سجل الانضمام). الصحيح «ربط بالشجرة» الذي يدمجهما بسجل واحد (طلب المالك ٢٠٢٦-١١-٣٠).
+        // الاسم بعد التطبيع نفسه الذي تعتمده «المكرر والأخطاء» (`AdminDuplicateNames.key`)؛ المعلّقون الآخرون لا يُحسبون
+        if let me = memberById(memberId), me.role == .pending || approvingJoin, let fid = fatherId {
+            let myKey = AdminDuplicateNames.key(me.firstName)
+            if !myKey.isEmpty,
+               memberVM?.allMembers.contains(where: {
+                   $0.id != memberId && $0.fatherId == fid && $0.role != .pending
+                       && AdminDuplicateNames.key($0.firstName) == myKey
+               }) == true {
+                errorMessage = L10n.t("يوجد سجل بنفس الاسم تحت الأب نفسه في الشجرة. اربط الطلب به من «ربط بالشجرة» بدل القبول.",
+                                      "A record with the same name already exists under the same father. Link this request to it with «Link to tree» instead of approving.")
+                return false
+            }
+        }
         nonisolated struct UpdatedRow: Decodable { let id: UUID }
         // «معلّق» يصير «عضواً» (كما في تفعيل الرقم) — لا يُمسّ دور أحد الإدارة
         let localRole = memberById(memberId)?.role
