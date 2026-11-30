@@ -558,6 +558,8 @@ struct AdminRowTile: View {
     var index: Int = 0
     /// رقم كبير ذهبي بين الرمز والاسم («الوارد» شكل «أ» ٢٠٢٦-١١-٣٠) — nil = بلا رقم
     var bigNumber: Int? = nil
+    /// ما يقوله القارئ الصوتي عن الرقم الكبير بعد الرقم (افتراضه «بانتظار قرارك» للوارد)
+    var bigNumberWord: String? = nil
     @Environment(\.adminTilePressed) private var pressed
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -575,11 +577,13 @@ struct AdminRowTile: View {
 
     /// مربّع قسم من `AdminArea`: لونه ورمزه المفرّغ واسمه المختصر، والاسم الكامل ووصفه للقارئ الصوتي
     init(area: AdminArea, state: AdminTileState? = nil, health: AdminStoreHealth? = nil,
-         retry: (() -> Void)? = nil, readOnly: Bool = false, index: Int = 0, bigNumber: Int? = nil) {
+         retry: (() -> Void)? = nil, readOnly: Bool = false, index: Int = 0, bigNumber: Int? = nil,
+         bigNumberWord: String? = nil) {
         self.init(icon: area.tileIcon, fill: area.tileFill, title: area.tileTitle, state: state, health: health,
                   retry: retry, readOnly: readOnly, hint: area.subtitle)
         self.index = index
         self.bigNumber = bigNumber
+        self.bigNumberWord = bigNumberWord
         spokenTitle = area.title
         stateInk = area.tileStateInk
     }
@@ -625,7 +629,7 @@ struct AdminRowTile: View {
         .contentShape(shape)
         .animation(DS.Hub.tilePress, value: pressed)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([spokenTitle ?? title, bigNumber.map { L10n.t("\($0) بانتظار قرارك", "\($0) awaiting your decision") } ?? "",
+        .accessibilityLabel([spokenTitle ?? title, bigNumber.map { n in bigNumberWord.map { "\(n) \($0)" } ?? L10n.t("\(n) بانتظار قرارك", "\(n) awaiting your decision") } ?? "",
                              line.spoken].filter { !$0.isEmpty }.joined(separator: L10n.t("، ", ", ")))
         .accessibilityHint(hint ?? "")
         .accessibilityActions {

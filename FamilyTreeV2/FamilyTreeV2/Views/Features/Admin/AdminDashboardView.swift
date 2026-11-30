@@ -861,7 +861,8 @@ struct AdminDashboardView: View {
                     Button { openFromToday(area, landing: model.landing, fromTile: true) } label: {
                         AdminRowTile(area: area, state: model.state, health: model.health, retry: model.retry,
                                      readOnly: area.isReadOnly(for: authVM),
-                                     index: visibleAreas.firstIndex(of: area) ?? 0, bigNumber: model.bigNumber)
+                                     index: visibleAreas.firstIndex(of: area) ?? 0, bigNumber: model.bigNumber,
+                                     bigNumberWord: model.bigNumberWord)
                             .adminZoomSource(area, in: areaZoom)
                     }
                     .buttonStyle(AdminTilePressStyle())
@@ -878,6 +879,8 @@ struct AdminDashboardView: View {
         var landing: AdminLanding? = nil
         /// رقم كبير ذهبي فوق اسم القسم بدل حبّة الحال («الوارد» شكل «أ» — المالك ٢٠٢٦-١١-٣٠)
         var bigNumber: Int? = nil
+        /// ما يقوله القارئ الصوتي بعد الرقم الكبير — nil = «بانتظار قرارك» (الوارد)
+        var bigNumberWord: String? = nil
     }
 
     private func tile(_ area: AdminArea) -> TileModel {
@@ -907,7 +910,13 @@ struct AdminDashboardView: View {
             let word = AdminTodayBandLogic.reviewListsWord(counts: counts)
             // F4 (V18): حال قوائم الحسابات نفسها — فشلها «تعذّر التحميل ↻» بإعادة المحاولة (كان المربّع فارغاً بلا كلمة)
             let stores = [membersHealth, accountsHealth]
-            return TileModel(state: word?.state, health: .combined(stores), retry: retryCensus, landing: word?.landing)
+            // رقم ذهبي كبير بدل الحبّة (عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠): مجموع ما ينتظر مراجعتك في القوائم؛ لا رقم = الكلمة
+            // الهادئة («سليمة») كما كانت
+            let waitingReview = counts.compactMap { $0 }.reduce(0, +)
+            let bigFamily = waitingReview > 0 ? waitingReview : nil
+            return TileModel(state: bigFamily == nil ? word?.state : nil, health: .combined(stores), retry: retryCensus,
+                             landing: word?.landing, bigNumber: bigFamily,
+                             bigNumberWord: L10n.t("تحتاج مراجعتك", "to review"))
         case .occasions:
             // وفاة لم تُعلن ومجدول اليوم للمالك والمدير (`unannounced` فارغة لغيرهما)، والذكرى للجميع
             var stores = [membersHealth]
@@ -915,12 +924,18 @@ struct AdminDashboardView: View {
             let word = AdminTodayLogic.occasionsWord(unannounced: unannounced.count,
                                                      scheduledToday: authVM.isAdmin ? scheduledToday : 0,
                                                      nextMemorial: nextMemorial)
-            return TileModel(state: word.state, health: .combined(stores), retry: retryOccasions, landing: word.landing)
+            // رقم ذهبي كبير = وفيات لم تُعلن (المالك والمدير)؛ غير ذلك الكلمة كما كانت (مجدول اليوم · الذكرى)
+            let bigOccasions = authVM.isAdmin && !unannounced.isEmpty ? unannounced.count : nil
+            return TileModel(state: bigOccasions == nil ? word.state : nil, health: .combined(stores), retry: retryOccasions,
+                             landing: word.landing, bigNumber: bigOccasions,
+                             bigNumberWord: L10n.t("وفاة لم تُعلن", "deaths not announced"))
         case .metrics:
             guard authVM.adminSees(.metricsFamily) else { return TileModel() }
             // v2: «الراحلون 502» ← قسم «العائلة» حيث «متوفون 502» (F4، V16 — لا رقم من الرأس يتكرّر هنا)
+            // عيّنة ٢٠٢٦-١١-٣٠: القسم الذي لا ينتظر شيئاً رمز واسم فقط — «الراحلون 502» لم تعد حبّة على المربّع (يبقى هبوطها
+            // بلا كلمة: الضغط يفتح «الإحصاءات» من أولها)
             let word = AdminTodayBandLogic.departedWord(figures.totalDeceased)
-            return TileModel(state: word?.state, health: censusHealth, retry: retryCensus, landing: word?.landing)
+            return TileModel(health: censusHealth, retry: retryCensus, landing: word?.landing)
         case .team:
             // «الفريق والنظام» (الدمج ٢٠٢٦-١١-٢٨): من يرى «النظام» (المالك) كلمته كلمة «التطبيق والنظام» السابقة (الصيانة،
             // الدخول، الأجهزة، الإشعارات)؛ وغيره (المدير) كلمة «الفريق» كما كانت
