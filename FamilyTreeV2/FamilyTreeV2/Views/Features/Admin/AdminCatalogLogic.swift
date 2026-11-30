@@ -296,9 +296,9 @@ nonisolated enum AdminAreaGroup: String, CaseIterable, Hashable {
         case .details:    return L10n.t("التفاصيل", "Details")
         case .team:       return L10n.t("الفريق", "Team")
         case .people:     return L10n.t("الأعضاء", "Members")
-        case .visible:    return L10n.t("الأقسام الظاهرة", "Visible sections")
+        case .visible:    return L10n.t("الأقسام والقوائم", "Sections and lists")
         case .lists:      return L10n.t("القوائم", "Lists")
-        case .operations: return L10n.t("التشغيل", "Operations")
+        case .operations: return L10n.t("حالة التطبيق", "App status")
         case .system:     return L10n.t("النظام", "System")
         }
     }

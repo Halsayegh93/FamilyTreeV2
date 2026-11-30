@@ -202,7 +202,12 @@ struct AdminAppGroupPage: View {
 
     private var card: AnyView {
         switch tile {
-        case .visible:    return AnyView(AdminAppMembersCard(model: model, canEdit: canEdit))
+        case .visible:
+            // «الأقسام والقوائم»: ما يظهر للأعضاء ثم القوائم في صفحة واحدة (البطاقتان بمفاتيحهما كما كانتا)
+            return AnyView(VStack(alignment: .leading, spacing: DS.Spacing.lg) {
+                AdminAppMembersCard(model: model, canEdit: canEdit)
+                AdminAppListsCard()
+            })
         case .rules:      return AnyView(AdminAppRulesCard(model: model, canEdit: canEdit))
         case .lists:      return AnyView(AdminAppListsCard())
         case .operations: return AnyView(AdminAppStatusCard(model: model, canEdit: canEdit))

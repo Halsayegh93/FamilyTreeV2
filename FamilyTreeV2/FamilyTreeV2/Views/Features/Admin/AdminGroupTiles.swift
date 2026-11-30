@@ -26,10 +26,12 @@ nonisolated enum AdminAppTile: String, CaseIterable, Hashable {
 
     var title: String {
         switch self {
-        case .visible:    return L10n.t("الأقسام الظاهرة", "Visible sections")
+        // الأقسام الظاهرة + القوائم مربّع واحد (قرار المالك ٢٠٢٦-١١-٣٠، عيّنة تنظيم الإدارة)
+        case .visible:    return L10n.t("الأقسام والقوائم", "Sections and lists")
         case .rules:      return L10n.t("قواعد الأعضاء", "Member rules")
         case .lists:      return L10n.t("القوائم", "Lists")
-        case .operations: return L10n.t("التشغيل", "Operations")
+        // «التشغيل» صار «حالة التطبيق» (قرار المالك ٢٠٢٦-١١-٣٠)
+        case .operations: return L10n.t("حالة التطبيق", "App status")
         // باب قريب لنصّ «ما الجديد» (المالك ٢٠٢٦-١١-٣٠ «خله قريب، حطه مربع») — كان خمس خطوات تحت «فرض التحديث»
         case .whatsNew:   return L10n.t("ما الجديد", "What's new")
         case .sms:        return L10n.t("رسائل رمز الدخول", "Sign-in code messages")
@@ -91,6 +93,7 @@ nonisolated enum AdminGroupTilesLogic {
     static func appTiles(seesSms: Bool, seesDevices: Bool) -> [AdminAppTile] {
         AdminAppTile.allCases.filter { tile in
             switch tile {
+            case .lists:   return false   // دُمجت في «الأقسام والقوائم» (`.visible`)
             case .sms:     return seesSms
             case .devices: return seesDevices
             default:       return true
