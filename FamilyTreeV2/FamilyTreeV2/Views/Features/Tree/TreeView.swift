@@ -1022,7 +1022,9 @@ struct TreeView: View {
     /// «موقعك» — الدالة الواحدة للزرّين (العمودي والأفقي؛ مراجعة ٢٠٢٦-١١-٢٧ #2): المربوط ينتقل لعقدته وتنبض حلقة
     /// «أنت هنا» قليلاً، وابن البنت/حساب المرأة ينتقل لشجرة النساء (بلاغ المالك ٢٠٢٦-١١-٢٧)، وغير المربوط يرى
     /// «حسابك غير مربوط بالشجرة بعد». القرار في `TreeMyPlace.resolve` (مفحوص: tests/admin-redesign/T1)
-    private func goToMyPlace() {
+    /// - allowFetch: شجرة النساء لم تُحمَّل بعد على هذا الجهاز (فتح الشجرة على تبويب الرجال) فتُجلب مرة قبل الحكم بأن
+    ///   الحساب «غير مربوط» — وإلا كانت ربة البيت التي قُبل انضمامها للتو تأخذ الرسالة وهي في شجرة النساء (٢٠٢٦-١١-٣٠)
+    private func goToMyPlace(allowFetch: Bool = true) {
         let byId = cachedMemberById
         let place = TreeMyPlace.resolve(userId: authVM.currentUser?.id, rootId: primaryRootMember?.id,
                                         isInTree: { byId[$0] != nil },
@@ -1048,6 +1050,13 @@ struct TreeView: View {
             WomenLocateRequest.pending = true
             NotificationCenter.default.post(name: .openWomenTree, object: nil)
         case .notLinked?:
+            if allowFetch, treeTab != nil, WomenStore.cache.isEmpty {
+                Task { @MainActor in
+                    _ = try? await WomenStore.fetch()
+                    goToMyPlace(allowFetch: false)
+                }
+                return
+            }
             showNotInTree = true
         case nil:
             break
