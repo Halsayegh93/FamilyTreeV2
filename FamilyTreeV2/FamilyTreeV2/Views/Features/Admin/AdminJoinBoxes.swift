@@ -1912,7 +1912,9 @@ struct AdminJoinBox: View {
             return await adminRequestVM.linkWomanAccount(requestId: info.requestId, memberId: m.id,
                                                          womanId: newDaughter ? nil : picked,
                                                          fatherId: newDaughter ? fatherPick?.id : nil,
-                                                         name: newDaughter ? applicantFirst : nil)
+                                                         // الاسم الأول وحده («انتصار») لا ما سجّله التسجيل في first_name («انتصار حسن علي») —
+                                                         // عقدة شجرة النساء تعرض first_name فكانت تظهر بثلاثة أسماء (٢٠٢٦-١١-٣٠)
+                                                         name: newDaughter ? applicantFirstWord : nil)
         case .link:
             guard let target = picked else { return nil }
             await adminRequestVM.mergeMemberIntoTreeMember(newMemberId: m.id, existingTreeMemberId: target)
