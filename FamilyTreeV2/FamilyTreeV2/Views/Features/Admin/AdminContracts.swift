@@ -575,10 +575,14 @@ struct AdminHeaderItem: Identifiable {
     var spoken: String? = nil
     /// مميّز بذهبي أقوى («بانتظار المراجعة» أول أرقام «الوارد») — يبقى بلونه ولو صفراً
     var emphasis: Bool = false
+    /// رمز SF صغير يرسم الرقم مربّع أعداد (`AdminHeaderTiles`) — nil = سطر أرقام عادي (`AdminHeaderLine`)
+    var icon: String? = nil
 
     init(id: String? = nil, value: Int?, text: String? = nil, label: String, health: AdminStoreHealth? = nil,
-         tap: AdminPageTap = .none, retry: (() -> Void)? = nil, spoken: String? = nil, emphasis: Bool = false) {
+         tap: AdminPageTap = .none, retry: (() -> Void)? = nil, spoken: String? = nil, emphasis: Bool = false,
+         icon: String? = nil) {
         self.emphasis = emphasis
+        self.icon = icon
         self.id = id ?? label
         self.value = value
         self.text = text

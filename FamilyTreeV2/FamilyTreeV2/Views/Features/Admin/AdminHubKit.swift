@@ -439,7 +439,12 @@ struct AdminBandHeader<Buttons: View, Accessory: View>: View {
                 AdminBandChip(text: badge, icon: "lock.fill")
             }
             if !items.isEmpty {
-                AnyView(AdminHeaderLine(items: items))
+                // مربّعات أعداد (عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠) حين لكل رقم رمزه، وإلا سطر الأرقام كما كان
+                if items.allSatisfy({ $0.icon != nil }) {
+                    AnyView(AdminHeaderTiles(items: items))
+                } else {
+                    AnyView(AdminHeaderLine(items: items))
+                }
             }
             accessory()
         }
@@ -1361,5 +1366,98 @@ enum AdminApprovalMoment {
             guard adminRequestVM.errorMessage == nil else { return }
             DSMomentToast.show(title, moment: .approved)
         }
+    }
+}
+
+
+// MARK: - مربّعات أعداد الرأس (شكل «أ» المعتمد في «الوارد»، عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠)
+//
+// بدل سطر الأرقام: لكل رقم مربّع زجاجي على الكحلي — الرقم فوق ورمز صغير على يمينه، والكلمة تحته بحجمها دائماً (لا تصغر
+// ولا تنكسر): إن ضاق المربّع يختفي الرمز أولاً ثم يصغر الرقم إلى ٨٠٪. الصفر والتحميل باهتان، والفشل «↻»، والفتح والعدّ
+// من `AdminHeaderItem` نفسه (`look` و`tap` و`retry`). محايدة بلا ألوان معنى — اللون للحالات فقط.
+struct AdminHeaderTiles: View {
+    let items: [AdminHeaderItem]
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let rows = items.map { (item: $0, look: $0.look) }.filter { !$0.look.hidden }
+        let tiles = ForEach(rows, id: \.item.id) { row in
+            AdminHeaderTile(item: row.item, look: row.look)
+        }
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(spacing: DS.Spacing.sm) { tiles }
+            } else {
+                HStack(spacing: DS.Spacing.sm) { tiles }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+private struct AdminHeaderTile: View {
+    let item: AdminHeaderItem
+    let look: AdminHeaderItemLook
+
+    var body: some View {
+        if look.retry, let retry = item.retry {
+            Button(action: retry) { face }
+                .buttonStyle(DSScaleButtonStyle())
+                .accessibilityLabel(L10n.t("\(item.label): \(AdminStoreHealthText.failed)",
+                                           "\(item.label): \(AdminStoreHealthText.failed)"))
+                .accessibilityHint(AdminStoreHealthText.retry)
+        } else if look.opens {
+            AdminTapWrap(tap: item.tap, feel: .press, label: AnyView(face), accessibilityLabel: spoken)
+                .accessibilityHint(L10n.t("يفتح القائمة", "Opens the list"))
+        } else {
+            face
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spoken)
+        }
+    }
+
+    private var spoken: String {
+        if look.text == AdminStoreHealthText.placeholder {
+            return L10n.t("\(item.label): \(AdminStoreHealthText.loading)", "\(item.label): \(AdminStoreHealthText.loading)")
+        }
+        return item.spoken ?? "\(look.text) \(item.label)"
+    }
+
+    private var ink: Color { look.dim ? DS.Hub.lineZero : DS.Color.headerTitle }
+
+    private var number: some View {
+        Text(verbatim: look.text)
+            .dsFont(.inboxTileNumber)
+            .monospacedDigit()
+            .foregroundColor(ink)
+            .lineLimit(1)
+            .minimumScaleFactor(DS.Hub.inboxTileNumberMinScale)
+    }
+
+    private var face: some View {
+        let shape = RoundedRectangle(cornerRadius: DS.Hub.inboxTileRadius, style: .continuous)
+        return VStack(spacing: DS.Spacing.xxs) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DS.Spacing.xs) {
+                    Image(systemName: look.retry ? "arrow.clockwise" : (item.icon ?? "circle"))
+                        .dsGlyph(DS.Glyph.sm, weight: .semibold)
+                        .accessibilityHidden(true)
+                    number.fixedSize()
+                }
+                number
+            }
+            Text(item.label)
+                .dsFont(.inboxTileLabel)
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .foregroundColor(ink)
+        .frame(maxWidth: .infinity, minHeight: DS.Hub.inboxTileHeight)
+        .padding(.horizontal, DS.Spacing.sm)
+        .padding(.vertical, DS.Spacing.sm)
+        .background(shape.fill(Color.white.opacity(DS.Hub.inboxTileStrokeOpacity * 0.7)))
+        .overlay(shape.strokeBorder(Color.white.opacity(DS.Hub.inboxTileStrokeOpacity), lineWidth: DS.Border.width))
+        .contentShape(shape)
     }
 }
