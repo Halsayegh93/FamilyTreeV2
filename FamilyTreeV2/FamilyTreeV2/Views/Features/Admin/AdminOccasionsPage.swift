@@ -227,25 +227,28 @@ struct AdminOccasionsPage: View {
         let f = feed
         let deathsHealth = AdminStoreHealth.combined([membersHealth, announcedHealth])
         var items: [AdminHeaderItem] = [
-            AdminHeaderItem(id: "deaths", value: f.deaths.count, label: L10n.t("وفاة لم تُعلن", "unannounced deaths"),
+            AdminHeaderItem(id: "deaths", value: f.deaths.count, label: L10n.t("لم تُعلن", "Unannounced"),
                             health: deathsHealth, tap: .action({ jump(.grief) }),
                             retry: { Task { await reloadAnnounced() } },
                             spoken: L10n.t("\(f.deaths.count) وفاة لم تُعلن، ينقلك إلى عزاء وذكرى",
-                                           "\(f.deaths.count) unannounced deaths, moves to condolences"))
+                                           "\(f.deaths.count) unannounced deaths, moves to condolences"),
+                            icon: "leaf.fill")
         ]
         if access.announcements {
             let n = notificationVM.scheduledNotifications.count
             items.append(AdminHeaderItem(id: "scheduled", value: n, label: L10n.t("مجدولة", "scheduled"),
                                          health: scheduledHealth, tap: .action({ jump(.upcoming) }),
                                          spoken: L10n.t("\(n) إشعارات مجدولة، ينقلك إلى القادم",
-                                                        "\(n) scheduled pushes, moves to coming up")))
+                                                        "\(n) scheduled pushes, moves to coming up"),
+                                         icon: "bell.fill"))
         }
         items.append(AdminHeaderItem(id: "memorials", value: f.memorialWeek,
-                                     label: L10n.t("ذكرى هذا الأسبوع", "memorials this week"),
+                                     label: L10n.t("ذكرى الأسبوع", "Memorials"),
                                      health: membersHealth, tap: .action({ jump(.grief) }),
                                      retry: { Task { await reloadMembers() } },
                                      spoken: L10n.t("\(f.memorialWeek) ذكرى هذا الأسبوع، ينقلك إلى عزاء وذكرى",
-                                                    "\(f.memorialWeek) memorials this week, moves to condolences")))
+                                                    "\(f.memorialWeek) memorials this week, moves to condolences"),
+                                     icon: "heart.fill"))
         return items
     }
 
