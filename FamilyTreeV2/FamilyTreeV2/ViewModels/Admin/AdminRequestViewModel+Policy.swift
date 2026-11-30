@@ -24,7 +24,13 @@ nonisolated struct PrivacyRequestDetails: Decodable, Sendable {
     }
 
     var kindTitle: String {
-        TreeDataRequestKind(rawValue: kind ?? "")?.shortTitle ?? L10n.t("طلب خصوصية", "Privacy request")
+        // نفس `TreeDataRequestKind.shortTitle` — مكتوبة هنا لأن ذلك النوع معزول على الخيط الرئيسي وهذا الهيكل لا (خطأ البناء ٢٠٢٦-١١-٣٠)
+        switch kind {
+        case "hide":    return L10n.t("إخفاء", "Hide")
+        case "delete":  return L10n.t("حذف", "Delete")
+        case "correct": return L10n.t("تصحيح", "Correct")
+        default:        return L10n.t("طلب خصوصية", "Privacy request")
+        }
     }
 }
 
