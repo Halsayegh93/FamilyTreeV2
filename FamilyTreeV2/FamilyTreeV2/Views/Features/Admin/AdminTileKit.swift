@@ -556,6 +556,8 @@ struct AdminRowTile: View {
     var stateInk: Color = DS.Hub.tileStateInk
     /// ترتيب المربّع في شبكته — رمزه يقفز مرة بهذا الترتيب (`DSIconPop`، A1)
     var index: Int = 0
+    /// رقم كبير ذهبي بين الرمز والاسم («الوارد» شكل «أ» ٢٠٢٦-١١-٣٠) — nil = بلا رقم
+    var bigNumber: Int? = nil
     @Environment(\.adminTilePressed) private var pressed
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -573,10 +575,11 @@ struct AdminRowTile: View {
 
     /// مربّع قسم من `AdminArea`: لونه ورمزه المفرّغ واسمه المختصر، والاسم الكامل ووصفه للقارئ الصوتي
     init(area: AdminArea, state: AdminTileState? = nil, health: AdminStoreHealth? = nil,
-         retry: (() -> Void)? = nil, readOnly: Bool = false, index: Int = 0) {
+         retry: (() -> Void)? = nil, readOnly: Bool = false, index: Int = 0, bigNumber: Int? = nil) {
         self.init(icon: area.tileIcon, fill: area.tileFill, title: area.tileTitle, state: state, health: health,
                   retry: retry, readOnly: readOnly, hint: area.subtitle)
         self.index = index
+        self.bigNumber = bigNumber
         spokenTitle = area.title
         stateInk = area.tileStateInk
     }
@@ -592,6 +595,15 @@ struct AdminRowTile: View {
                 // قفزة الظهور تباعاً مثل مربّعات الأدوات — مرة (لا تعود مع الرجوع للتبويب)؛ «تقليل الحركة»: تلاشٍ
                 .modifier(DSIconPop(delay: DSMotion.staggerDelay(index, base: DSMotion.iconDelay)))
                 .accessibilityHidden(true)
+            if let bigNumber {
+                Text(verbatim: DSNumber.grouped(bigNumber))
+                    .dsFont(.hubKPI)
+                    .monospacedDigit()
+                    .foregroundColor(DS.Hub.tileBigNumberInk)
+                    .lineLimit(1)
+                    .minimumScaleFactor(DS.Hub.inboxTileNumberMinScale)
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .center, spacing: AdminTileMetrics.captionGap) {
                 Text(title)
                     .dsFont(.rowTitle)
@@ -613,7 +625,8 @@ struct AdminRowTile: View {
         .contentShape(shape)
         .animation(DS.Hub.tilePress, value: pressed)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([spokenTitle ?? title, line.spoken].filter { !$0.isEmpty }.joined(separator: L10n.t("، ", ", ")))
+        .accessibilityLabel([spokenTitle ?? title, bigNumber.map { L10n.t("\($0) بانتظار قرارك", "\($0) awaiting your decision") } ?? "",
+                             line.spoken].filter { !$0.isEmpty }.joined(separator: L10n.t("، ", ", ")))
         .accessibilityHint(hint ?? "")
         .accessibilityActions {
             if line.kind == .unknown, let retry {

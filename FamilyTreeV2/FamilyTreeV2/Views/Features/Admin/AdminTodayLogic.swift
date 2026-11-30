@@ -329,11 +329,12 @@ nonisolated enum AdminTodayLogic {
                        single: "رسالة جديدة")
     }
 
-    /// «طلب خصوصية» · «طلبا خصوصية» · «3 طلبات خصوصية» · «11 طلب خصوصية» (باب «طلبات الخصوصية» في «الوارد»)
+    /// «طلب أقارب» · «طلبا أقارب» · «3 طلبات أقارب» · «11 طلب أقارب» (باب «طلبات الأقارب» في «الوارد»)
     static func policyText(_ n: Int) -> String {
-        guard L10n.isArabic else { return n == 1 ? "1 privacy request" : "\(AdminNumberText.grouped(n)) privacy requests" }
-        return counted(n, one: "طلب خصوصية", two: "طلبا خصوصية", few: "طلبات خصوصية", many: "طلب خصوصية",
-                       single: "طلب خصوصية")
+        // صار الرقم طلبات الأقارب وحدها (الخصوصية إشعار — المالك ٢٠٢٦-١١-٣٠)
+        guard L10n.isArabic else { return n == 1 ? "1 relative request" : "\(AdminNumberText.grouped(n)) relative requests" }
+        return counted(n, one: "طلب أقارب", two: "طلبا أقارب", few: "طلبات أقارب", many: "طلب أقارب",
+                       single: "طلب أقارب")
     }
 
     /// «بلاغ» · «بلاغان» · «3 بلاغات» · «11 بلاغاً»

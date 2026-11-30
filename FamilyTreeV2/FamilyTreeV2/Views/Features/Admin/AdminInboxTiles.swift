@@ -2,8 +2,8 @@ import SwiftUI
 
 // MARK: - مربّعات رأس «الوارد» (العيّنة المعتمدة `reports/app-review/inbox/inbox-final.png`، ٢٠٢٦-١١-٢٨)
 //
-// داخل الرأس الكحلي تحت «بانتظار قرارك · عاجل · متأخر»: «الطلبات» · «المنجزة» · «الرسائل» (من اليمين) — كل مربّع رمز + رقم
-// + اسم في صفّ واحد، ٥٤، زاوية ١٤، إطار أبيض ١٨٪، والمختار حلقة ذهبية (`accentLight`). اللون حسب المعنى
+// داخل الرأس الكحلي تحت «بانتظار قرارك · عاجل · متأخر»: «الطلبات» · «المنجزة» · «الرسائل» (من اليمين) — كل مربّع الرقم
+// ورمز صغير فوق والاسم تحته (شكل «أ» ٢٠٢٦-١١-٣٠)، ٦٤، زاوية ١٤، إطار أبيض ١٨٪، والمختار حلقة ذهبية (`accentLight`). اللون حسب المعنى
 // (`DS.Color.inboxRequestsFill` · `inboxDoneFill` · `inboxMessagesFill`). المربّع يبدّل القائمة تحت الرأس:
 // الطلبات = قائمة «الوارد»، المنجزة = `AdminInboxHandledPage` (اليوم · هذا الأسبوع)، الرسائل = `AdminInboxView` —
 // والصفحتان الأخيرتان تُرسمان برأس «الوارد» نفسه (`AdminInboxBandMaker` في البيئة). «الرسائل» لمن يملك `inbox.messages`.
@@ -81,29 +81,44 @@ private struct AdminInboxTileButton: View {
     let selected: Bool
     let action: () -> Void
 
+    private var number: some View {
+        Text(verbatim: item.value.map { DSNumber.grouped($0) } ?? "—")
+            .dsFont(.inboxTileNumber)
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(DS.Hub.inboxTileNumberMinScale)
+    }
+
+    private var label: some View {
+        Text(item.tile.title)
+            .dsFont(.inboxTileLabel)
+            .lineLimit(1)
+            .fixedSize()
+    }
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: DS.Hub.inboxTileRadius, style: .continuous)
         let ringGap = DS.Hub.inboxTileRingGap + DS.Hub.inboxTileRing
         Button(action: action) {
-            HStack(spacing: DS.Spacing.sm) {
-                Image(systemName: item.tile.icon)
-                    .dsGlyph(DS.Glyph.md, weight: .semibold)
-                    .accessibilityHidden(true)
-                Text(verbatim: item.value.map { DSNumber.grouped($0) } ?? "—")
-                    .dsFont(.hubKPI)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .fixedSize()
-                Text(item.tile.title)
-                    .dsFont(.inboxTileLabel)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.85)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
+            // شكل «أ» (اختيار المالك ٢٠٢٦-١١-٣٠، batch-colors-a.png): الرقم ورمز صغير بجانبه فوق، والكلمة تحته في الوسط.
+            // الكلمة بحجمها دائماً (لا تصغر ولا تنكسر): إن ضاق المربّع يختفي الرمز أولاً، ثم يصغر الرقم قليلاً
+            VStack(spacing: DS.Spacing.xxs) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: DS.Spacing.xs) {
+                        // الرمز قبل الرقم في السطر = يمينه بالعربي (مثل العيّنة والأندرويد)
+                        Image(systemName: item.tile.icon)
+                            .dsGlyph(DS.Glyph.sm, weight: .semibold)
+                            .accessibilityHidden(true)
+                        number.fixedSize()
+                    }
+                    number
+                }
+                label
             }
+            .frame(maxWidth: .infinity)
             .foregroundColor(DS.Color.textOnPrimary)
-            .padding(.horizontal, DS.Spacing.md)
+            .padding(.horizontal, DS.Spacing.sm)
+            .padding(.vertical, DS.Spacing.sm)
             .frame(maxWidth: .infinity, minHeight: DS.Hub.inboxTileHeight)
             .background(shape.fill(item.tile.fill))
             .overlay(shape.strokeBorder(Color.white.opacity(DS.Hub.inboxTileStrokeOpacity), lineWidth: DS.Border.width))
@@ -118,6 +133,8 @@ private struct AdminInboxTileButton: View {
             .contentShape(shape)
         }
         .buttonStyle(DSScaleButtonStyle())
+        // أكبر من «XXXL» لا يتّسع المربّع للكلمة كاملة — يبقى عند حدّه (القارئ الصوتي يقرأ كل شيء)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.tile.spoken(item.value))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)

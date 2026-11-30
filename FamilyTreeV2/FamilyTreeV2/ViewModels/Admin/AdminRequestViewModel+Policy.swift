@@ -156,6 +156,12 @@ extension AdminRequestViewModel {
     /// «طلب حذف من الشجرة»: المالك والمدير فقط (`can_handle_admin_request` بلا المراقب، مثل `canDeleteMembers`)
     var canHandleRelativeRemove: Bool { authVM?.isAdmin ?? false }
 
+    /// طلبات الأقارب وحدها (إضافة قريبة، أبناء البنت، حذف من الشجرة) — باب «طلبات الأقارب» في «الوارد»؛ الخصوصية وحذف
+    /// الحساب خارجه (المالك ٢٠٢٦-١١-٣٠ «الخصوصية مو طلبات» — تصل إشعاراً)
+    var relativeRequestsCount: Int {
+        relativeAddRequests.count + lineageRequests.count + relativeRemoveRequests.count
+    }
+
     /// عدد طلبات السياسة الظاهرة في «الوارد»
     var policyRequestsCount: Int {
         accountDeleteRequests.count + privacyRequests.count + relativeAddRequests.count + lineageRequests.count

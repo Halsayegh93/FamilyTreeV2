@@ -22,7 +22,7 @@ import SwiftUI
 /// مربّعات «التطبيق والنظام» بالترتيب المعتمد (الأقسام الظاهرة ← القوائم ← التشغيل ← النظام، و«قواعد الأعضاء» تحت
 /// «الأقسام الظاهرة»، وبطاقة «النظام» مقسومة إلى أبوابها)
 nonisolated enum AdminAppTile: String, CaseIterable, Hashable {
-    case visible, rules, lists, operations, sms, devices, errors, system
+    case visible, rules, lists, operations, whatsNew, sms, devices, errors, system
 
     var title: String {
         switch self {
@@ -30,6 +30,8 @@ nonisolated enum AdminAppTile: String, CaseIterable, Hashable {
         case .rules:      return L10n.t("قواعد الأعضاء", "Member rules")
         case .lists:      return L10n.t("القوائم", "Lists")
         case .operations: return L10n.t("التشغيل", "Operations")
+        // باب قريب لنصّ «ما الجديد» (المالك ٢٠٢٦-١١-٣٠ «خله قريب، حطه مربع») — كان خمس خطوات تحت «فرض التحديث»
+        case .whatsNew:   return L10n.t("ما الجديد", "What's new")
         case .sms:        return L10n.t("رسائل رمز الدخول", "Sign-in code messages")
         case .devices:    return L10n.t("الأجهزة والإشعارات", "Devices and notifications")
         case .errors:     return L10n.t("الأخطاء", "Errors")
@@ -43,6 +45,7 @@ nonisolated enum AdminAppTile: String, CaseIterable, Hashable {
         case .rules:      return "checklist"
         case .lists:      return "list.bullet.rectangle.fill"
         case .operations: return "gearshape.fill"
+        case .whatsNew:   return "text.badge.star"
         case .sms:        return "ellipsis.message.fill"
         case .devices:    return "iphone"
         case .errors:     return "exclamationmark.triangle.fill"
@@ -54,7 +57,7 @@ nonisolated enum AdminAppTile: String, CaseIterable, Hashable {
     var isGroupPage: Bool {
         switch self {
         case .visible, .rules, .lists, .operations, .system: return true
-        case .sms, .devices, .errors: return false
+        case .whatsNew, .sms, .devices, .errors: return false
         }
     }
 }

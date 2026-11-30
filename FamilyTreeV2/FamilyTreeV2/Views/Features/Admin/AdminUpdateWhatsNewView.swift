@@ -5,6 +5,9 @@ import SwiftUI
 /// العضو. الحفظ للمالك عبر `set_update_policy` (فارغ = النص الافتراضي من السيرفر).
 struct AdminUpdateWhatsNewView: View {
     @ObservedObject private var store = AdminUpdatePolicyStore.shared
+    /// من لا يعدّل قسم التطبيق (`canManageSettings && adminCanEdit(.app)`) يراها للعرض فقط: الحقول مقفولة ولا «حفظ»،
+    /// و«معاينة» تبقى
+    var canEdit = true
 
     @State private var whatsNew = ""
     @State private var forceTitle = ""
@@ -115,15 +118,19 @@ struct AdminUpdateWhatsNewView: View {
                     field(L10n.t("نسختك قديمة. حدّث من المتجر…", "Your version is old…"), text: $reminderBody, lines: 2...4, limit: 300)
                 }
             }
-            Text(L10n.t("الحقل الفاضي = النص الافتراضي.", "An empty field = the default text."))
+            Text(canEdit ? L10n.t("الحقل الفاضي = النص الافتراضي.", "An empty field = the default text.")
+                         : L10n.t("للعرض فقط — التعديل لمن يدير إعدادات التطبيق.",
+                                  "View only — editing is for those who manage the app settings."))
                 .dsFont(.footnote)
                 .foregroundColor(DS.Color.textTertiary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, DS.Spacing.xs)
             HStack(spacing: DS.Spacing.sm) {
                 DSButton(L10n.t("معاينة", "Preview"), icon: "eye", role: .cancel, size: .large) { preview = PreviewItem() }
-                DSButton(L10n.t("حفظ", "Save"), icon: "checkmark", size: .large, isLoading: store.isSaving) { save() }
-                    .disabled(!dirty || store.isSaving)
+                if canEdit {
+                    DSButton(L10n.t("حفظ", "Save"), icon: "checkmark", size: .large, isLoading: store.isSaving) { save() }
+                        .disabled(!dirty || store.isSaving)
+                }
             }
         })
     }
@@ -141,10 +148,12 @@ struct AdminUpdateWhatsNewView: View {
             .dsFieldFont(.bodyCompact)
             .foregroundColor(DS.Color.textPrimary)
             .lineLimit(lines)
+            .disabled(!canEdit)
             .dsRowBox()
     }
 
     private func save() {
+        guard canEdit else { return }
         var patch = AdminUpdatePolicyPatch()
         patch.whats_new = lines.joined(separator: "\n")
         patch.force_title = trimmed(forceTitle)

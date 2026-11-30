@@ -37,12 +37,14 @@ struct FamilyTreeV2App: App {
         }
     }
 
-    /// تاب الإدارة ثم «طلبات المراجعة» — نفس «فتح» الطلب من الإشعار («مسار الموافقات»)
-    private static func openAdminReview() {
+    /// تاب الإدارة ثم «طلبات المراجعة» — نفس «فتح» الطلب من الإشعار («مسار الموافقات»)، وعلى الطلب نفسه إن عُرف
+    /// (`AdminAllRequestsView(focusId:)`)
+    private static func openAdminReview(requestId: String? = nil) {
         NotificationCenter.default.post(name: .openAdminRequests, object: nil)
+        var info: [String: String] = ["kind": NotificationKind.adminRequest.rawValue]
+        if let requestId { info["request_id"] = requestId }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-            NotificationCenter.default.post(name: .openAdminReviewForKind, object: nil,
-                                            userInfo: ["kind": NotificationKind.adminRequest.rawValue])
+            NotificationCenter.default.post(name: .openAdminReviewForKind, object: nil, userInfo: info)
         }
     }
 
@@ -173,13 +175,19 @@ struct FamilyTreeV2App: App {
                         return
                     }
 
-                    // باقي أنواع الطلبات: موافقة كاملة تطبّق التعديل (لا تغيير الحالة فقط)
+                    // باقي أنواع الطلبات: موافقة كاملة تطبّق التعديل (لا تغيير الحالة فقط) — والإخفاء وبلاغ الخبر/التعليق
+                    // لا يُقبلان من الإشعار: يُفتح «الوارد» على الطلب نفسه (مربّعه بتأكيده الثاني، الدفعة ٢)
                     Task {
-                        let ok = await self.appState.adminRequestVM.approveFromPush(requestId: requestId, requestType: requestType)
-                        if ok {
+                        let outcome = await self.appState.adminRequestVM.pushApprove(requestId: requestId, requestType: requestType)
+                        switch outcome {
+                        case .approved:
                             async let n: () = self.appState.notificationVM.fetchNotifications(force: true)
                             async let m: () = self.appState.memberVM.fetchAllMembers(force: true)
                             _ = await (n, m)
+                        case .openInInbox:
+                            Self.openAdminReview(requestId: idString)
+                        case .stays:
+                            break
                         }
                     }
                 }

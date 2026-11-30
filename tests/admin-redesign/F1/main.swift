@@ -58,20 +58,20 @@ check(AdminCensusText.outsideLivingSub, "أحياء", "outside row: «أحياء
 
 // طلب خصوصية وحده (حالة الجولة): لا «طلب واحد بانتظار قرارك» (الوارد يقول 0)، ولا «لا جديد» كاذبة
 let privacyOnly = Logic.inboxWord(urgent: 0, waiting: 0, late: 0, policy: 1, fourth: .messages, fourthCount: 0)
-check(privacyOnly.state, AdminTileState.attention("طلب خصوصية"), "tile: one privacy request is its own fact")
+check(privacyOnly.state, AdminTileState.attention("طلب أقارب"), "tile: one privacy request is its own fact")
 check(privacyOnly.landing, nil, "privacy opens «الوارد» unfiltered (its door row is there)")
 check(privacyOnly.state.text.contains("بانتظار قرارك"), false, "privacy never says «بانتظار قرارك»")
 let mixed = Logic.inboxWord(urgent: 0, waiting: 3, late: 0, policy: 2, fourth: .messages, fourthCount: 7)
-check(mixed.state.text, "3 طلبات · طلبا خصوصية", "waiting (inbox chip) then privacy; messages drop (two facts max)")
+check(mixed.state.text, "3 طلبات · طلبا أقارب", "waiting (inbox chip) then privacy; messages drop (two facts max)")
 check(mixed.landing, .inbox(AdminInboxLanding(status: .waiting)), "lands on «بانتظار قرارك» = the same count")
 check(Logic.inboxWord(urgent: 0, waiting: 0, late: 0, fourth: .messages, fourthCount: 0).state, AdminTileState.good("لا جديد"),
       "no policy argument → unchanged (compat)")
-check(Logic.policyText(3), "3 طلبات خصوصية", "three privacy requests")
-check(Logic.policyText(11), "11 طلب خصوصية", "eleven privacy requests")
+check(Logic.policyText(3), "3 طلبات أقارب", "three relative requests")
+check(Logic.policyText(11), "11 طلب أقارب", "eleven relative requests")
 
 var privacyLine = Logic.SmartInput()
 privacyLine.policy = 1
-check(Logic.smartLine(privacyLine)?.text, "طلب خصوصية بانتظار الرد", "smart line: privacy, not «بانتظار قرارك»")
+check(Logic.smartLine(privacyLine)?.text, "طلب أقارب بانتظار الرد", "smart line: privacy, not «بانتظار قرارك»")
 check(Logic.smartLine(privacyLine)?.link, AdminTodayLink(home: .inbox), "smart line opens «الوارد» unfiltered")
 privacyLine.waiting = 2
 check(Logic.smartLine(privacyLine)?.text, "طلبان بانتظار قرارك", "waiting outranks privacy")
@@ -98,7 +98,7 @@ check(AdminNoticeLogic.backTitle(nil), "الإدارة", "no opener → «الإ
 // MARK: English
 
 L10n.isArabic = false
-check(Logic.policyText(1), "1 privacy request", "en: one privacy request")
+check(Logic.policyText(1), "1 relative request", "en: one relative request")
 check(AdminTeamLogic.usageBaseLine(accounts: 171), "of 171 accounts", "en: usage base")
 check(AdminCensusText.outsideLivingSub, "Living", "en: outside row")
 

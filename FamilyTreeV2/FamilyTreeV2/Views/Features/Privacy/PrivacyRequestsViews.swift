@@ -380,6 +380,8 @@ struct AdminPolicyRequestsSection: View {
     @ObservedObject var adminRequestVM: AdminRequestViewModel
     /// طلب يُفتح مربّعه بعد التحميل (من الإشعار) — مرة واحدة
     var focusId: UUID? = nil
+    /// باب «طلبات الأقارب»: بلا حذف الحساب والخصوصية
+    var relativesOnly = false
 
     @State private var confirmDelete: AdminRequest?
     @State private var rejectTarget: AdminRequest?
@@ -391,10 +393,10 @@ struct AdminPolicyRequestsSection: View {
 
     var body: some View {
         Group {
-            ForEach(adminRequestVM.accountDeleteRequests) { request in
+            ForEach(relativesOnly ? [] : adminRequestVM.accountDeleteRequests) { request in
                 card(request, isDeletion: true)
             }
-            ForEach(adminRequestVM.privacyRequests) { request in
+            ForEach(relativesOnly ? [] : adminRequestVM.privacyRequests) { request in
                 card(request, isDeletion: false)
             }
             ForEach(adminRequestVM.relativeAddRequests) { request in

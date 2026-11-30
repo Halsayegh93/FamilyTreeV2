@@ -131,6 +131,7 @@ struct NotificationDetailBox: View {
                     NotifAdminRequestSection(request: r, notification: notification, busy: busy,
                                              canApprove: adminRequestVM.canApproveFromBox(r),
                                              canReject: adminRequestVM.canRejectFromBox(r),
+                                             reviewTitle: adminRequestVM.reviewTitleFromBox(r),
                                              onApprove: approve, onReject: { confirmReject = true },
                                              onOpen: { onOpenRequest(r.id) })
                 } else {
@@ -306,6 +307,8 @@ struct NotifAdminRequestSection: View {
     let busy: Bool
     let canApprove: Bool
     let canReject: Bool
+    /// «مراجعة الإخفاء» / «مراجعة البلاغ»: يفتح «الوارد» على الطلب بدل القرار هنا (`reviewTitleFromBox`)
+    var reviewTitle: String? = nil
     let onApprove: () -> Void
     let onReject: () -> Void
     let onOpen: () -> Void
@@ -382,6 +385,9 @@ struct NotifAdminRequestSection: View {
     }
 
     private var decision: AnyView {
+        if pending, let reviewTitle {
+            return AnyView(NotifButtonRow(items: [.init(title: reviewTitle, kind: .primary, disabled: busy, action: onOpen)]))
+        }
         if pending && (canApprove || canReject) {
             var items: [NotifButtonRow.Item] = []
             if canApprove { items.append(.init(title: L10n.t("موافقة", "Approve"), kind: .approve, disabled: busy, action: onApprove)) }

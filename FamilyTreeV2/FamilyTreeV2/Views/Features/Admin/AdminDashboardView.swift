@@ -861,7 +861,7 @@ struct AdminDashboardView: View {
                     Button { openFromToday(area, landing: model.landing, fromTile: true) } label: {
                         AdminRowTile(area: area, state: model.state, health: model.health, retry: model.retry,
                                      readOnly: area.isReadOnly(for: authVM),
-                                     index: visibleAreas.firstIndex(of: area) ?? 0)
+                                     index: visibleAreas.firstIndex(of: area) ?? 0, bigNumber: model.bigNumber)
                             .adminZoomSource(area, in: areaZoom)
                     }
                     .buttonStyle(AdminTilePressStyle())
@@ -876,6 +876,8 @@ struct AdminDashboardView: View {
         var health: AdminStoreHealth? = nil
         var retry: (() -> Void)? = nil
         var landing: AdminLanding? = nil
+        /// رقم كبير ذهبي فوق اسم القسم بدل حبّة الحال («الوارد» شكل «أ» — المالك ٢٠٢٦-١١-٣٠)
+        var bigNumber: Int? = nil
     }
 
     private func tile(_ area: AdminArea) -> TileModel {
@@ -887,7 +889,10 @@ struct AdminDashboardView: View {
             let f = fourth
             let word = AdminTodayLogic.inboxWord(urgent: c.urgent, waiting: c.waiting, late: c.late, policy: c.policy,
                                                  fourth: f.kind, fourthCount: f.count)
-            return TileModel(state: word.state, health: inboxHealth, retry: retryInbox, landing: word.landing)
+            // شكل «أ» (المالك ٢٠٢٦-١١-٣٠): «بانتظار قرارك» رقماً كبيراً ذهبياً فوق «الوارد» بدل الحبّة البيضاء
+            let big = c.waiting > 0 ? c.waiting : nil
+            return TileModel(state: big == nil ? word.state : nil, health: inboxHealth, retry: retryInbox,
+                             landing: word.landing, bigNumber: big)
         case .family:
             // v2: «5 قوائم للمراجعة» — قوائم «يحتاج مراجعتك» التي فيها أحد (رقم صفّها في «العائلة») أو «سليمة»؛ يفتح
             // «العائلة» حيث صفّ «يحتاج مراجعتك». قوائم الحسابات تنتظر قوائم الحسابات ما دام جلبها جارياً (لا عدد ناقص)

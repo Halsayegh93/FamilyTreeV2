@@ -303,6 +303,8 @@ struct AdminTreeEditRequestsView: View {
         // الرقم/الميلاد محجوب عن المراقب والمشرف — بلا «موافقة»، والسطر يقول لمن القرار
         let valueHidden = AdminRequestViewModel.approvalValueHidden(request)
         let showApprove = flow == nil && canApprove(action) && !valueHidden
+        // الإخفاء لا يُنفَّذ إلا من مربّعه في «الوارد» بتأكيده الثاني (الدفعة ٢، قرار ١) — «مراجعة الإخفاء» تحوّل إليه
+        let hideInInbox = request.decidedOnlyInBox
         let showReject = flow == nil && authVM.canRejectRequests
         // مقدّم الطلب هو العضو نفسه (مقارنة كمعرّفات) → اسمه في العنوان مرة واحدة فقط (طلب المالك ٢٠٢٦-١٠-٠٧)
         let targetId = payload?.targetMemberId.flatMap { UUID(uuidString: $0) } ?? request.memberId
@@ -389,10 +391,13 @@ struct AdminTreeEditRequestsView: View {
             // «افتح بالشجرة الكاملة» (طلب المالك ٢٠٢٦-١١-١٣) — المعاينة بملاحظتها و«موافقة» البطاقة نفسها
             if let place = treePlace(request, action: action) {
                 AnyView(TreePlaceSection(place: place, men: memberVM.allMembers,
-                                         primary: showApprove ? TreePlacePrimary(title: L10n.t("موافقة", "Approve"),
-                                                                                icon: "checkmark.circle.fill") {
-                                             Task { await adminRequestVM.approveTreeEditRequest(request: request) }
-                                         } : nil,
+                                         primary: showApprove ? (hideInInbox
+                                             ? TreePlacePrimary(title: L10n.t("مراجعة الإخفاء", "Review hiding"), icon: "eye.slash") {
+                                                 openInInbox(request)
+                                             }
+                                             : TreePlacePrimary(title: L10n.t("موافقة", "Approve"), icon: "checkmark.circle.fill") {
+                                                 Task { await adminRequestVM.approveTreeEditRequest(request: request) }
+                                             }) : nil,
                                          buttonOnly: true))
                     .padding(.top, DS.Spacing.xxs)
             }
@@ -408,7 +413,12 @@ struct AdminTreeEditRequestsView: View {
             if showApprove || showReject {
                 DSDecisionRow(items: {
                     var items: [DSDecisionItem] = []
-                    if showApprove {
+                    if showApprove && hideInInbox {
+                        items.append(DSDecisionItem(id: "approve", title: L10n.t("مراجعة الإخفاء", "Review hiding"),
+                                                    icon: "eye.slash", kind: .primary) {
+                            openInInbox(request)
+                        })
+                    } else if showApprove {
                         items.append(DSDecisionItem(id: "approve", title: L10n.t("موافقة", "Approve"),
                                                     icon: "checkmark.circle.fill", kind: .primary) {
                             Task { await adminRequestVM.approveTreeEditRequest(request: request) }
@@ -429,6 +439,13 @@ struct AdminTreeEditRequestsView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .dsRowBox()
+    }
+
+    /// «الوارد» على الطلب نفسه (`AdminAllRequestsView(focusId:)`) — مربّع الإخفاء بتأكيده الثاني
+    private func openInInbox(_ request: AdminRequest) {
+        NotificationCenter.default.post(name: .openAdminReviewForKind, object: nil,
+                                        userInfo: ["kind": NotificationKind.adminRequest.rawValue,
+                                                   "request_id": request.id.uuidString])
     }
 
     /// مكان طلب الشجرة (`TreePlace.treeEdit`)
@@ -454,6 +471,7 @@ struct AdminTreeEditRequestsView: View {
                 icon: action.iconName,
                 onExecute: {
                     approvalRequest = nil
+                    if request.decidedOnlyInBox { openInInbox(request); return }
                     Task {
                         await adminRequestVM.approveTreeEditRequest(request: request)
                         // «لحظة نجاح» (الدفعة ١٠)
@@ -480,6 +498,7 @@ struct AdminTreeEditRequestsView: View {
                                              primary: executes ? TreePlacePrimary(title: L10n.t("تنفيذ", "Carry out"),
                                                                                   icon: "checkmark.circle.fill") {
                                                  approvalRequest = nil
+                                                 if request.decidedOnlyInBox { openInInbox(request); return }
                                                  Task {
                                                      await adminRequestVM.approveTreeEditRequest(request: request)
                                                      AdminApprovalMoment.after(adminRequestVM, title: L10n.t("تم التنفيذ", "Carried out"))

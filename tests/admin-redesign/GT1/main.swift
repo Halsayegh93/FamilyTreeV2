@@ -15,10 +15,10 @@ check(L.columns, 3, "three per row")
 
 // MARK: «التطبيق والنظام» — الترتيب المعتمد
 check(L.appTiles(seesSms: true, seesDevices: true),
-      [.visible, .rules, .lists, .operations, .sms, .devices, .errors, .system], "owner: eight tiles in the approved order")
+      [.visible, .rules, .lists, .operations, .whatsNew, .sms, .devices, .errors, .system], "owner: nine tiles in the approved order (whatsNew 2026-11-30)")
 check(L.appTiles(seesSms: false, seesDevices: true).contains(.sms), false, "no team.sms → no sign-in messages tile")
 check(L.appTiles(seesSms: true, seesDevices: false).contains(.devices), false, "no team.devices → no devices tile")
-check(L.appTiles(seesSms: false, seesDevices: false).count, 6, "without both: six tiles")
+check(L.appTiles(seesSms: false, seesDevices: false).count, 7, "without both: seven tiles")
 check(AdminAppTile.allCases.filter(\.isGroupPage), [.visible, .rules, .lists, .operations, .system],
       "group pages (switches inside); sms/devices/errors open their existing page")
 

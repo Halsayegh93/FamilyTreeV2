@@ -128,6 +128,10 @@ struct AdminAppSystemTiles: View {
                 }
             }
             page = { [model] in AnyView(AdminAppGroupPage(tile: tile, model: model)) }
+        case .whatsNew:
+            fill = DS.Color.goldFill
+            status = L10n.t("نصّ ما بعد التحديث", "Text after an update")
+            page = { [canEdit] in AnyView(AdminUpdateWhatsNewView(canEdit: canEdit)) }
         case .sms:
             fill = DS.Hub.securityFill
             let suspicious = notificationVM.notifications
@@ -203,7 +207,7 @@ struct AdminAppGroupPage: View {
         case .lists:      return AnyView(AdminAppListsCard())
         case .operations: return AnyView(AdminAppStatusCard(model: model, canEdit: canEdit))
         case .system:     return AnyView(AdminAppSystemCard(model: model, canEdit: canEdit))
-        case .sms, .devices, .errors: return AnyView(EmptyView())
+        case .whatsNew, .sms, .devices, .errors: return AnyView(EmptyView())
         }
     }
 }

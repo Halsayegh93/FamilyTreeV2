@@ -338,28 +338,36 @@ struct AdminInboxHandledPage: View {
             let handler = AdminTrailText.handlerId(r, events: events).flatMap(lookup)?.firstName
             let about = Self.subject(r, lookup: lookup)
             let type = AdminTrailText.typeTitle(r)
-            // «نوع الطلب — المعني به» إلا حين يكون المعني هو مقدّم الطلب نفسه (اسمه في العنوان)
-            let ask = about.flatMap { $0 == requester?.fourPartName ? nil : "\(type) — \($0)" } ?? type
+            // نفس صفّ «الوارد» (rows-a-spec ٤): مربّع مجموعة النوع ← «نوع الطلب · المعني به» إلا حين يكون المعني هو
+            // مقدّم الطلب نفسه (اسمه في العنوان)، وكلمة النتيجة رمادية
+            let group = AdminInboxGroup.of(r)
+            let isHide = r.requestType == RequestType.treeEdit.rawValue && r.treeEditPayload?.displayAction == .delete
+            // أقارب الشجرة (ابن/بنت، زوجة، أم): نفس رمز «الوارد» ولونه وكلمته — مصدر واحد `AdminInboxKinLook`
+            let kin = AdminInboxKinLook.of(r, lookup: lookup)
             return AdminInboxRowModel(
                 name: requester?.fourPartName ?? about ?? L10n.t("عضو", "Member"),
                 avatarName: requester?.firstName ?? "؟",
                 avatarURL: requester?.avatarUrl,
                 avatarTint: requester?.roleColor ?? DS.Color.brand,
-                typeIcon: AdminTrailText.typeIcon(r),
-                typeFill: DS.Color.primaryFill,
+                typeIcon: kin?.icon ?? (isHide ? AdminInboxGroup.hideIcon : group.icon),
+                typeFill: kin?.fill ?? group.fill,
+                typeWord: kin?.word ?? type,
+                typeInk: kin?.ink ?? group.ink,
                 time: time,
-                ask: ask,
-                pills: [AdminInboxRowModel.Pill(title: decision.title, tone: Self.tone(decision))],
+                ask: about.flatMap { $0 == requester?.fourPartName ? nil : $0 } ?? "",
+                pills: [AdminInboxRowModel.Pill(title: decision.title, tone: .off)],
                 stateWord: L10n.t("بواسطة ", "By ") + (handler ?? AdminTrailText.notRecorded))
         case .deletion(let d):
             return AdminInboxRowModel(
                 name: PersonName.firstThree(d.displayFullName),
                 avatarName: d.displayFullName,
                 avatarURL: nil,
-                typeIcon: "person.badge.minus",
-                typeFill: DS.Color.errorFill,
+                typeIcon: AdminInboxGroup.hideIcon,
+                typeFill: AdminInboxGroup.report.fill,
+                typeWord: AdminDeletionText.title,
+                typeInk: AdminInboxGroup.report.ink,
                 time: time,
-                ask: AdminDeletionText.title,
+                ask: "",
                 pills: [AdminInboxRowModel.Pill(title: AdminDeletionText.chip, tone: .off)],
                 stateWord: AdminDeletionText.by(d))
         }
@@ -373,15 +381,6 @@ struct AdminInboxHandledPage: View {
         if p?.resolvedAction == .add, let name = p?.newMemberName, !name.isEmpty { return name }
         if let name = p?.targetMemberName, !name.isEmpty { return name }
         return r.member?.fourPartName ?? lookup(r.memberId)?.fourPartName
-    }
-
-    /// النتيجة بكلمتها ولونها (spec C.5): قُبل/نُفّذ نجاح · رُفض خطأ · رُدّ/عولج محايد
-    private static func tone(_ d: AdminTrailText.Decision) -> AdminPillTone {
-        switch d {
-        case .approved, .executed: return .ok
-        case .rejected:            return .error
-        case .replied, .other:     return .off
-        }
     }
 
     /// «8:40 ص» (اليوم في عنوان المجموعة)

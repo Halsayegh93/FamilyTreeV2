@@ -300,6 +300,17 @@ struct AdminAllRequestsView: View {
     // Join request states
     /// مربّعات الانضمام واستكمال التسجيل (R2): البيانات ← الربط ← التأكيد — مدخل الربط الوحيد
     @State private var joinBox: AdminJoinBoxSubject? = nil
+    /// الدفعة ٢ (batch2.png، ٢٠٢٦-١١-٣٠): مربّع حذف العضو · مربّع البلاغ · قائمة الموافقة الجماعية · الدمج · تعديل الاسم
+    @State private var deleteBox: AdminDeleteBoxSubject? = nil
+    @State private var reportBox: AdminReportBoxSubject? = nil
+    @State private var showBulkChildBox = false
+    @State private var batch2Merge: AdminMergeContext? = nil
+    @State private var batch2MergeRequest: AdminRequest? = nil
+    @State private var batch2NameEdit: FamilyMember? = nil
+    /// قرار يُرسل من مربّع الدفعة ٢ — لا إغلاق بالضغط خارجه حتى يصل الجواب
+    @State private var batch2Busy = false
+    /// بلاغات أُغلقت من مربّع البلاغ (المجموعة تُحسب من المعلّق فقط بعد إغلاق جزئي)
+    @State private var batch2ReportClosed: Set<UUID> = []
     /// «ربط» من «كل التفاصيل»: يفتح مربّع الانضمام على هذا المرشّح مختاراً ومعه «تأكيد الربط» (لا «تأكيد الدمج» القديم)
     @State private var joinConfirmPick: UUID? = nil
     /// مربّع «المطابقات المحتملة» لطلب انضمام (العيّنة ١٨)
@@ -329,6 +340,8 @@ struct AdminAllRequestsView: View {
     private enum Door: Equatable {
         case settings
         case policy(UUID?)
+        /// باب «طلبات الأقارب»: نفس الصفحة بطلبات الأقارب وحدها (إضافة قريبة · أبناء البنت · حذف من الشجرة)
+        case relatives
     }
 
     private enum FocusMissing { case handled, failed }
@@ -336,7 +349,7 @@ struct AdminAllRequestsView: View {
     // حارس المكدس (الدفعة ب ٢٠٢٦-١٠-٢٠): الجسم طبقات خلف `AnyView` — الصفحة، ثم تنبيهات العمليات الجماعية، ثم المربّعات
     // والتأكيدات — فلا يُحلّ نوع سلسلة المُعدِّلات كلها دفعة واحدة (كانت تفيض مكدساً بـ١٢٨ ك.ب)
     var body: some View {
-        AnyView(joinBoxLayer(AnyView(modalsLayer(AnyView(bulkAlertsLayer(AnyView(pageLayer)))))))
+        AnyView(batch2Layer(AnyView(joinBoxLayer(AnyView(modalsLayer(AnyView(bulkAlertsLayer(AnyView(pageLayer)))))))))
             .debugStackProbe("AdminAllRequestsView", limitKB: DebugStackLimit.page)
     }
 
@@ -511,7 +524,7 @@ struct AdminAllRequestsView: View {
             Text(bulkApproveResult ?? "")
         }
         .dsAlert(
-            AdminInboxText.bulkApproveQuestion(selectedIds.count - selectedJoinCount),
+            AdminInboxText.bulkApproveQuestion(selectedIds.count - selectedJoinCount - selectedBoxOnlyCount),
             isPresented: $showBulkApproveConfirm
         ) {
             Button(L10n.t("قبول", "Approve")) {
@@ -573,10 +586,11 @@ struct AdminAllRequestsView: View {
             Text(bulkSelectRejectResult ?? "")
         }
         // أخطاء الموافقة/الرفض ظاهرة (كانت تُسجَّل فقط): طلب عالجه غيرك، لا صلاحية، فشل التنفيذ
+        // — لا فوق مربّعات الدفعة ٢: خطؤها يظهر داخلها (قرار ٧)
         .dsAlert(
             L10n.t("تنبيه", "Notice"),
             isPresented: Binding(
-                get: { adminRequestVM.errorMessage != nil },
+                get: { adminRequestVM.errorMessage != nil && !batch2BoxOpen },
                 set: { if !$0 { adminRequestVM.errorMessage = nil } }
             )
         ) {
@@ -838,7 +852,7 @@ struct AdminAllRequestsView: View {
                     AdminInboxDoorRow(icon: "arrow.triangle.branch", tint: DS.Color.female,
                                       title: L10n.t(SignupOriginRules.Ar.inboxCompleteDoor, "Registration completion requests"),
                                       subtitle: DSNumber.grouped(typedLineageCount)) {
-                        open(.policy(nil))
+                        open(.relatives)
                     }
                 }
                 // «من خارج العائلة» تكشف باب «استكمال التسجيل» بنزول قصير (الشرائح تختار داخل حركتها)
@@ -1157,7 +1171,9 @@ struct AdminAllRequestsView: View {
             focusHandled = true
             focusMissing = nil
             if let item {
-                if case .join(let m) = item { openJoinBox(m) } else { presentBox(requestDetail(for: item)) }
+                // الإخفاء والبلاغ ← مربّعهما (من «قبول» الإشعار أو مربّعه أو بطاقة العضو)
+                if openBatch2Box(item) {
+                } else if case .join(let m) = item { openJoinBox(m) } else { presentBox(requestDetail(for: item)) }
             }
         case .policy:
             focusHandled = true
@@ -1311,7 +1327,7 @@ struct AdminAllRequestsView: View {
         pendingArchiveCount: Int = 0,
         scope: ReviewScope = .all,
         includePhotos: Bool = true,
-        includePolicy: Bool = true
+        includePolicy: Bool = false  // الخصوصية خارج «الوارد» وأرقامه (المالك ٢٠٢٦-١١-٣٠)
     ) -> Int {
         let members = memberVM.allMembers
         let pending = members.filter { $0.role == .pending }.count
@@ -1330,7 +1346,7 @@ struct AdminAllRequestsView: View {
             + adminRequestVM.deceasedRequests.count
             + adminRequestVM.childAddRequests.count
             + adminRequestVM.treeEditRequests.count
-            + (includePolicy ? adminRequestVM.policyRequestsCount : 0)
+            + (includePolicy ? adminRequestVM.policyRequestsCount : adminRequestVM.relativeRequestsCount)
         switch scope {
         case .all:     return content + tree + photos
         case .content: return content + photos
@@ -1449,6 +1465,10 @@ struct AdminAllRequestsView: View {
             return AnyView(AdminLazyPage {
                 AnyView(AdminPolicyRequestsPage(focusId: id).adminBackTitle(back).adminArea(.inbox))
             })
+        case .relatives?:
+            return AnyView(AdminLazyPage {
+                AnyView(AdminPolicyRequestsPage(relativesOnly: true).adminBackTitle(back).adminArea(.inbox))
+            })
         case .settings?:
             return AnyView(AdminLazyPage {
                 AnyView(AdminAppSettingsView(scope: .approvals).adminBackTitle(back).adminArea(.inbox))
@@ -1483,17 +1503,22 @@ struct AdminAllRequestsView: View {
             AnyView(notices(m))
             if let n = approveAllChildrenCount {
                 AnyView(DSButton(AdminInboxText.approveAllChildren(n), icon: "checkmark.circle", role: .cancel) {
-                    showBulkApproveChildrenConfirm = true
+                    // قائمة الطلبات أولاً (الدفعة ٢) — المكرّر المحتمل والناقص خارجها
+                    showBulkChildBox = true
                 }
                 .disabled(adminRequestVM.isLoading))
                 .adminPageRow(top: DS.Spacing.sm, bottom: 0)
             }
-            if adminRequestVM.policyRequestsCount > 0 && !isSelectMode && !isSearching {
+            // «طلبات الخصوصية» ليست في «الوارد» (المالك ٢٠٢٦-١١-٣٠ «الخصوصية مو طلبات»): الإخفاء تلقائي من السيرفر،
+            // والحذف والتصحيح يصل إشعارهما «إشعارات الإدارة» ويفتح `AdminPolicyRequestsPage` على الطلب (focusId).
+            // طلبات الأقارب (إضافة قريبة · أبناء البنت · حذف من الشجرة) طلبات حقيقية — بابها يبقى باسمها
+            if adminRequestVM.relativeRequestsCount > 0 && !isSelectMode && !isSearching {
                 AnyView(AdminRowsCard(dividerInset: AdminRowDivider.iconInset) {
-                    AdminInboxDoorRow(icon: "lock.shield.fill", tint: DS.Color.primary,
-                                      title: AdminPolicyRequestsPage.title,
-                                      subtitle: AdminInboxText.policyLine(adminRequestVM.policyRequestsCount)) {
-                        open(.policy(nil))
+                    AdminInboxDoorRow(icon: "person.2.fill", tint: DS.Color.primary,
+                                      title: L10n.t("طلبات الأقارب", "Relative requests"),
+                                      subtitle: L10n.t("\(adminRequestVM.relativeRequestsCount) بانتظار القرار",
+                                                       "\(adminRequestVM.relativeRequestsCount) awaiting a decision")) {
+                        open(.relatives)
                     }
                 })
                 .adminPageRow(top: DS.Spacing.sm, bottom: 0)
@@ -1660,6 +1685,8 @@ struct AdminAllRequestsView: View {
         let allowsApprove = !approvalValueHidden(e.item)
             && (e.flow.map { adminRequestVM.canExecuteApproval($0) && authVM.adminCanEdit(.inbox) } ?? canApprove(tab))
         let allowsReject = e.flow == nil && canReject(tab)
+        // الإخفاء والبلاغ: لا «موافقة ✓» — الزرّ يفتح مربّعهما (قرار ١)
+        let boxOnly = boxOnlyRequest(e.item)
         var list: [RowAction] = []
         if allowsApprove {
             let label: String
@@ -1667,13 +1694,21 @@ struct AdminAllRequestsView: View {
             switch e.item {
             case .join(let m): label = joinApproveLabel(m); icon = "link.badge.plus"
             case .child:       label = L10n.t("تأكيد", "Confirm"); icon = "checkmark"
-            default:           label = L10n.t("موافقة", "Approve"); icon = "checkmark"
+            default:
+                if let r = boxOnly {
+                    label = r.isFamilyHideRequest ? L10n.t("مراجعة الإخفاء", "Review hiding") : L10n.t("مراجعة البلاغ", "Review report")
+                    icon = r.isFamilyHideRequest ? "eye.slash" : "exclamationmark.bubble"
+                } else {
+                    label = L10n.t("موافقة", "Approve"); icon = "checkmark"
+                }
             }
             list.append(RowAction(kind: .approve, title: label, icon: icon) { approve(e) })
         }
         list.append(RowAction(kind: .details, title: L10n.t("التفاصيل", "Details"), icon: "ellipsis") { openDetail(e) })
         if allowsReject {
             list.append(RowAction(kind: .reject, title: L10n.t("رفض", "Reject"), icon: "xmark") {
+                // بلاغ الخبر/التعليق: الرفض يغلق كل بلاغات المحتوى من مربّعه — لا رفض بلاغ واحد بالسحب (قرار ٦)
+                if let r = boxOnly, !r.isFamilyHideRequest, openBatch2Box(e.item, force: true) { return }
                 swipeRejectReason = ""
                 swipeRejectDetail = requestDetail(for: e.item)
             })
@@ -1720,7 +1755,7 @@ struct AdminAllRequestsView: View {
             approve: action(.approve),
             approveLabel: list.first { $0.kind == .approve }?.title ?? L10n.t("موافقة", "Approve"),
             approveIcon: list.first { $0.kind == .approve }?.icon ?? "checkmark",
-            approveColor: DS.Color.successFill,
+            approveColor: boxOnlyRequest(e.item) != nil ? DS.Color.primaryFill : DS.Color.successFill,
             reject: action(.reject),
             delete: action(.delete)))
         .modifier(RequestRowMenu(actions: list.map { a in
@@ -1747,6 +1782,7 @@ struct AdminAllRequestsView: View {
     }
 
     private func openDetail(_ e: Entry) {
+        if openBatch2Box(e.item) { return }
         // طلب الانضمام ← مربّعاته الصغيرة (البيانات ← الربط ← التأكيد)؛ «كل التفاصيل» فيها يفتح المربّع الطويل
         if case .join(let m) = e.item {
             openJoinBox(m)
@@ -1804,12 +1840,281 @@ struct AdminAllRequestsView: View {
             .environmentObject(adminRequestVM))
     }
 
+    // MARK: - الدفعة ٢: الحذف · البلاغ · الموافقة الجماعية (batch2.png، موافقة المالك ٢٠٢٦-١١-٣٠)
+
+    /// الطلب الذي لا يُقرَّر إلا من مربّعه (`AdminRequest.decidedOnlyInBox`: الإخفاء وبلاغ الخبر/التعليق) — المصدر الواحد
+    /// لفتح المربّع وزرّ الصفّ والتحديد الجماعي
+    private func boxOnlyRequest(_ item: AllItem) -> AdminRequest? {
+        switch item {
+        case .treeEdit(let r, _), .report(let r): return r.decidedOnlyInBox ? r : nil
+        default: return nil
+        }
+    }
+
+    /// يفتح مربّع الدفعة ٢ (إخفاء عضو من شجرة العائلة، بلاغ على تعليق/خبر) — false = ليس منها، فالمربّع المعتاد.
+    /// - force: كل مدخل يقرّر (السحب، رفض البلاغ بالسحب، «موافقة/تنفيذ» المربّع القديم والمسار) يفتحه دائماً؛ الضغط على
+    ///   الصفّ مع «مسار الموافقات» يبقي المربّع المعتاد لخطوات المسار (التوصية والاعتماد لا تُخفي ولا تحذف شيئاً)
+    @discardableResult
+    private func openBatch2Box(_ item: AllItem, force: Bool = false) -> Bool {
+        guard let r = boxOnlyRequest(item) else { return false }
+        guard force || !adminRequestVM.approvalsWorkflowOn else { return false }
+        batch2Busy = false
+        if r.isFamilyHideRequest {
+            // الهدف من الحمولة وحدها — لا رجوع لـ member_id (السيرفر يعيده لمقدّم الطلب بعد الحذف/الدمج، قرار ٣)
+            let target = r.treeEditPayload?.targetMemberId.flatMap(UUID.init(uuidString:))
+            deleteBox = AdminDeleteBoxSubject(request: r, targetId: target)
+        } else {
+            reportBox = AdminReportBoxSubject(request: r, isComment: r.isCommentReport)
+        }
+        return true
+    }
+
+    /// قرار إخفاء/بلاغ من المربّع القديم أو المسار ← يُغلق ثم يفتح مربّع الدفعة ٢ بعد نزوله (لا قرار مباشر)
+    private func handOffToBatch2(_ detail: RequestDetail) -> Bool {
+        let item: AllItem
+        switch detail {
+        case .treeEdit(let r, let action): item = .treeEdit(r, action)
+        case .report(let r): item = .report(r)
+        default: return false
+        }
+        guard boxOnlyRequest(item) != nil else { return false }
+        selectedDetail = nil
+        reviewDetail = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + AdminRequestBoxMetrics.sheetHandoff) {
+            openBatch2Box(item, force: true)
+        }
+        return true
+    }
+
+    /// مربّع من الدفعة ٢ ظاهر — تنبيه الصفحة لا يظهر فوقه (الخطأ داخله)
+    private var batch2BoxOpen: Bool { deleteBox != nil || reportBox != nil || showBulkChildBox }
+
+    /// خطأ القرار يظهر داخل مربّع الدفعة ٢ وحده: يُقرأ من نموذج العرض ثم يُمسح (لا تنبيه ثانٍ فوقه، قرار ٧)
+    private func takeBatch2Error(_ fallback: String) -> String {
+        let message = adminRequestVM.errorMessage
+        adminRequestVM.errorMessage = nil
+        return message ?? fallback
+    }
+
+    private func batch2Layer(_ content: AnyView) -> some View {
+        content
+            // لا إغلاق بالضغط خارجه وقرار يُرسل (قرار ٩)
+            .dsCenterBox(item: $deleteBox, onBackgroundTap: { if !batch2Busy { deleteBox = nil } }) { s in
+                AnyView(deleteBoxView(s))
+            }
+            .dsCenterBox(item: $reportBox, onBackgroundTap: { if !batch2Busy { reportBox = nil } }) { s in
+                AnyView(reportBoxView(s))
+            }
+            .dsCenterBox(isPresented: $showBulkChildBox, onBackgroundTap: { if !batch2Busy { showBulkChildBox = false } }) {
+                AnyView(bulkChildBoxView)
+            }
+            .dsCenterBox(item: $batch2Merge) { c in
+                AnyView(AdminMergeBox(context: c, onMerged: {
+                    await memberVM.fetchAllMembers(force: true)
+                    // الدمج أزال المكرّر — يُغلق طلب الحذف بالقبول (لا شيء يبقى ليُحذف)
+                    if let r = batch2MergeRequest {
+                        await adminRequestVM.approveTreeEditRequest(request: r)
+                        _ = await adminRequestVM.awaitDecision(r.id)
+                    }
+                    batch2MergeRequest = nil
+                    recalculateCounts()
+                }, onClose: { batch2Merge = nil }))
+            }
+            .sheet(item: $batch2NameEdit) { m in
+                EditNameSheet(member: m, memberVM: memberVM)
+            }
+    }
+
+    private func requesterName(_ r: AdminRequest) -> String {
+        (memberVM.member(byId: r.requesterId) ?? (r.requesterId == r.memberId ? r.member : nil))?.chainThreeName ?? "—"
+    }
+
+    /// «اليوم 9:40 ص» · «أمس 8:15 م» · «28/11/2026 · 9:40 ص»
+    private func boxWhen(_ r: AdminRequest) -> String? {
+        InboxArabic.when(Self.requestDate(r.createdAt))
+    }
+
+    private func deleteBoxView(_ s: AdminDeleteBoxSubject) -> some View {
+        let r = s.request
+        return AdminDeleteRequestBox(
+            subject: s,
+            requesterName: requesterName(r),
+            requestWhen: boxWhen(r),
+            canDecide: canApprove(.treeDelete),
+            canHideLoggedIn: authVM.isAdmin,
+            onReject: canReject(.treeDelete) ? { reason in
+                if DebugAdminProbe.dryRun("inbox reject hide \(r.id)") { deleteBox = nil; return nil }
+                adminRequestVM.errorMessage = nil
+                await adminRequestVM.rejectTreeEditRequest(request: r, reason: reason)
+                guard await adminRequestVM.awaitDecision(r.id) else {
+                    return takeBatch2Error(L10n.t("تعذّر الرفض. حاول مرة أخرى.", "Couldn't reject. Try again."))
+                }
+                adminRequestVM.errorMessage = nil
+                deleteBox = nil
+                recalculateCounts()
+                return nil
+            } : nil,
+            onDelete: {
+                if DebugAdminProbe.dryRun("inbox hide member \(r.id)") { return nil }
+                adminRequestVM.errorMessage = nil
+                await adminRequestVM.approveTreeEditRequest(request: r)
+                // طلبك أنت: «طلبك يوافق عليه مسؤول آخر.» (الحارس المحلي/السيرفر) لا «تعذّر الإخفاء»
+                guard await adminRequestVM.awaitDecision(r.id) else {
+                    return takeBatch2Error(L10n.t("تعذّر الإخفاء. حاول مرة أخرى.", "Couldn't hide. Try again."))
+                }
+                adminRequestVM.errorMessage = nil
+                deleteBox = nil
+                recalculateCounts()
+                AdminApprovalMoment.after(adminRequestVM, title: L10n.t("تم الإخفاء", "Hidden"))
+                return nil
+            },
+            onMerge: { keep, remove in
+                deleteBox = nil
+                batch2MergeRequest = r
+                let person = { (m: FamilyMember) in
+                    AdminMergePerson(id: m.id, name: m.fullName,
+                                     facts: m.birthDate.map { L10n.t("مواليد \($0.prefix(4))", "Born \($0.prefix(4))") } ?? "")
+                }
+                let plan = AdminMergeRules.Plan(keepOptions: [keep.id], pairs: [keep.id: [remove.id]], preselected: keep.id)
+                DispatchQueue.main.asyncAfter(deadline: .now() + DSMotion.boxHandoff) {
+                    batch2Merge = AdminMergeContext(people: [person(keep), person(remove)], plan: plan,
+                                                    signature: "req-\(r.id)")
+                }
+            },
+            onEditName: { m in
+                deleteBox = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + DSMotion.boxHandoff) { batch2NameEdit = m }
+            },
+            onBusy: { batch2Busy = $0 },
+            onClose: { deleteBox = nil; batch2Busy = false })
+            .environmentObject(memberVM)
+    }
+
+    /// كل البلاغات المعلّقة على المحتوى نفسه (`new_value`، بلا حساسية للحروف) — الحالي أولاً ما دام معلّقاً،
+    /// وما أُغلق من المربّع (إغلاق جزئي) خارجها
+    private func reportGroup(_ r: AdminRequest) -> [AdminRequest] {
+        let head = batch2ReportClosed.contains(r.id) ? [] : [r]
+        guard let key = r.newValue?.lowercased(), !key.isEmpty else { return head }
+        let others = adminRequestVM.newsReportRequests.filter {
+            $0.id != r.id && !batch2ReportClosed.contains($0.id)
+                && $0.newValue?.lowercased() == key && $0.requestType == r.requestType
+        }
+        return head + others
+    }
+
+    private func reportBoxView(_ s: AdminReportBoxSubject) -> some View {
+        let r = s.request
+        let group = reportGroup(r)
+        return AdminReportBox(
+            subject: s,
+            reporterName: r.member?.chainThreeName ?? requesterName(r),
+            requestWhen: boxWhen(r),
+            otherReports: max(group.count - 1, 0),
+            canDecide: canApprove(.reports),
+            threeName: { memberVM.member(byId: $0)?.chainThreeName },
+            onDecide: { deleteContent in
+                let current = reportGroup(r)
+                if DebugAdminProbe.dryRun("inbox report \(deleteContent ? "delete" : "dismiss") \(current.count)") { return nil }
+                adminRequestVM.errorMessage = nil
+                // السيرفر يغلق بلاغاً واحداً لكل نداء — فيُقرَّر كل بلاغ معلّق على المحتوى نفسه بالقرار نفسه
+                var closed = 0
+                var lastError: String? = nil
+                for req in current {
+                    if deleteContent {
+                        await adminRequestVM.approveNewsReport(request: req)
+                    } else {
+                        await adminRequestVM.rejectNewsReport(request: req)
+                    }
+                    if await adminRequestVM.awaitDecision(req.id) {
+                        closed += 1
+                        batch2ReportClosed.insert(req.id)
+                    } else if let message = adminRequestVM.errorMessage {
+                        lastError = message
+                    }
+                    adminRequestVM.errorMessage = nil
+                }
+                if closed == 0 {
+                    return lastError ?? L10n.t("تعذّر تنفيذ القرار. حاول مرة أخرى.", "Couldn't complete. Try again.")
+                }
+                recalculateCounts()
+                // إغلاق جزئي: المربّع يبقى مفتوحاً على ما بقي معلّقاً (قرار ٦)
+                if closed < current.count {
+                    return L10n.t("أُغلق \(closed) من \(current.count) — الباقي بقي معلّقاً",
+                                  "Closed \(closed) of \(current.count) — the rest stay pending")
+                }
+                reportBox = nil
+                AdminApprovalMoment.after(adminRequestVM, title: deleteContent ? L10n.t("تم الحذف", "Deleted") : L10n.t("رُفض البلاغ", "Report dismissed"))
+                return nil
+            },
+            onOpenNews: { id in
+                reportBox = nil
+                NotificationCenter.default.post(name: .openNewsPost, object: nil, userInfo: ["id": id])
+            },
+            onBusy: { batch2Busy = $0 },
+            onClose: { reportBox = nil; batch2Busy = false })
+    }
+
+    /// صفوف قائمة «إضافة ابن»: الاسم · تحت الأب · الجنس (إن حُمّل الابن)، والمكرّر المحتمل (اسم أول مثله تحت الأب نفسه)
+    /// أو الناقص مستبعد
+    private var bulkChildRows: [AdminBulkChildRow] {
+        var seen: [String: Int] = [:]
+        return adminRequestVM.childAddRequests.map { r in
+            let childId = r.newValue.flatMap(UUID.init(uuidString:))
+            let child = childId.flatMap { memberVM.member(byId: $0) }
+            let father = r.member ?? memberVM.member(byId: r.memberId)
+            let first = (child?.nameUnits.first ?? child?.firstName ?? "").trimmingCharacters(in: .whitespaces)
+            // الجنس لا يُكتب إن لم يُحمَّل الابن (لا «ذكر» افتراضياً)
+            let gender = child.map { $0.isFemale ? L10n.t("أنثى", "Female") : L10n.t("ذكر", "Male") }
+            var flag: String? = nil
+            if first.count < 2 || father == nil {
+                flag = L10n.t("اسم ناقص — راجعه وحده", "Incomplete name — review it alone")
+            } else if let f = father {
+                let key = NameMatcher.linkKey(first)
+                // ابن ثابت فقط: لا المعلّق (طلب «إضافة ابن» آخر) ولا المخفي — مثل الأندرويد
+                let dup = memberVM.allMembers.first {
+                    $0.fatherId == f.id && $0.id != childId && $0.role != .pending && $0.status != .pending
+                        && !$0.isHiddenFromTree
+                        && NameMatcher.linkKey($0.nameUnits.first ?? $0.firstName) == key
+                }
+                let batchKey = "\(f.id)|\(key)"
+                seen[batchKey, default: 0] += 1
+                if let dup {
+                    flag = L10n.t("قد يكون مكرّراً — له ابن باسم «\(dup.nameUnits.first ?? dup.firstName)»",
+                                  "May be a duplicate — he has a son named «\(dup.nameUnits.first ?? dup.firstName)»")
+                } else if seen[batchKey, default: 0] > 1 {
+                    flag = L10n.t("قد يكون مكرّراً — طلب آخر بالاسم نفسه", "May be a duplicate — another request has this name")
+                }
+            }
+            return AdminBulkChildRow(id: r.id, name: first, father: father?.chainThreeName ?? "—", gender: gender, flag: flag)
+        }
+    }
+
+    private var bulkChildBoxView: some View {
+        AdminBulkChildBox(rows: bulkChildRows, onApprove: { ids in
+            let total = ids.count
+            let count: Int
+            if DebugAdminProbe.dryRun("inbox approve selected child additions (\(total))") {
+                count = total
+            } else {
+                count = await adminRequestVM.bulkApproveChildAddRequests(ids: ids)
+            }
+            showBulkChildBox = false
+            batch2Busy = false
+            if count > 0 { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+            recalculateCounts()
+            bulkApproveResult = bulkResultText(done: count, total: total, approving: true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + DSMotion.boxHandoff) { showBulkApproveResult = true }
+        }, onBusy: { batch2Busy = $0 }, onClose: { showBulkChildBox = false; batch2Busy = false })
+    }
+
     /// الموافقة من الصفّ — نفس نداءات نماذج العرض، و«لحظة النجاح» (إلا «ربط» الانضمام: يفتح تأكيد الدمج أو المنتقي)
     private func approve(_ e: Entry) {
         if case .join(let member) = e.item {
             joinApprove(member)
             return
         }
+        // الإخفاء والبلاغ لا يُنفّذان من السحب أبداً — مربّعهما بالتأكيد الثاني، ولو كان «مسار الموافقات» شغّالاً (قرار ١)
+        if openBatch2Box(e.item, force: true) { return }
         let tab = allItemTab(e.item)
         let title = e.flow != nil ? L10n.t("تم التنفيذ", "Carried out")
             : tab == .children ? L10n.t("تم التأكيد", "Confirmed") : L10n.t("تمت الموافقة", "Approved")
@@ -1925,10 +2230,12 @@ struct AdminAllRequestsView: View {
             avatarURL: person.member?.avatarUrl,
             avatarTint: person.member?.roleColor ?? DS.Color.brand,
             typeIcon: look.icon,
-            typeFill: look.fill,
+            typeFill: look.fill ?? look.group.fill,
+            typeWord: look.word,
+            typeInk: look.ink ?? look.group.ink,
             time: AdminInboxClock.text(e.date),
             ask: rowAsk(e.item),
-            askTint: rowAskTint(e.item),
+            checkPhone: rowCheckPhone(e.item),
             pills: pills,
             joinOutside: { if case .join(let m) = e.item { return outsideJoins.contains(m.id) } else { return nil } }(),
             stateWord: word,
@@ -1956,41 +2263,62 @@ struct AdminAllRequestsView: View {
         }
     }
 
-    /// رمز النوع على ركن الصورة وتعبئته (عائلة الكحلي والذهبي بمعنى النوع)
-    private func rowLook(_ item: AllItem) -> (icon: String, fill: Color) {
+    /// مجموعة الطلب (لون المربّع وكلمة النوع — rows-a-spec ٣) ورمزه وكلمة نوعه القصيرة
+    /// `fill`/`ink` = لون المربّع والكلمة حين يخالفان المجموعة: أقارب الشجرة حسب الجنس (`AdminInboxKinLook` — نفس «المنجزة»)
+    private func rowLook(_ item: AllItem) -> (group: AdminInboxGroup, icon: String, word: String, fill: Color?, ink: Color?) {
+        func look(_ g: AdminInboxGroup, _ word: String) -> (group: AdminInboxGroup, icon: String, word: String, fill: Color?, ink: Color?) {
+            (g, g.icon, word, nil, nil)
+        }
+        func kin(_ k: AdminInboxKinLook) -> (group: AdminInboxGroup, icon: String, word: String, fill: Color?, ink: Color?) {
+            (.tree, k.icon, k.word, k.fill, k.ink)
+        }
         switch item {
-        case .join(let m):   return ("person.fill", m.isFemale ? DS.Color.femaleFill : DS.Color.primaryFill)
-        case .news:          return ("newspaper.fill", DS.Color.goldFill)
-        case .report:        return ("flag.fill", DS.Color.errorFill)
-        case .phone:         return ("phone.fill", DS.Color.seaFill)
-        case .nameChange:    return ("character.cursor.ibeam", DS.Color.palmFill)
-        case .diwaniya:      return ("tent.fill", DS.Color.palmFill)
-        case .deceased:      return ("leaf.fill", DS.Color.deceasedFill)
-        case .child:         return ("person.badge.plus", DS.Color.palmFill)
-        case .photo:         return ("photo.fill", DS.Color.saduFill)
-        case .project:       return ("briefcase.fill", DS.Color.goldFill)
-        case .archive:       return ("archivebox.fill", DS.Color.saduFill)
+        case .join:       return look(.join, L10n.t("انضمام", "Join"))
+        case .news:       return look(.content, L10n.t("خبر للنشر", "Post to publish"))
+        case .report(let r):
+            return look(.report, r.isCommentReport ? L10n.t("بلاغ على تعليق", "Comment report")
+                                                   : L10n.t("بلاغ على خبر", "Post report"))
+        case .phone:      return look(.phone, L10n.t("تغيير الرقم", "Number change"))
+        case .nameChange(let r):
+            return look(.tree, r.requestType == RequestType.familyChange.rawValue
+                        ? L10n.t("تغيير العائلة", "Family change") : L10n.t("تغيير الاسم", "Name change"))
+        case .diwaniya:   return look(.content, L10n.t("ديوانية", "Diwaniya"))
+        case .deceased:   return look(.death, L10n.t("وفاة", "Death"))
+        case .child(let r):
+            if let k = AdminInboxKinLook.of(r, lookup: { memberVM.member(byId: $0) }) { return kin(k) }
+            return look(.tree, L10n.t("إضافة ابن", "Add son"))
+        case .photo:      return look(.photos, L10n.t("صورة مقترحة", "Suggested photo"))
+        case .project:    return look(.content, L10n.t("مشروع", "Project"))
+        case .archive:    return look(.photos, L10n.t("المكتبة", "Library"))
         case .treeEdit(let r, let action):
-            let shown = r.treeEditPayload?.displayAction ?? action
+            let payload = r.treeEditPayload
+            let shown = payload?.displayAction ?? action
+            let group = AdminInboxGroup.of(shown)
+            // طلب شجرة النساء: ربط زوجة / أم — رمزهما ولونهما (اختيار المالك ٢٠٢٦-١١-٣٠)
+            if let k = AdminInboxKinLook.of(r, lookup: { memberVM.member(byId: $0) }) { return kin(k) }
+            if let reason = Self.profileReasonTitle(payload?.reason) { return look(group, reason) }
             switch shown {
-            case .editPhone:              return (shown.iconName, DS.Color.seaFill)
-            case .deceased, .addDeathDate: return (shown.iconName, DS.Color.deceasedFill)
-            case .addPhoto:               return (shown.iconName, DS.Color.saduFill)
-            case .delete:                 return (shown.iconName, DS.Color.errorFill)
-            case .other:                  return (shown.iconName, DS.Color.goldFill)
-            default:                      return (shown.iconName, DS.Color.palmFill)
+            case .add:          return look(group, L10n.t("إضافة عضو", "Add member"))
+            case .editName:     return look(group, L10n.t("تغيير الاسم", "Name change"))
+            case .editBirth:    return look(group, L10n.t("تعديل الميلاد", "Birth date"))
+            case .editPhone:    return look(group, L10n.t("تعديل الرقم", "Number edit"))
+            case .deceased:     return look(group, L10n.t("وفاة", "Death"))
+            case .addDeathDate: return look(group, L10n.t("تاريخ الوفاة", "Death date"))
+            case .addPhoto:     return look(group, L10n.t("إضافة صورة", "Add photo"))
+            case .delete:       return (group, AdminInboxGroup.hideIcon, L10n.t("إخفاء عضو", "Hide member"), nil, nil)
+            case .other:        return look(group, L10n.t("طلب آخر", "Other request"))
             }
         }
     }
 
-    /// تطابق رقم غير مؤكّد (الاسم أو الميلاد مختلف، أو لم يعد في الشجرة) — سطر الطلب كهرماني
-    private func rowAskTint(_ item: AllItem) -> Color? {
-        guard case .join(let m) = item, !m.isFemale, !outsideJoins.contains(m.id) else { return nil }
+    /// تطابق رقم غير مؤكّد (الاسم أو الميلاد مختلف، أو لم يعد في الشجرة) — حبّة «تحقّق من الرقم» الكهرمانية
+    private func rowCheckPhone(_ item: AllItem) -> Bool {
+        guard case .join(let m) = item, !m.isFemale, !outsideJoins.contains(m.id) else { return false }
         let phones = joinPhoneMatches(for: m)
-        return !phones.isEmpty && !phones.contains(where: \.confident) ? DS.Color.warning : nil
+        return !phones.isEmpty && !phones.contains(where: \.confident)
     }
 
-    /// ما يطلبه بجملة قصيرة: «يطلب إضافة ابن: محمد» · «يبلّغ عن وفاة: جاسم محمد عبدالله»
+    /// التفاصيل القصيرة بعد كلمة النوع: «سالم» · «العائلة: العتيبي» · «يوسف ناصر المحمدعلي» (rows-a-spec ٢)
     private func rowAsk(_ item: AllItem) -> String {
         func short(_ m: FamilyMember?) -> String { m?.chainThreeName ?? L10n.t("عضو", "a member") }
         func snippet(_ text: String?) -> String? {
@@ -1999,90 +2327,94 @@ struct AdminAllRequestsView: View {
             guard !line.isEmpty else { return nil }
             return line.count > 60 ? String(line.prefix(60)) + "…" : line
         }
+        func trimmed(_ text: String?) -> String { (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
         switch item {
         case .join(let m):
-            let base = L10n.t("طلب انضمام", "Join request")
-            // الأصل شارة في سطر الحالة (`joinOutside`) — لا يُكرَّر هنا
+            // الأصل شريحة في سطر الحالة (`joinOutside`) — لا يُكرَّر هنا
             if outsideJoins.contains(m.id) {
-                let family = (m.familyName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                return family.isEmpty ? base : base + " · " + L10n.t("العائلة: \(family)", "Family: \(family)")
+                let family = trimmed(m.familyName)
+                return family.isEmpty ? "" : L10n.t("العائلة: \(family)", "Family: \(family)")
             }
-            if m.isFemale { return base + L10n.t(" · أنثى · تُربط بشجرة النساء", " · Female · goes in the women's tree") }
+            if m.isFemale { return L10n.t("تُربط بشجرة النساء", "Goes in the women's tree") }
             // تطابق الرقم قبل الاسم (خطة إصلاح «الوارد» ٢٠٢٦-١١-٢٩ البند ١) — لا «اسم جديد» ورقمه في الشجرة
             let phones = joinPhoneMatches(for: m)
-            if let t = phones.first(where: \.transferred) {
-                return base + " · " + JoinPhoneMatcher.transferredLine(t.shortName)
-            }
-            if !phones.isEmpty { return base + " · " + JoinPhoneMatcher.rowLine }
-            return base + (joinTiers(for: m).suggested != nil
-                           ? L10n.t(" · له تطابق في الشجرة", " · matches the tree")
-                           : L10n.t(" · اسم جديد", " · new name"))
+            if let t = phones.first(where: \.transferred) { return JoinPhoneMatcher.transferredLine(t.shortName) }
+            if !phones.isEmpty { return JoinPhoneMatcher.rowLine }
+            return joinTiers(for: m).suggested != nil ? L10n.t("له تطابق في الشجرة", "Matches the tree")
+                                                      : L10n.t("اسم جديد", "New name")
         case .news(let p):
-            return snippet(p.content).map { L10n.t("خبر للنشر: \($0)", "Post to publish: \($0)") }
-                ?? L10n.t("خبر للنشر", "Post to publish")
+            return snippet(p.content) ?? ""
         case .report(let r):
-            return snippet(r.details).map { L10n.t("بلاغ عن منشور: \($0)", "Post report: \($0)") }
-                ?? L10n.t("بلاغ عن منشور لـ \(short(r.member))", "Report on \(short(r.member))'s post")
+            if r.isCommentReport {
+                // «[تعليق] <الكاتب> — السبب: …» — السبب إن وُجد، وإلا «كتبه <الاسم>»
+                let d = r.details ?? ""
+                let reason = ["— السبب:", "— Reason:"].lazy.compactMap { d.range(of: $0) }.first
+                    .flatMap { snippet(String(d[$0.upperBound...])) }
+                if let reason { return reason }
+                return r.commentReportAuthor.flatMap(snippet).map { L10n.t("كتبه \($0)", "by \($0)") } ?? ""
+            }
+            return snippet(r.details) ?? short(r.member)
         case .phone(let r):
             let selfRequest = r.requesterId == nil || r.requesterId == r.memberId
             if selfRequest {
-                return r.member?.isFemale == true ? L10n.t("تطلب تغيير رقمها", "Asks to change her number")
-                                                  : L10n.t("يطلب تغيير رقمه", "Asks to change his number")
+                return r.member?.isFemale == true ? L10n.t("لنفسها", "Her own") : L10n.t("لنفسه", "His own")
             }
-            return L10n.t("يطلب تغيير رقم \(short(r.member))", "Asks to change \(short(r.member))'s number")
+            return short(r.member)
         case .nameChange(let r):
-            let isFamily = r.requestType == RequestType.familyChange.rawValue
-            let value = (r.newValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let what = isFamily ? L10n.t("تغيير العائلة", "Family change") : L10n.t("تغيير الاسم", "Name change")
-            let whom = r.requesterId == r.memberId ? "" : L10n.t(" لـ \(short(r.member))", " for \(short(r.member))")
-            return value.isEmpty ? what + whom : what + whom + L10n.t(" إلى: \(value)", " to: \(value)")
+            let value = trimmed(r.newValue)
+            let forOther = r.requesterId != r.memberId
+            if value.isEmpty { return short(r.member) }
+            return forOther ? L10n.t("\(value) لـ \(short(r.member))", "\(value) for \(short(r.member))") : value
         case .diwaniya(let d):
-            return L10n.t("ديوانية جديدة: \(d.title)", "New diwaniya: \(d.title)")
+            return d.title
         case .deceased(let r):
-            return L10n.t("يبلّغ عن وفاة: \(short(r.member))", "Reports a death: \(short(r.member))")
+            return short(r.member)
         case .child(let r):
             let child = r.newValue.flatMap(UUID.init(uuidString:)).flatMap { memberVM.member(byId: $0)?.firstName }
             let forOther = r.requesterId != r.memberId
-            let head = forOther ? L10n.t("يطلب إضافة ابن لـ \(short(r.member))", "Adds a son to \(short(r.member))")
-                                : L10n.t("يطلب إضافة ابن", "Adds a son")
-            return child.map { "\(head): \($0)" } ?? head
+            let whom = forOther ? L10n.t("لـ \(short(r.member))", "for \(short(r.member))") : nil
+            return [child, whom].compactMap { $0 }.joined(separator: " ")
         case .photo(let r):
-            return L10n.t("يقترح صورة لـ \(short(r.member))", "Suggests a photo for \(short(r.member))")
+            return short(r.member)
         case .project(let p):
-            return L10n.t("مشروع جديد: \(p.title)", "New project: \(p.title)")
+            return p.title
         case .archive(let a):
-            return L10n.t("\(a.fileKindName) للمكتبة: \(a.title)", "\(a.fileKindName) for the library: \(a.title)")
+            return a.title
         case .treeEdit(let r, let action):
             let payload = r.treeEditPayload
             let shown = payload?.displayAction ?? action
-            let label = Self.profileReasonTitle(payload?.reason) ?? L10n.t(shown.arabicLabel, shown.englishLabel)
-            let subject = Self.womenSubjectName(payload) ?? r.member?.chainThreeName ?? payload?.targetMemberName
-            let diff = action == .editName
-                ? Self.nameDiff(old: r.member?.displayFullName ?? payload?.targetMemberName, new: payload?.newName) : nil
-            let change = diff.map { "\($0.old) ← \($0.new)" } ?? treeEditNewValue(payload: payload, action: action)
-            var text = label
-            if let subject, !subject.isEmpty, action != .add { text += ": \(subject)" }
-            if let change, !change.isEmpty { text += action == .add ? ": \(change)" : " · \(change)" }
-            return text
+            let subject = Self.womenSubjectName(payload) ?? r.member?.chainThreeName ?? payload?.targetMemberName ?? ""
+            switch shown {
+            case .add:
+                return treeEditNewValue(payload: payload, action: .add) ?? subject
+            case .editName:
+                let new = trimmed(payload?.newName)
+                return new.isEmpty ? subject : new
+            case .other:
+                return snippet(payload?.notes) ?? subject
+            default:
+                return subject
+            }
         }
     }
 
-    /// سطر الحالة: «عاجل»/«متأخر» حبّتان، ثم «بانتظار قرارك» (ذهبي) أو أين الطلب في المسار (رمادي) أو «للاطلاع»
+    /// سطر الحالة: «عاجل»/«متأخر» حبّتان ممتلئتان، ثم أين الطلب في المسار (رمادي) أو «للاطلاع» — لا «بانتظار قرارك»
+    /// في الصفوف (الرأس فيه، rows-a-spec ٢)
     private func rowState(_ e: Entry) -> ([AdminInboxRowModel.Pill], String?, AdminInboxRowModel.StateTone) {
         var pills: [AdminInboxRowModel.Pill] = []
         if let flow = e.flow {
-            if flow.isUrgent { pills.append(.init(title: L10n.t("عاجل", "Urgent"), tone: .error)) }
+            if flow.isUrgent { pills.append(.init(title: L10n.t("عاجل", "Urgent"), tone: .error, solid: true)) }
             if flow.isEscalated {
-                pills.append(.init(title: L10n.t("تصعّد", "Escalated"), tone: .error))
+                pills.append(.init(title: L10n.t("تصعّد", "Escalated"), tone: .error, solid: true))
             } else if flow.isLate {
-                pills.append(.init(title: L10n.t("متأخر", "Late"), tone: .warn))
+                pills.append(.init(title: L10n.t("متأخر", "Late"), tone: .warn, solid: true))
             }
-            if e.fact.waiting { return (pills, L10n.t("بانتظار قرارك", "Awaiting you"), .mine) }
+            if e.fact.waiting { return (pills, nil, .neutral) }
             let word = adminRequestVM.approvalHolderLabel(flow) ?? Self.stageWord(flow.stage)
             return (pills, word, .neutral)
         }
         let tab = allItemTab(e.item)
-        if canApprove(tab) || canReject(tab) { return (pills, L10n.t("بانتظار قرارك", "Awaiting you"), .mine) }
+        if canApprove(tab) || canReject(tab) { return (pills, nil, .neutral) }
         return (pills, L10n.t("للاطلاع", "View only"), .neutral)
     }
 
@@ -2132,8 +2464,8 @@ struct AdminAllRequestsView: View {
             },
             onApprove: { showBulkApproveConfirm = true },
             onReject: { showBulkRejectConfirm = true },
-            approveCount: selectedIds.count - selectedJoinCount,
-            note: selectedJoinCount > 0 ? Self.joinsOneByOne : nil)
+            approveCount: selectedIds.count - selectedJoinCount - selectedBoxOnlyCount,
+            note: Self.oneByOneNote(joins: selectedJoinCount > 0, boxes: selectedBoxOnlyCount > 0))
     }
 
     /// طلبات الانضمام لا تُقبل جماعياً (المنتقد ٢٠٢٦-١١-٢٩): كل قواعد الربط وتطابق الرقم في مربّعها وحده
@@ -2142,6 +2474,29 @@ struct AdminAllRequestsView: View {
     private var selectedJoinCount: Int {
         let joins = Set(pendingMembers.map(\.id))
         return selectedIds.filter(joins.contains).count
+    }
+
+    /// الإخفاء وبلاغ الخبر/التعليق لا يُقبلان جماعياً — مربّعهما وحده بتأكيده الثاني (قرار الدفعة ٢ رقم ١)
+    static var boxesOneByOne: String { L10n.t("الإخفاء والبلاغات تُراجع واحداً واحداً", "Hiding and reports are reviewed one by one") }
+
+    /// سطر شريط التحديد لما يُستبعد من «موافقة (N)»
+    static func oneByOneNote(joins: Bool, boxes: Bool) -> String? {
+        switch (joins, boxes) {
+        case (true, true): return L10n.t("طلبات الانضمام والإخفاء والبلاغات تُراجع واحداً واحداً",
+                                         "Joins, hiding and reports are reviewed one by one")
+        case (true, false): return joinsOneByOne
+        case (false, true): return boxesOneByOne
+        case (false, false): return nil
+        }
+    }
+
+    /// معرّفات صفوف الإخفاء والبلاغ (`boxOnlyRequest`) — خارج الموافقة الجماعية
+    private var boxOnlyIds: Set<UUID> {
+        Set(sortedAllItems.filter { boxOnlyRequest($0) != nil }.compactMap(selectableId))
+    }
+
+    private var selectedBoxOnlyCount: Int {
+        selectedIds.intersection(boxOnlyIds).count
     }
 
     /// عدد ما ستحاوله العملية الجماعية (بعد مسار الموافقات ومجال الدور) — لعرض «تم قبول N من M»
@@ -2370,8 +2725,10 @@ struct AdminAllRequestsView: View {
     /// لكل نوع (مطابق `can_handle_admin_request` في السيرفر: المراقب الشجرة والأعضاء،
     /// المشرف البلاغات، المالك/المدير الكل)
     private func idsInRoleScope(approving: Bool) -> Set<UUID> {
+        // الموافقة الجماعية لا تشمل الإخفاء والبلاغ (مربّعهما وحده) — `bulkAttemptCount` و`bulkApproveAcrossAllTypes` منها
         Set(sortedAllItems
-            .filter { approving ? (canApprove(allItemTab($0)) && !approvalValueHidden($0)) : canReject(allItemTab($0)) }
+            .filter { approving ? (canApprove(allItemTab($0)) && !approvalValueHidden($0) && boxOnlyRequest($0) == nil)
+                                : canReject(allItemTab($0)) }
             .compactMap(selectableId))
     }
 
@@ -2385,6 +2742,8 @@ struct AdminAllRequestsView: View {
         // طلبات الانضمام كلها لا تُقبل جماعياً (المنتقد ٢٠٢٦-١١-٢٩ — كانت تتجاوز قواعد الربط وتطابق الرقم):
         // تُراجع واحداً واحداً في مربّعها، والنساء كما كنّ (شجرة النساء)
         var skippedJoins = 0
+        // الإخفاء وبلاغ الخبر/التعليق خارج `idSet` — يُذكر سطرها فقط
+        let skippedBoxes = ids.filter(boxOnlyIds.contains).count
 
         for id in ids where idSet.contains(id) {
             if pendingMembers.contains(where: { $0.id == id }) {
@@ -2424,8 +2783,8 @@ struct AdminAllRequestsView: View {
             }
         }
         count += await confirmedContentCount(content, approve: true)
-        if skippedJoins > 0 {
-            adminRequestVM.errorMessage = Self.joinsOneByOne
+        if let note = Self.oneByOneNote(joins: skippedJoins > 0, boxes: skippedBoxes > 0) {
+            adminRequestVM.errorMessage = note
         }
         return count
     }
@@ -4739,6 +5098,8 @@ struct AdminAllRequestsView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + AdminRequestBoxMetrics.sheetHandoff) { openJoinBox(member) }
             return
         }
+        // الإخفاء والبلاغ: «موافقة» و«تنفيذ» و«اعتماد وتنفيذ الحين» تفتح مربّعهما بتأكيده الثاني — لا قرار من هنا (قرار ١)
+        if boxPhase == .idle, handOffToBatch2(detail) { return }
         boxDecide(detail, execute ? .execute : .approve, id: execute ? "execute" : "approve")
     }
 
@@ -5109,6 +5470,8 @@ struct AdminAllRequestsView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + AdminRequestBoxMetrics.sheetHandoff) { openJoinBox(member) }
             return
         }
+        // الإخفاء والبلاغ ← مربّعهما (قرار ١)
+        if handOffToBatch2(detail) { return }
         // الصفّ نفسه قيد الإرسال (سحب سابق) ← لا موافقة ثانية
         guard !approvingIds.contains(detail.id) else { return }
         // «لحظة نجاح» (الدفعة ١٠) بعد نجاح الموافقة فعلاً

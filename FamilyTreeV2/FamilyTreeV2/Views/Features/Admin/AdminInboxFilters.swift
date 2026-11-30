@@ -403,7 +403,127 @@ nonisolated enum AdminInboxText {
 
 #if !ADMIN_LOGIC_TEST
 
-// MARK: - صفّ الطلب (spec C.2 البند ٦، mock 2)
+// MARK: - صفّ الطلب (spec C.2 البند ٦ · ألوان «أ» ٢٠٢٦-١١-٣٠ rows-a-spec)
+
+/// المجموعات السبع — لون واحد لكل مجموعة (تعبئة مربّع النوع، ولون كلمة النوع)، ورمز واحد لكل مجموعة
+/// (الإخفاء وحده عين مشطوبة داخل مجموعة البلاغ)
+enum AdminInboxGroup {
+    /// الانضمام والربط رجالاً ونساءً
+    case join
+    /// إضافة ابن، تغيير الاسم/العائلة، الميلاد، إضافة عضو
+    case tree
+    /// تسجيل وفاة، تاريخ الوفاة
+    case death
+    /// تغيير الرقم، تعديل الرقم
+    case phone
+    /// اقتراح صورة، إضافة صورة، المكتبة
+    case photos
+    /// خبر، مشروع، ديوانية، طلب آخر
+    case content
+    /// بلاغ خبر/تعليق، حذف/إخفاء عضو
+    case report
+
+    var fill: Color {
+        switch self {
+        case .join:    return DS.Color.primaryFill
+        case .tree:    return DS.Color.palmFill
+        case .death:   return DS.Color.slateFill
+        case .phone:   return DS.Color.seaFill
+        case .photos:  return DS.Color.saduFill
+        case .content: return DS.Color.goldFill
+        case .report:  return DS.Color.errorFill
+        }
+    }
+
+    /// لون كلمة النوع (يتبدّل مع الداكن)
+    var ink: Color {
+        switch self {
+        case .join:    return DS.Color.primary
+        case .tree:    return DS.Color.palm
+        case .death:   return DS.Color.slate
+        case .phone:   return DS.Color.sea
+        case .photos:  return DS.Color.sadu
+        case .content: return DS.Color.accent
+        case .report:  return DS.Color.error
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .join:    return "person.badge.plus"
+        case .tree:    return "point.3.filled.connected.trianglepath.dotted"
+        case .death:   return "leaf.fill"
+        case .phone:   return "iphone"
+        case .photos:  return "photo.fill"
+        case .content: return "newspaper.fill"
+        case .report:  return "flag.fill"
+        }
+    }
+
+    /// رمز الإخفاء/الحذف داخل مجموعة البلاغ
+    static let hideIcon = "eye.slash.fill"
+
+    /// مجموعة طلب من جدول الطلبات («المنجزة») حسب نوعه
+    static func of(_ request: AdminRequest) -> AdminInboxGroup {
+        switch request.requestType {
+        case RequestType.joinRequest.rawValue, RequestType.linkRequest.rawValue, "lineage_request": return .join
+        case RequestType.newsReport.rawValue, RequestType.contentReport.rawValue,
+             RequestType.accountDelete.rawValue: return .report
+        case RequestType.phoneChange.rawValue: return .phone
+        case RequestType.nameChange.rawValue, RequestType.familyChange.rawValue, RequestType.childAdd.rawValue,
+             RequestType.relativeAdd.rawValue, RequestType.relativeRemove.rawValue: return .tree
+        case RequestType.deceasedReport.rawValue: return .death
+        case RequestType.photoSuggestion.rawValue: return .photos
+        case RequestType.treeEdit.rawValue:
+            return of(request.treeEditPayload?.displayAction ?? .other)
+        default: return .content
+        }
+    }
+
+    /// مجموعة طلب تعديل الشجرة حسب إجرائه
+    static func of(_ action: TreeEditAction) -> AdminInboxGroup {
+        switch action {
+        case .editPhone:               return .phone
+        case .deceased, .addDeathDate: return .death
+        case .addPhoto:                return .photos
+        case .delete:                  return .report
+        case .other:                   return .content
+        case .add, .editName, .editBirth: return .tree
+        }
+    }
+}
+
+/// طلبات أقارب الشجرة: إضافة ابن/بنت، ربط زوجة، ربط أم — رمزها وكلمتها، ولون المربّع والكلمة حسب الجنس
+/// (اختيار المالك ٢٠٢٦-١١-٣٠: ابن أزرق، بنت/زوجة/أم وردي). مصدر واحد يقرؤه «الوارد» و«المنجزة» حتى لا يختلفا.
+struct AdminInboxKinLook {
+    let icon: String
+    let word: String
+    let fill: Color
+    let ink: Color
+
+    static func of(_ r: AdminRequest, lookup: (UUID) -> FamilyMember?) -> AdminInboxKinLook? {
+        if r.requestType == RequestType.childAdd.rawValue {
+            // البنت «إضافة بنت» (المالك ٢٠٢٦-١١-٣٠ «اضافة ابن غير ابن») ورمز شخص + (لا مثلث نقاط الشجرة)
+            let girl = r.newValue.flatMap(UUID.init(uuidString:)).flatMap(lookup)?.isFemale == true
+            return girl
+                ? .init(icon: "person.fill.badge.plus", word: L10n.t("إضافة بنت", "Add daughter"),
+                        fill: DS.Color.inboxFemaleFill, ink: DS.Color.inboxFemaleInk)
+                : .init(icon: "person.fill.badge.plus", word: L10n.t("إضافة ابن", "Add son"),
+                        fill: DS.Color.inboxMaleFill, ink: DS.Color.inboxMaleInk)
+        }
+        // طلب شجرة النساء: ربط زوجة / أم
+        guard r.requestType == RequestType.treeEdit.rawValue,
+              let rel = r.treeEditPayload?.notes.flatMap(WomenTreeRequestLines.init)?.relation else { return nil }
+        switch rel {
+        case .wife:
+            return .init(icon: "person.heart.fill", word: L10n.t("إضافة زوجة", "Add wife"),
+                         fill: DS.Color.inboxFemaleFill, ink: DS.Color.inboxFemaleInk)
+        case .mother:
+            return .init(icon: "mother.baby.fill", word: L10n.t("إضافة أم", "Add mother"),
+                         fill: DS.Color.inboxFemaleFill, ink: DS.Color.inboxFemaleInk)
+        }
+    }
+}
 
 /// ما يرسمه صفّ واحد في بطاقة يومه — يبنيه «الوارد» و«المنجز» من الطلب
 struct AdminInboxRowModel {
@@ -413,42 +533,53 @@ struct AdminInboxRowModel {
     struct Pill {
         let title: String
         let tone: AdminPillTone
+        /// حبّة ممتلئة بنصّ أبيض («عاجل» أحمر، «متأخر» كهرماني) — وإلا حبّة فاتحة بلونها
+        var solid: Bool = false
     }
 
     /// مقدّم الطلب (أو صاحب المحتوى)
     var name: String
-    /// صورة المرسل أو أول حرف من اسمه
+    /// صورة المرسل أو أول حرف من اسمه (دائرة ٢٢ على ركن مربّع النوع)
     var avatarName: String
     var avatarURL: String?
     var avatarTint: Color = DS.Color.brand
-    /// نوع الطلب على ركن الصورة — رمز أبيض على تعبئة ثابتة
+    /// مربّع النوع ٤٠ — رمز أبيض على تعبئة مجموعته (`AdminInboxGroup`)
     var typeIcon: String
     var typeFill: Color
+    /// كلمة النوع أول سطر الطلب («انضمام») بلون مجموعته — فارغة = سطر الطلب وحده رمادي
+    var typeWord: String = ""
+    var typeInk: Color = DS.Color.textSecondary
     /// «8:40 ص» (اليوم في عنوان المجموعة)
     var time: String
-    /// ما يطلبه: «يطلب إضافة ابن: محمد»
+    /// التفاصيل القصيرة بعد كلمة النوع: «سالم» · «العائلة: العتيبي»
     var ask: String
-    /// لون سطر الطلب — nil رمادي (كهرماني لتطابق رقم غير مؤكّد في الانضمام)
-    var askTint: Color? = nil
+    /// تطابق رقم غير مؤكّد في الانضمام — حبّة «⚠ تحقّق من الرقم» الكهرمانية في سطر الحالة
+    var checkPhone: Bool = false
     var pills: [Pill] = []
-    /// طلب انضمام: أصله («من العائلة» / «من خارج العائلة») شارة أول سطر الحالة — nil لغير الانضمام
+    /// طلب انضمام: أصله («من العائلة» / «من خارج العائلة») شريحة محايدة أول سطر الحالة — nil لغير الانضمام
     var joinOutside: Bool? = nil
     var stateWord: String? = nil
     var stateTone: StateTone = .neutral
     /// وصل خلال يوم ولم يُفتح على هذا الجهاز (`InboxSeenStore`) — نقطة ذهبية بجانب الوقت
     var isNew: Bool = false
 
-    /// جملة القارئ الصوتي
+    static var checkPhoneTitle: String { L10n.t("تحقّق من الرقم", "Check the number") }
+
+    /// جملة القارئ الصوتي: الاسم، النوع، التفاصيل، الحالة، الوقت
     var spoken: String {
-        ([name, ask, joinOutside.map { JoinOriginLook.title(outside: $0) }] + pills.map(\.title) + [stateWord, time.isEmpty ? nil : time, isNew ? L10n.t("جديد", "New") : nil])
+        let head: [String?] = [name, typeWord, ask, joinOutside.map { JoinOriginLook.title(outside: $0) },
+                               checkPhone ? Self.checkPhoneTitle : nil]
+        let tail: [String?] = [stateWord, time.isEmpty ? nil : time, isNew ? L10n.t("جديد", "New") : nil]
+        return (head + pills.map(\.title) + tail)
             .compactMap { $0 }
             .filter { !$0.isEmpty }
             .joined(separator: L10n.t("، ", ", "))
     }
 }
 
-/// الصفّ: صورة ٤٠ وعلى ركنها رمز النوع ← الاسم (١٥ متوسط) وفي طرفه الوقت (١٣ رمادي) ← ما يطلبه (١٥) ← سطر الحالة
-/// (حبّة «عاجل»/«متأخر» + كلمة المرحلة). جزء من بطاقة يومه (`dsGroupedRow`)
+/// الصفّ «أ»: مربّع النوع ٤٠ وعلى ركنه دائرة حرف الشخص ← الاسم (١٥ متوسط) وفي طرفه نقطة «جديد» والوقت (١٣ رمادي)
+/// ← كلمة النوع بلون مجموعته · التفاصيل (١٥ رمادي) ← سطر الحالة إن كان فيه شيء (الأصل · تحقّق من الرقم · عاجل/متأخر ·
+/// كلمة المرحلة). جزء من بطاقة يومه (`dsGroupedRow`)
 struct AdminInboxRow: View {
     let model: AdminInboxRowModel
     let position: DSGroupPosition
@@ -460,9 +591,9 @@ struct AdminInboxRow: View {
         HStack(alignment: .top, spacing: DSNoticeMetrics.gap) {
             if selecting {
                 DSNoticeSelectCircle(picked: picked, tint: AppSection.admin.ink)
-                    .frame(height: DS.Icon.avatar)
+                    .frame(height: DS.Hub.inboxTypeSquare)
             }
-            avatar
+            typeSquare
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 // من أحجام إمكانية الوصول: الوقت تحت الاسم (لا يضغط الاسم)
                 if typeSize.isAccessibilitySize {
@@ -475,15 +606,13 @@ struct AdminInboxRow: View {
                         timeLabel
                     }
                 }
-                if !model.ask.isEmpty {
-                    Text(model.ask)
-                        .dsFont(.body)
-                        .foregroundColor(model.askTint ?? DS.Color.textSecondary)
+                if !model.ask.isEmpty || !model.typeWord.isEmpty {
+                    askText
                         .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if !model.pills.isEmpty || model.stateWord != nil || model.joinOutside != nil {
+                if hasStateLine {
                     stateLine.padding(.top, DS.Spacing.xxs)
                 }
             }
@@ -493,8 +622,12 @@ struct AdminInboxRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .dsGroupedRow(position, radius: DS.Hub.cardRadius,
-                      dividerInset: DSNoticeMetrics.dividerInset(icon: DS.Icon.avatar, selecting: selecting),
+                      dividerInset: DSNoticeMetrics.dividerInset(icon: DS.Hub.inboxTypeSquare, selecting: selecting),
                       highlight: selecting && picked ? AppSection.admin.ink.opacity(DS.Opacity.tintFill) : nil)
+    }
+
+    private var hasStateLine: Bool {
+        !model.pills.isEmpty || model.stateWord != nil || model.joinOutside != nil || model.checkPhone
     }
 
     private var nameText: some View {
@@ -506,11 +639,32 @@ struct AdminInboxRow: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
+    /// «انضمام · العائلة: العتيبي» — الكلمة ١٣ شبه عريض بلون المجموعة، الفاصل رمادي فاتح، التفاصيل ١٥ رمادي
+    private var askText: Text {
+        let detail = Text(model.ask)
+            .font(DS.Font.role(.body))
+            .foregroundColor(DS.Color.textSecondary)
+        guard !model.typeWord.isEmpty else { return detail }
+        let word = Text(model.typeWord)
+            .font(DS.Font.role(.inboxTypeWord))
+            .foregroundColor(model.typeInk)
+        guard !model.ask.isEmpty else { return word }
+        let dot = Text(verbatim: " · ")
+            .font(DS.Font.role(.body))
+            .foregroundColor(DS.Color.textTertiary)
+        return word + dot + detail
+    }
+
     @ViewBuilder
     private var timeLabel: some View {
         if model.isNew || !model.time.isEmpty {
             HStack(spacing: DS.Spacing.xs) {
-                if model.isNew { DSGoldDot(size: DSNoticeMetrics.unreadDot) }
+                if model.isNew {
+                    Circle()
+                        .fill(DS.Color.inboxNewDot)
+                        .frame(width: DSNoticeMetrics.unreadDot, height: DSNoticeMetrics.unreadDot)
+                        .accessibilityHidden(true)
+                }
                 if !model.time.isEmpty {
                     Text(verbatim: model.time)
                         .dsFont(.subtitle)
@@ -523,12 +677,19 @@ struct AdminInboxRow: View {
         }
     }
 
-    /// الحبّات ثم كلمة المرحلة — تلتفّ لسطر ثانٍ إن ضاق (لا قصّ)
+    /// الأصل · «تحقّق من الرقم» · الحبّات · كلمة المرحلة — تلتفّ لسطر ثانٍ إن ضاق (لا قصّ)
     private var stateLine: some View {
         DSChipFlow(spacing: DS.Spacing.sm, lineSpacing: DS.Spacing.xs) {
-            if let outside = model.joinOutside { JoinOriginChip(outside: outside) }
+            if let outside = model.joinOutside { AdminInboxOriginChip(outside: outside) }
+            if model.checkPhone {
+                AdminStatePill(title: AdminInboxRowModel.checkPhoneTitle, tone: .warn, icon: "exclamationmark.triangle.fill")
+            }
             ForEach(Array(model.pills.enumerated()), id: \.offset) { _, pill in
-                AdminStatePill(title: pill.title, tone: pill.tone)
+                if pill.solid {
+                    AdminSolidPill(title: pill.title, tone: pill.tone)
+                } else {
+                    AdminStatePill(title: pill.title, tone: pill.tone)
+                }
             }
             if let word = model.stateWord {
                 Text(word)
@@ -542,20 +703,78 @@ struct AdminInboxRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// صورة المرسل وعلى ركنها رمز النوع بتعبئته (رمز أبيض بحلقة بلون السطح) — نفس صفوف «رسائل الأعضاء»
-    private var avatar: some View {
-        DSMemberAvatar(name: model.avatarName, avatarUrl: model.avatarURL, size: DS.Icon.avatar,
-                       roleColor: model.avatarTint)
+    /// مربّع النوع ٤٠ (زاوية ١٢، رمز أبيض ٢٠) وعلى ركنه السفلي جهة النص دائرة ٢٢ بحرف الشخص أو صورته
+    private var typeSquare: some View {
+        Image(dsSymbol: model.typeIcon)
+            .dsGlyph(DS.Hub.inboxTypeGlyph, weight: .semibold)
+            .foregroundColor(DS.Color.textOnPrimary)
+            .frame(width: DS.Hub.inboxTypeSquare, height: DS.Hub.inboxTypeSquare)
+            .background(RoundedRectangle(cornerRadius: DS.Hub.inboxTypeSquareRadius, style: .continuous)
+                .fill(model.typeFill))
             .overlay(alignment: .bottomTrailing) {
-                Image(dsSymbol: model.typeIcon)
-                    .dsGlyph(DSNoticeMetrics.kindBadgeGlyph, weight: .bold)
-                    .foregroundColor(DS.Color.textOnPrimary)
-                    .frame(width: DSNoticeMetrics.kindBadge, height: DSNoticeMetrics.kindBadge)
-                    .background(Circle().fill(model.typeFill))
-                    .overlay(Circle().strokeBorder(DS.Color.surface, lineWidth: DS.Border.widthBold))
-                    .offset(x: L10n.isArabic ? -DS.Spacing.xs : DS.Spacing.xs, y: DS.Spacing.xs)
+                // الإزاحة الأفقية تنقلب مع اتجاه الكتابة — موجبة = إلى الخارج جهة النص في الاتجاهين
+                personBadge
+                    .offset(x: DS.Hub.inboxPersonBadgeOffset, y: DS.Hub.inboxPersonBadgeOffset)
             }
             .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var personBadge: some View {
+        let size = DS.Hub.inboxPersonBadge
+        Group {
+            if let url = model.avatarURL, !url.isEmpty {
+                DSMemberAvatar(name: model.avatarName, avatarUrl: url, size: size, roleColor: model.avatarTint)
+            } else {
+                Text(verbatim: String(model.avatarName.trimmingCharacters(in: .whitespaces).prefix(1)))
+                    .dsFont(.inboxPersonInitial)
+                    .foregroundColor(DS.Color.inboxPersonInk)
+                    .frame(width: size, height: size)
+                    .background(Circle().fill(DS.Color.inboxPersonFill))
+            }
+        }
+        .overlay(Circle().strokeBorder(DS.Color.surface, lineWidth: DS.Hub.inboxPersonBadgeRing))
+        .clipShape(Circle())
+    }
+}
+
+/// «من العائلة» / «من خارج العائلة» في صفّ الطلب — شريحة محايدة بإطار رمادي، نصّ رمادي غامق، بلا رمز ولا لون
+struct AdminInboxOriginChip: View {
+    let outside: Bool
+
+    var body: some View {
+        Text(JoinOriginLook.title(outside: outside))
+            .dsFont(.chip)
+            .foregroundColor(DS.Color.textSecondary)
+            .lineLimit(1)
+            .padding(.vertical, DS.Hub.statePillPaddingV)
+            .padding(.horizontal, DS.Hub.statePillPaddingH)
+            .overlay(Capsule().strokeBorder(DS.Color.inboxChipLine, lineWidth: DS.Border.width))
+    }
+}
+
+/// حبّة ممتلئة بنصّ أبيض — «عاجل» (أحمر) و«متأخر» (كهرماني) في صفّ الطلب
+struct AdminSolidPill: View {
+    let title: String
+    let tone: AdminPillTone
+
+    private var fill: Color {
+        switch tone {
+        case .error:          return DS.Color.errorFill
+        case .warn:           return DS.Color.warningFill
+        case .ok:             return DS.Color.success
+        case .off, .unknown:  return DS.Color.slateFill
+        }
+    }
+
+    var body: some View {
+        Text(title)
+            .dsFont(.chip)
+            .foregroundColor(DS.Color.textOnPrimary)
+            .lineLimit(1)
+            .padding(.vertical, DS.Hub.statePillPaddingV)
+            .padding(.horizontal, DS.Hub.statePillPaddingH)
+            .background(Capsule().fill(fill))
     }
 }
 

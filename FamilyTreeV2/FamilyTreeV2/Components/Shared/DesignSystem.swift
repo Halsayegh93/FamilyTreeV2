@@ -78,6 +78,18 @@ enum DS {
         /// مربّعات رأس «الوارد» (٢٠٢٦-١١-٢٨، العيّنة `inbox-final`): اللون حسب المعنى، ثابت بالوضعين (فوق الشريط الكحلي)،
         /// والنص الأبيض فوقها ≥ ٤٫٥:١ — الطلبات أزرق (٧٫١:١) · المنجزة أخضر (٥٫٠:١) · الرسائل بترولي (٥٫٠:١)
         static let inboxRequestsFill = SwiftUI.Color(hex: "#2F5A8F")
+        /// مربّع طلب قريب في «الوارد» حسب الجنس (المالك ٢٠٢٦-١١-٣٠): ابن/زوج أزرق، بنت/زوجة/أم وردي — أبيض فوقهما ≥ ٤٫٥:١
+        static let inboxMaleFill = SwiftUI.Color(hex: "#2F5A8F")
+        static let inboxFemaleFill = SwiftUI.Color(hex: "#92526F")
+        /// كلمة النوع بلون مربّعها (المنتقد ٢٠٢٦-١١-٣٠): فاتح = لون المربّع نفسه، وداكن أفتح حتى يُقرأ على البطاقات الداكنة
+        static let inboxMaleInk = SwiftUI.Color.adaptive(light: "#2F5A8F", dark: "#9DC2E7")
+        static let inboxFemaleInk = SwiftUI.Color.adaptive(light: "#92526F", dark: "#F4B1CB")
+        /// صفّ الطلب «أ» (٢٠٢٦-١١-٣٠): نقطة «جديد» ذهبي غامق مصمت، ودائرة حرف الشخص رمادي فاتح بحرف كحلي، وشريحة الأصل
+        /// («من العائلة») محايدة بإطار رمادي
+        static let inboxNewDot = SwiftUI.Color(hex: "#A8884A")
+        static let inboxPersonFill = SwiftUI.Color(hex: "#E9EDF2")
+        static let inboxPersonInk = SwiftUI.Color(hex: "#3E5C80")
+        static let inboxChipLine = SwiftUI.Color.adaptive(light: "#D3D8DE", dark: "#3A424C")
         static let inboxDoneFill     = SwiftUI.Color(hex: "#2E7D4F")
         static let inboxMessagesFill = SwiftUI.Color(hex: "#1E7A86")
 
@@ -2117,6 +2129,8 @@ extension DS.Opacity {
     /// بطاقة عنصر «بانتظار» الموافقة أو مخفي عن الأعضاء (المكتبة، المشاريع) — خافتة قليلاً
     /// (المرفوض = `disabled`)
     static let dimmed: Double = 0.8
+    /// السطر الفرعي الأبيض على الرأس الأحمر (`errorFill`) — ٠٫٩ يبقى ≥ ٤٫٥:١ (كان ٠٫٥٥ = ٢٫٧:١، «الوارد» الدفعة ٢)
+    static let onDangerSubtitle: Double = 0.9
 }
 
 // MARK: - لون «رفض»
@@ -2641,15 +2655,28 @@ extension DS {
         static let filterChipHeight: CGFloat = 36
         /// شريحة الفلتر المفعّل تحت شريط «العائلة» — أصغر (٣٠) وبلا ✓ (طلب المالك ٢٠٢٦-١١-٢٧)، لمسها يبقى ٤٤
         static let activeFilterChipHeight: CGFloat = 30
-        /// مربّعات رأس «الوارد» (الطلبات · المنجزة · الرسائل): أقل ارتفاع ٥٤ (يكبر مع حجم النص)، الزاوية ١٤، إطار أبيض ١٨٪،
-        /// والمختار حلقة ذهبية `accentLight` بعرض ٢ بعد فاصل ٢ من لون الشريط
-        static let inboxTileHeight: CGFloat = 54
+        /// مربّعات رأس «الوارد» (الطلبات · المنجزة · الرسائل): أقل ارتفاع ٦٤ (الرقم فوق والكلمة تحته — شكل «أ» اختيار المالك
+        /// ٢٠٢٦-١١-٣٠، كان ٥٤ بصفّ واحد)، الزاوية ١٤، إطار أبيض ١٨٪، والمختار حلقة ذهبية `accentLight` بعرض ٢ بعد فاصل ٢
+        static let inboxTileHeight: CGFloat = 64
+        /// الرقم يصغر حتى هذا الحدّ إن ضاق (ما فوق ٤ أرقام) — الكلمة لا تصغر أبداً
+        static let inboxTileNumberMinScale: CGFloat = 0.8
+        /// الرقم الكبير على مربّع قسم ملوّن في «اليوم» («الوارد» شكل «أ») — ذهبي فاتح يُقرأ على التعبئات الداكنة
+        static let tileBigNumberInk = SwiftUI.Color(hex: "#E2CB97")
         static let inboxTileRadius: CGFloat = 14
         static let inboxTileStrokeOpacity: Double = 0.18
         static let inboxTileRing: CGFloat = 2
         static let inboxTileRingGap: CGFloat = 2
         /// بين سطر الأرقام وصفّ المربّعات
         static let inboxTilesTop: CGFloat = 14
+        /// صفّ الطلب «أ» (اختيار المالك ٢٠٢٦-١١-٣٠، rows-a-spec): مربّع النوع ٤٠ بزاوية ١٢ ورمز أبيض ٢٠، وعلى ركنه دائرة ٢٢
+        /// بحرف الشخص (أو صورته) بإطار ٢ بلون السطح
+        static let inboxTypeSquare: CGFloat = 40
+        static let inboxTypeSquareRadius: CGFloat = DS.Radius.md
+        static let inboxTypeGlyph: CGFloat = 20
+        static let inboxPersonBadge: CGFloat = DS.Icon.section
+        static let inboxPersonBadgeRing: CGFloat = 2
+        /// إزاحة دائرة الشخص خارج ركن المربّع (جهة النص)
+        static let inboxPersonBadgeOffset: CGFloat = DS.Spacing.sm
         /// رأس «الوارد» (العيّنة inbox-header ٢٠٢٦-١١-٢٨): دائرتا «تحديد» و«الإعدادات» متساويتان — زجاج أبيض ١٠٪ بإطار ١٦٪
         static let inboxCircle: CGFloat = 38
         static let inboxCircleFill = SwiftUI.Color.white.opacity(0.10)
@@ -2784,8 +2811,14 @@ extension DS.TextRole {
     /// Title 1 (٢٨) بموافقة المالك على رأس «أ». وأرقام المربّع اللي ينسحب في «اليوم» (الدفعة ١٣ «إلى داخله نكبر»): الأربعة في
     /// «يحتاج انتباهك» ووسط حلقات «إحصاء الأفراد» (`DS.Ring.census`)
     static let hubKPI = DS.TextRole(.title3, weight: .semibold)
-    /// اسم مربّع رأس «الوارد» جنب رقمه (`AdminInboxTileRow`) — Caption 1 (١٢) شبه عريض
-    static let inboxTileLabel = DS.TextRole(.caption, weight: .semibold)
+    /// اسم مربّع رأس «الوارد» تحت رقمه (`AdminInboxTileRow`) — Footnote (١٣) متوسط، لا يصغر ولا ينكسر
+    static let inboxTileLabel = DS.TextRole(.footnote, weight: .medium)
+    /// رقم مربّع رأس «الوارد» فوق كلمته — Title 2 (٢٢) شبه عريض (شكل «أ» ٢٠٢٦-١١-٣٠)
+    static let inboxTileNumber = DS.TextRole(.title2, weight: .semibold)
+    /// كلمة نوع الطلب أول سطر الطلب بلون مجموعته («انضمام · …») — Footnote (١٣) شبه عريض (صفّ «أ» ٢٠٢٦-١١-٣٠)
+    static let inboxTypeWord = DS.TextRole(.footnote, weight: .semibold)
+    /// حرف الشخص في دائرة ٢٢ على ركن مربّع النوع — مقاس رسم ثابت
+    static let inboxPersonInitial = DS.TextRole(size: 11, weight: .bold)
     /// وسط الحلقة المتوسطة الموحّدة (`DS.Ring.medium`)، ورقم رسائل الدخول — Title 2 (٢٢)
     static let hubPulse = DS.TextRole(.headline, weight: .semibold)
     /// اسم الرقم في «يحتاج انتباهك» وسطر «54 حياً · 14 متوفى» تحت حلقات «إحصاء الأفراد» (الدفعة ١٣ — كانت Caption 1 ١٢) —

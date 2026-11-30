@@ -52,7 +52,7 @@ struct ContentCategory: Codable, Identifiable, Equatable {
 /// رموز مخصّصة في الأصول (Assets ← *.symbolset) تُستعمل كأنها رموز SF — `Image(dsSymbol:)` يختار المصدر
 enum DSCustomSymbols {
     /// قبر «وفاة» بشاهدين (طلب المالك ٢٠٢٦-١٠-٠٧) — لا يوجد في رموز النظام
-    static let names: Set<String> = ["grave.fill"]
+    static let names: Set<String> = ["grave.fill", "mother.baby.fill", "person.heart.fill"]
 }
 
 extension Image {

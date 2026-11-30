@@ -29,8 +29,12 @@ extension AdminRequestViewModel {
     private static var boxDecidableTypes: Set<String> { AdminMemberCardLogic.boxDecidableTypes }
 
     private func boxAllowed(_ request: AdminRequest) -> Bool {
-        guard request.status == ApprovalStatus.pending.rawValue,
-              Self.boxDecidableTypes.contains(request.requestType) else { return false }
+        Self.boxDecidableTypes.contains(request.requestType) && boxOpenForMe(request)
+    }
+
+    /// طلب معلّق خارج المسار وليس طلبك أنت — شرط القرار أو «المراجعة» من المربّع
+    private func boxOpenForMe(_ request: AdminRequest) -> Bool {
+        guard request.status == ApprovalStatus.pending.rawValue else { return false }
         // داخل «مسار الموافقات» — القرار من «الوارد» بمراحله
         if approvalsWorkflowOn || request.stage != nil { return false }
         // طلبك أنت يعالجه غيرك (إلا المالك)
@@ -43,18 +47,32 @@ extension AdminRequestViewModel {
         request.requestType == RequestType.newsReport.rawValue
     }
 
-    /// يظهر «موافقة» في المربّع — نفس صلاحيات `approveFromPush`
+    /// يظهر «موافقة» في المربّع — نفس صلاحيات `approveFromPush`. الإخفاء وبلاغ الخبر/التعليق بلا «موافقة» هنا:
+    /// «فتح الطلب» يحوّل إلى مربّعهما في «الوارد» (قرار الدفعة ٢ رقم ١)
     func canApproveFromBox(_ request: AdminRequest) -> Bool {
-        guard boxAllowed(request), !Self.approvalValueHidden(request) else { return false }
+        guard boxAllowed(request), !Self.approvalValueHidden(request), !request.decidedOnlyInBox else { return false }
         return isContentType(request) ? (authVM?.canModerateContent ?? false)
                                       : (authVM?.canApproveTreeRequests ?? false)
     }
 
-    /// يظهر «رفض» — نفس صلاحيات الرفض في «الوارد» (`canReject`)
+    /// يظهر «رفض» — نفس صلاحيات الرفض في «الوارد» (`canReject`). الإخفاء والبلاغ لا يُرفضان من هنا: «مراجعة…»
+    /// (`reviewTitleFromBox`) تفتح مربّعهما في «الوارد» (قرار الدفعة ٢ رقم ١ — البلاغ رفضه يغلق كل بلاغات المحتوى، قرار ٦)
     func canRejectFromBox(_ request: AdminRequest) -> Bool {
-        guard boxAllowed(request) else { return false }
+        guard boxAllowed(request), !request.decidedOnlyInBox else { return false }
         return isContentType(request) ? (authVM?.canModerateContent ?? false)
                                       : (authVM?.canRejectRequests ?? false)
+    }
+
+    /// الإخفاء وبلاغ الخبر/التعليق: بدل «موافقة/رفض» زرّ «مراجعة الإخفاء» / «مراجعة البلاغ» يفتح «الوارد» على الطلب
+    /// (نفس طريق الإشعار — مربّعهما هناك، مثل الأندرويد). nil = لا زرّ (ليس منها، أو داخل المسار، أو ليس من مجالك)
+    func reviewTitleFromBox(_ request: AdminRequest) -> String? {
+        guard request.decidedOnlyInBox, boxOpenForMe(request) else { return nil }
+        if request.isFamilyHideRequest {
+            guard (authVM?.canApproveTreeRequests ?? false) || (authVM?.canRejectRequests ?? false) else { return nil }
+            return L10n.t("مراجعة الإخفاء", "Review the hide request")
+        }
+        guard authVM?.canModerateContent ?? false else { return nil }
+        return L10n.t("مراجعة البلاغ", "Review the report")
     }
 
     /// القبول = `approveFromPush` نفسه (يعيد فحص المسار والصلاحية ويستدعي دالة النوع)

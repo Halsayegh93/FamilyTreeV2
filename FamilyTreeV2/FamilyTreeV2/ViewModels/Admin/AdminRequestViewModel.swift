@@ -809,7 +809,21 @@ class AdminRequestViewModel: ObservableObject {
     /// صاحبه «حياً» في الشجرة. الأنواع التي تحتاج مراجعة بالشاشة (تغيير الهاتف، إضافة ابن…)
     /// تبقى معلّقة لتُعتمد من «طلبات المراجعة» بدل قبول لا يطبّق شيئاً.
     func approveFromPush(requestId: UUID, requestType: String) async -> Bool {
-        guard NetworkMonitor.shared.requireOnline() else { return false }
+        await pushApprove(requestId: requestId, requestType: requestType) == .approved
+    }
+
+    /// نتيجة «قبول» من الإشعار
+    enum PushApproveOutcome: Equatable {
+        /// طُبّق كما في «الوارد»
+        case approved
+        /// الإخفاء وبلاغ الخبر/التعليق لا يُقبلان بلا مربّعهما — يُفتح «الوارد» على الطلب (`focusId`، قرار الدفعة ٢ رقم ١)
+        case openInInbox
+        /// يبقى معلّقاً (نوع يُراجع بالشاشة، المسار، لا صلاحية، لا اتصال)
+        case stays
+    }
+
+    func pushApprove(requestId: UUID, requestType: String) async -> PushApproveOutcome {
+        guard NetworkMonitor.shared.requireOnline() else { return .stays }
         let tree = authVM?.canApproveTreeRequests == true
         let content = authVM?.canModerateContent == true
         do {
@@ -820,11 +834,16 @@ class AdminRequestViewModel: ObservableObject {
                 .limit(1)
                 .execute()
                 .value
-            guard let request = rows.first else { return false }
+            guard let request = rows.first else { return .stays }
             // «مسار الموافقات»: قبول الإشعار = تنفيذ، فقط للمختص والطلب معتمد — وإلا يبقى للمسار في الشاشة
             if let flow = approvalSnapshot(for: request), !canExecuteApproval(flow) {
                 Log.info("[PushApprove] الطلب في مسار الموافقات (\(flow.stage.rawValue)) — يبقى للمراجعة من الشاشة")
-                return false
+                return .stays
+            }
+            // الإخفاء وبلاغ الخبر/التعليق: مربّعهما وحده بتأكيده الثاني — لا قرار من الإشعار
+            if request.decidedOnlyInBox {
+                Log.info("[PushApprove] \(request.requestType) يُقرَّر من مربّعه — يُفتح في «الوارد»")
+                return .openInInbox
             }
             switch request.requestType {
             case RequestType.treeEdit.rawValue where tree:
@@ -839,12 +858,12 @@ class AdminRequestViewModel: ObservableObject {
                 await approveNewsReport(request: request)
             default:
                 Log.info("[PushApprove] يبقى معلّقاً للمراجعة من الشاشة: \(request.requestType)")
-                return false
+                return .stays
             }
-            return true
+            return .approved
         } catch {
             Log.error("[PushApprove] فشل جلب الطلب: \(error.localizedDescription)")
-            return false
+            return .stays
         }
     }
 
@@ -1074,6 +1093,23 @@ class AdminRequestViewModel: ObservableObject {
             await self?.fetchChildAddRequests(force: true)
             await self?.memberVM?.fetchAllMembers(force: true)
         })
+    }
+
+    /// الموافقة الجماعية على طلبات «إضافة ابن» المختارة فقط (مربّع القائمة — الدفعة ٢، ٢٠٢٦-١١-٣٠) — بلا إشعارات كالكل
+    func bulkApproveChildAddRequests(ids: [UUID]) async -> Int {
+        guard authVM?.canApproveTreeRequests == true, !ids.isEmpty else { return 0 }
+        self.isLoading = true
+        let wanted = Set(ids)
+        let pending = childAddRequests.filter { wanted.contains($0.id) }
+        var successCount = 0
+        for request in pending {
+            if await decideOnServer(request.id, approve: true, silent: true) != nil { successCount += 1 }
+        }
+        await fetchChildAddRequests(force: true)
+        await memberVM?.fetchAllMembers(force: true)
+        Log.info("تم قبول \(successCount)/\(pending.count) طلب إضافة أبناء (مختارة)")
+        self.isLoading = false
+        return successCount
     }
 
     /// الموافقة على جميع طلبات إضافة الأبناء المعلقة دفعة واحدة — بلا إشعارات (كما كان)

@@ -255,8 +255,9 @@ enum AdminTodayFeed {
         c.unreadMessages = seesMessages ? adminRequestVM.unreadContactMessagesCount : 0
         c.pendingMessages = seesMessages ? adminRequestVM.pendingContactMessagesCount : 0
         c.inboxTotal = inboxTotal
-        // نفس شرط باب «طلبات الخصوصية» في «الوارد» (الجلب نفسه مقصور على ما يعالجه الدور)
-        c.policy = adminRequestVM.policyRequestsCount
+        // الخصوصية ليست في «الوارد» ولا أرقامه (المالك ٢٠٢٦-١١-٣٠ «الخصوصية مو طلبات») — تصل إشعاراً في «إشعارات الإدارة»
+        // طلبات الأقارب فقط — الخصوصية إشعار. المسار مطفأ: الأقارب داخل «بانتظارك» (`inboxTotal`) فلا يُعدّون مرتين
+        c.policy = adminRequestVM.approvalsWorkflowOn ? adminRequestVM.relativeRequestsCount : 0
         if adminRequestVM.approvalsWorkflowOn {
             let flows = scopedSnapshots(authVM: authVM, adminRequestVM: adminRequestVM)
             c.waiting = flows.filter(adminRequestVM.isApprovalWaitingForMe).count
