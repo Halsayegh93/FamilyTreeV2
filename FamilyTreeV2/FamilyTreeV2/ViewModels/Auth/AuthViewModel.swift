@@ -104,6 +104,14 @@ class AuthViewModel: ObservableObject {
     @Published var isAuthenticated: Bool = false
     private var isEndingSession = false
     private var sessionGeneration = UUID()
+    /// دور المشاهد كما ردّ به الخادم آخر مرة (فحص الملف) — قبل تبديل DEBUG (`-tmpAdminRole`). تقرؤه نسخة الأعضاء
+    /// المحفوظة (`MembersCopyGuard` في `MemberViewModel`): نسخة حُفظت بدور آخر تسقط من الذاكرة والقرص (٢٠٢٦-١٢-٠١)
+    struct ServerViewerRole: Equatable {
+        let profileId: UUID
+        let role: String
+    }
+    @Published private(set) var serverViewerRole: ServerViewerRole?
+
     @Published var currentUser: FamilyMember? = nil {
         // «إظهار آخر ظهوري ونشاطي» مطفأ → لا يُرسَل `current_screen` (٢٠٢٦-١٠-٢٩)
         didSet {
@@ -215,22 +223,43 @@ class AuthViewModel: ObservableObject {
     /// حذف أعضاء نهائياً — مدير + مالك
     var canDeleteMembers: Bool { isAdmin }
 
-    /// إعدادات التطبيق — المالك فقط
-    var canManageSettings: Bool { isOwner }
+    // البنود الأربعة التي كانت للمالك وحده (قرار المالك ٢٠٢٦-١١-٣٠، الترحيل 20261130210000): تُفتح لأحد الفريق بدوره أو
+    // باستثنائه، والسيرفر يفرضها (`staff_allows`). القرار من الفعلي (`adminCanEdit(_:)` ← `my_admin_permissions()`)، والمالك
+    // دائماً. يبقى للمالك وحده: الأدوار (`canManageRoles`)، «صلاحيات الأعضاء حسب الفئة»، رسالة الاختبار وتغيير مرسل الرسائل،
+    // ومفاتيح `locked_keys`.
 
-    /// ما يحرسه السيرفر للمالك وحده: إعدادات «التطبيق»، رسائل الدخول ومحاولاته، الأجهزة، التسجيل والمنع، حالة النظام.
-    /// ظهور الأقسام والبطاقات نفسه من جدول السيرفر (`AdminRoleMatrix` / `adminAccess(_:)`، ٢٠٢٦-١١-٠٧) — المدير يطّلع
-    /// على «الفريق والأمان» (الفريق والاستخدام) بلا هذه
-    var canViewSystemSettings: Bool { isOwner }
+    /// «إعدادات التطبيق» (`app.settings`) — أعمدة `app_settings` العامة، `set_app_config` غير المحمي، فرض التحديث، التصنيفات،
+    /// أسماء العوائل، حساب المراجعة
+    var canManageSettings: Bool { canModerate && adminCanEdit(.appSettings) }
+
+    /// «رسائل رمز الدخول» (`team.sms`) — صفحة KWT SMS ومحاولات الدخول وإعدادات الإرسال وحمايته وتنبيهات الرصيد وفكّ القفل
+    var canUseSms: Bool { canModerate && adminCanEdit(.teamSms) }
+
+    /// إشعار نظام (رسائل الدخول، «خطأ في التطبيق») يفتح صفحته لمن له خانتها، ولغيره يبقى على «اليوم»
+    func canOpenSystemNotice(kind: String) -> Bool {
+        guard let target = AdminPermissionsLogic.systemNoticeKey(kind: kind) else { return true }
+        switch target.group {
+        case .areas: return AdminArea(rawValue: target.key).map { adminAccess($0).canSee } ?? false
+        case .items: return AdminRoleItem(rawValue: target.key).map { adminAccess($0).canSee } ?? false
+        }
+    }
+
+    /// يكتب هذه الأعمدة من `app_settings`؟ (نسخة من حارس السيرفر `app_settings_staff_guard`)
+    func canWriteAppSettings(_ columns: [String]) -> Bool {
+        guard canModerate else { return false }
+        return AdminPermissionsLogic.canWriteAppSettings(columns: columns, isOwner: isOwner) { key in
+            AdminRoleItem(rawValue: key).map { self.adminCanEdit($0) } ?? false
+        }
+    }
 
     /// تقرير الموافقات والاستخدام (دوال السيرفر للمالك والمدير). ظهور «المؤشرات» نفسه من الجدول — «العائلة» فيها للمراقب أيضاً
     var canViewInsights: Bool { isAdmin }
 
-    /// أرقام محظورة — المالك فقط
-    var canManageBannedPhones: Bool { isOwner }
+    /// «التسجيل والمنع» (`team.registration`) — الأرقام الممنوعة (غير المالك لا يحظر رقم المالك أو أحد الفريق — السيرفر)
+    var canManageBannedPhones: Bool { canModerate && adminCanEdit(.teamRegistration) }
 
-    /// إدارة الأجهزة — المالك فقط
-    var canManageDevices: Bool { isOwner }
+    /// «الأجهزة» (`team.devices`) — غير المالك لا يمسّ أجهزة المالك ولا أحد الفريق (السيرفر `staff_allows_member`)
+    var canManageDevices: Bool { canModerate && adminCanEdit(.teamDevices) }
 
     /// تعديل بيانات أعضاء آخرين — مجال الشجرة
     var canEditMembers: Bool { canModerateTree }
@@ -314,11 +343,17 @@ class AuthViewModel: ObservableObject {
     /// Task الحالي لـ checkUserProfile — نحتفظ به لنلغي الـ calls المتزامنة المكررة
     private var activeProfileCheckTask: Task<Void, Never>?
 
+    /// صلاحياتي الفعلية من السيرفر (`AdminMyPermissions`) — وصولها يعيد رسم كل ما يقرأ `adminAccess(_:)`
+    private var adminPermissionsWatch: AnyCancellable?
+
     init() {
         activeProfileCheckTask = Task { [weak self] in
             await self?.checkUserProfile()
         }
         armLaunchWatchdog()
+        adminPermissionsWatch = AdminMyPermissions.shared.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
     }
 
     /// مهلة شاشة البداية (ج-٦): إن بقيت الحالة «جاري التحقق» ١٢ ثانية (طلب معلّق بلا رد، أو
@@ -664,6 +699,7 @@ class AuthViewModel: ObservableObject {
         if access == .fullyAuthenticated, deviceGates.contains(self.status), self.currentUser?.id == profile.id {
             access = self.status
         }
+        self.serverViewerRole = ServerViewerRole(profileId: profile.id, role: profile.role.rawValue)
         self.currentUser = profile
         self.status = access
 
@@ -1413,13 +1449,29 @@ class AuthViewModel: ObservableObject {
         }
     }
 
+    /// نتيجة «امنع الرقم»: مُنع، أو رقم محمي (المالك أو أحد الفريق — `hint = protected_phone` من
+    /// `banned_phones_staff_guard`)، أو فشل آخر
+    enum BanOutcome: Equatable {
+        case banned, protectedPhone, failed
+
+        /// رسالة الفشل («لا يمكن منع رقم المالك أو أحد فريق الإدارة» للمحمي)
+        var failureMessage: String {
+            AdminPermissionsLogic.banFailureMessage(hint: self == .protectedPhone ? "protected_phone" : nil)
+        }
+    }
+
     /// حظر رقم هاتف
     func banPhone(_ phone: String, reason: String?) async -> Bool {
-        guard let adminId = currentUser?.id else { return false }
+        await banPhoneOutcome(phone, reason: reason) == .banned
+    }
+
+    /// حظر رقم هاتف — بنتيجته (الرقم المحمي يقول ذلك بدل «قد يكون ممنوعاً بالفعل»)
+    func banPhoneOutcome(_ phone: String, reason: String?) async -> BanOutcome {
+        guard let adminId = currentUser?.id else { return .failed }
         // الكويتي يُحفظ محلياً (٨ أرقام) كما كان، والأجنبي كاملاً برمز دولته — ليطابقه السيرفر
         // (كان يُحفظ أول ٨ أرقام من الأجنبي فلا يُجمَّد صاحبه ولا يُمنع تسجيله)
         let key = KuwaitPhone.banKey(phone)
-        guard key.count >= 8 else { return false }
+        guard key.count >= 8 else { return .failed }
         let normalizedPhone = key.count == 11 && key.hasPrefix("965") ? String(key.dropFirst(3)) : "+" + key
 
         do {
@@ -1433,10 +1485,14 @@ class AuthViewModel: ObservableObject {
                 .execute()
             Log.info("[BAN] تم حظر الرقم: \(Log.masked(normalizedPhone))")
             await fetchBannedPhones()
-            return true
+            return .banned
         } catch {
+            if (error as? PostgrestError)?.hint == "protected_phone" {
+                Log.info("[BAN] رقم محمي (المالك أو الفريق) — لا يُمنع: \(Log.masked(normalizedPhone))")
+                return .protectedPhone
+            }
             Log.error("[BAN] خطأ في حظر الرقم: \(error.localizedDescription)")
-            return false
+            return .failed
         }
     }
 
@@ -1468,6 +1524,8 @@ class AuthViewModel: ObservableObject {
         RealtimeManager.shared.unsubscribe()
         // «متزوجة بلا زوج مربوط» تبدأ منطوية للمستخدم التالي (مثل الأندرويد e82763d)
         AdminMarriedFold.isOpen = false
+        AdminMyPermissions.shared.clear()
+        serverViewerRole = nil
         lastAuthPhone = ""
         lastAuthDialingCode = ""
         bannedPhones = []
@@ -1517,8 +1575,10 @@ class AuthViewModel: ObservableObject {
     }
     @Published var pendingDeletionRequest: AccountDeletionRequest?
 
-    /// رسالة السيرفر إن كانت عربية، وإلا البديل
+    /// رسالة السيرفر إن كانت عربية، وإلا البديل. قبلها الرفض المعروف (`ErrorHelper.requestMessage`): بلا اتصال
+    /// «لا يوجد اتصال بالإنترنت. حاول مرة أخرى.»، وحدّ الطلبات (`rate_limited`) بنصّ السيرفر — كل نداء يمرّ من هنا
     static func serverMessage(_ error: Error, fallback: String) -> String {
+        if let known = ErrorHelper.requestMessage(error) { return known }
         if let pg = error as? PostgrestError,
            pg.message.range(of: "\\p{Arabic}", options: .regularExpression) != nil,
            L10n.isArabic {
@@ -1835,7 +1895,8 @@ class AuthViewModel: ObservableObject {
             // سينتظر موافقة لا يمكن أن تصل. نعرض خطأً ونُبقيه في شاشة التسجيل ليعيد المحاولة.
             guard profileVerified, let requestOutcome else {
                 Log.error("[REGISTER] ⛔️ تسجيل غير مكتمل — profileVerified=\(profileVerified), joinRequest=\(requestOutcome != nil)")
-                self.registrationError = L10n.t(
+                // حدّ طلبات الانضمام (`rate_limited`) أو بلا اتصال بنصّه، وإلا الرسالة العامة
+                self.registrationError = AdminRequestSource.failureText ?? L10n.t(
                     "تعذّر إكمال طلب الانضمام. تأكد من اتصالك بالإنترنت وحاول مرة أخرى.",
                     "Couldn't complete your join request. Check your internet connection and try again."
                 )
@@ -1902,7 +1963,7 @@ class AuthViewModel: ObservableObject {
         let details = "طلب انضمام — العضو موجود في الشجرة: \(existing.fullName) — لا يحتاج ربطاً، الموافقة تفعّله"
             + (typed.isEmpty || typed == existing.fullName ? "" : " (كتب في التسجيل: \(typed))")
         guard let outcome = await ensurePendingLinkRequest(profileId: existing.id, details: details) else {
-            self.registrationError = L10n.t(
+            self.registrationError = AdminRequestSource.failureText ?? L10n.t(
                 "تعذّر إكمال طلب الانضمام. تأكد من اتصالك بالإنترنت وحاول مرة أخرى.",
                 "Couldn't complete your join request. Check your internet connection and try again."
             )
@@ -2037,7 +2098,8 @@ class AuthViewModel: ObservableObject {
         } catch {
             Log.error("[Contact] ❌ خطأ إرسال رسالة التواصل: \(error.localizedDescription)")
             Log.error("[Contact] ❌ تفاصيل: \(error)")
-            contactMessageError = error.localizedDescription
+            // بلا اتصال · حدّ الطلبات بنصّ السيرفر؛ غيرها = رسالة الشاشة العامة (لا نصّ الخطأ التقني)
+            contactMessageError = ErrorHelper.requestMessage(error)
             self.isLoading = false
             return false
         }

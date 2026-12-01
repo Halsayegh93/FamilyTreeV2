@@ -136,30 +136,45 @@ enum WomenStore {
         childrenShownIds = Set(rows.lazy.filter { $0.childrenShown == true }.map(\.id))
         hiddenChildIds = Set(rows.lazy.flatMap { $0.hiddenChildren ?? [] })
         visibilitySupported = rows.contains { $0.spouseShown != nil || $0.childrenShown != nil }
-        let mapped = rows.map { r in
-            FamilyMember(
-                id: r.id,
-                firstName: r.firstName ?? "",
-                fullName: (r.fullName?.isEmpty == false ? r.fullName! : (r.firstName ?? "")),
-                birthDate: r.birthDate,
-                deathDate: r.deathDate,
-                isDeceased: r.isDeceased,
-                role: .member,
-                fatherId: r.parentId,                 // parent → father لإعادة استخدام الشجرة
-                motherId: r.motherId,
-                husbandId: r.husbandId,
-                photoURL: r.photoUrl,
-                isHiddenFromTree: r.isHiddenFromTree ?? false,
-                sortOrder: r.sortOrder ?? 0,
-                status: .active,
-                avatarUrl: r.avatarUrl,
-                isMarried: r.isMarried ?? false,
-                gender: (r.gender?.isEmpty == false ? r.gender! : "male"),
-                createdAt: r.createdAt
-            )
-        }
+        let mapped = rows.map(member(from:))
         cache = mapped
         return mapped
+    }
+
+    /// عقدة واحدة بمعرّفها — لمن يفتح مربّع امرأة ليست في القائمة المحمّلة («مخفيون» في «العائلة»). لا تمسّ الكاش. nil = لا
+    /// عقدة بهذا المعرّف
+    static func fetchNode(id: UUID) async throws -> FamilyMember? {
+        let rows: [WomenRow] = try await SupabaseConfig.client
+            .from("women_members")
+            .select()
+            .eq("id", value: id.uuidString)
+            .limit(1)
+            .execute()
+            .value
+        return rows.first.map(member(from:))
+    }
+
+    private static func member(from r: WomenRow) -> FamilyMember {
+        FamilyMember(
+            id: r.id,
+            firstName: r.firstName ?? "",
+            fullName: (r.fullName?.isEmpty == false ? r.fullName! : (r.firstName ?? "")),
+            birthDate: r.birthDate,
+            deathDate: r.deathDate,
+            isDeceased: r.isDeceased,
+            role: .member,
+            fatherId: r.parentId,                 // parent → father لإعادة استخدام الشجرة
+            motherId: r.motherId,
+            husbandId: r.husbandId,
+            photoURL: r.photoUrl,
+            isHiddenFromTree: r.isHiddenFromTree ?? false,
+            sortOrder: r.sortOrder ?? 0,
+            status: .active,
+            avatarUrl: r.avatarUrl,
+            isMarried: r.isMarried ?? false,
+            gender: (r.gender?.isEmpty == false ? r.gender! : "male"),
+            createdAt: r.createdAt
+        )
     }
 
     static func addChild(parentId: UUID, name: String, sortOrder: Int,
@@ -465,6 +480,8 @@ enum WomenStore {
             default: break
             }
         }
+        // بلا اتصال · حدّ الطلبات (`rate_limited`) بنصّ السيرفر
+        if let known = ErrorHelper.requestMessage(error) { return known }
         return L10n.t("لم يتم الحفظ. تحقّق من الاتصال وحاول مرة أخرى.",
                       "Not saved. Check your connection and try again.")
     }

@@ -142,11 +142,16 @@ nonisolated enum AdminMembersLogic {
         }
     }
 
-    /// قوائم المراجعة التي صارت فلاتر في «تصفية» العائلة (لا مربّعات ولا صفحات) — الروابط القديمة إليها تفتح «العائلة» بها
-    static let filterReviews: [Review] = [.gaps, .notOpened, .inactive]
+    /// خيارات «يحتاج مراجعة» في «تصفية» العائلة بترتيبها (لا مربّعات ولا صفحات) — الروابط القديمة إليها تفتح «العائلة» بها.
+    /// كل خيار للرجال والنساء (وخارج العائلة) بالفكرة نفسها (طلب المالك ٢٠٢٦-١١-٣٠ «كل شي بالعائلة يكون على هذا الطريقة»)،
+    /// و«مخفيون» قائمة وحدها (`AdminPeopleLogic.hiddenMode`)
+    static let filterReviews: [Review] = [.gaps, .notOpened, .inactive, .hidden]
 
-    /// فتح «العائلة» على قائمة مراجعة: الثلاث فلتر (الرجال وحدهم — قوائمهم من فهرس الرجال)، وغيرها صفحتها فوق الجذر
+    /// فتح «العائلة» على قائمة مراجعة: خيارات «تصفية» فلتر — هبوط من رقم للرجال وحدهم («بيانات ناقصة» في «الإحصاءات»،
+    /// «ما دخلوا أبداً» في الاستخدام) يبقى على {رجال} فأول رقم = الرقم المضغوط (T2)، و«مخفيون» على افتراض الصفحة؛ وغيرها
+    /// صفحتها فوق الجذر
     static func opening(review: Review) -> Opening {
+        if review == .hidden { return Opening(reviews: [.hidden]) }
         if filterReviews.contains(review) { return Opening(people: [.men], reviews: [review]) }
         return review == .death ? Opening(push: .deathDates) : Opening(push: .review(review))
     }
@@ -224,6 +229,24 @@ nonisolated enum AdminMembersLogic {
         let from = calendar.startOfDay(for: date)
         let to = calendar.startOfDay(for: now)
         return max(0, calendar.dateComponents([.day], from: from, to: to).day ?? 0)
+    }
+
+    /// سطر صفّ المرأة (ومن خارج العائلة) في نتائج «يحتاج مراجعة» بشكل صفّ الرجل (إصلاحات المنتقد ٢٠٢٦-١١-٣٠): «غائبون 21
+    /// يوماً» ← «آخر دخول …» (`lastSeen`، أو التاريخ بعد ٣٠ يوماً)، «لم يفتحوا التطبيق» ← «لم تدخل بعد»/«لم يدخل بعد».
+    /// nil = سطرها المعتاد (الزوج، الأب…) — «بيانات ناقصة» وحدها، أو بلا «يحتاج مراجعة»
+    /// - picked: خيارات «يحتاج مراجعة» المختارة · rowReviews: قوائم الصفّ نفسه · seen: آخر دخول حسابها المربوط
+    static func reviewLine(picked: Set<AdminMembersLanding.Review>, rowReviews: Set<AdminMembersLanding.Review>,
+                           seen: Date?, female: Bool, now: Date = Date(),
+                           date: (Date) -> String) -> String? {
+        let hits = picked.intersection(rowReviews)
+        if hits.contains(.inactive), let seen {
+            let days = daysSince(seen, now: now)
+            return lastSeen(days: days) ?? L10n.t("آخر دخول \(date(seen))", "Last seen \(date(seen))")
+        }
+        if hits.contains(.notOpened) {
+            return female ? L10n.t("لم تدخل بعد", "Hasn't signed in yet") : L10n.t("لم يدخل بعد", "Hasn't signed in yet")
+        }
+        return nil
     }
 
     /// أطول من هذا يُكتب التاريخ نفسه

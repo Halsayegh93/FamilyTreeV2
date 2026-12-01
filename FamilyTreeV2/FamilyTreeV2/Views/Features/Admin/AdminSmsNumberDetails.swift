@@ -181,7 +181,7 @@ final class SmsNumberDetailsStore: ObservableObject {
     @Published private(set) var loadingMore = false
     @Published private(set) var failed = false
     @Published private(set) var denied = false
-    /// «فك القفل» (المالك): يعمل الآن · تأكيد قبل النداء · نتيجته أو خطأه
+    /// «فك القفل» (`team.sms`): يعمل الآن · تأكيد قبل النداء · نتيجته أو خطأه
     @Published private(set) var unlocking = false
     @Published var confirmUnlock = false
     @Published var unlockNotice: SmsNotice?
@@ -256,7 +256,7 @@ final class SmsNumberDetailsStore: ObservableObject {
         enum CodingKeys: String, CodingKey { case wasLocked = "was_locked"; case clearedRequests = "cleared_requests" }
     }
 
-    /// «فك القفل» (المالك فقط، بعد التأكيد): يفك قفل الرقم ويمسح طلباته الأخيرة ثم تُعاد الصفحة
+    /// «فك القفل» (`team.sms`، بعد التأكيد): يفك قفل الرقم ويمسح طلباته الأخيرة ثم تُعاد الصفحة
     func unlock() {
         guard !unlocking else { return }
         unlocking = true
@@ -282,8 +282,8 @@ final class SmsNumberDetailsStore: ObservableObject {
                 let e = error as? SmsAdminError ?? SmsAdminError(code: "network")
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
                 unlockNotice = SmsNotice(title: e.title,
-                                         message: e.code == "owner_only"
-                                            ? L10n.t("فك القفل للمالك فقط.", "Only the owner can unlock a number.")
+                                         message: e.code == "owner_only" || e.code == "forbidden"
+                                            ? L10n.t("فك القفل ليس ضمن صلاحياتك.", "Unlocking isn’t within your permissions.")
                                             : e.message)
             }
         }
@@ -411,7 +411,7 @@ private struct SmsNumberDetailsContent: View {
                     .foregroundColor(DS.Color.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             } else if store.denied {
-                DSNoteCard(L10n.t("تفاصيل الرقم للمالك فقط.", "Number details are for the owner only."),
+                DSNoteCard(L10n.t("تفاصيل الرقم ليست ضمن صلاحياتك.", "Number details aren’t within your permissions."),
                            icon: "lock.fill", tint: DS.Color.warning)
             } else if store.failed && !store.loading {
                 DSNoteCard(L10n.t("تعذّر جلب تفاصيل الرقم الآن — اسحب للتحديث.", "Couldn't load number details — pull to refresh."),
@@ -426,13 +426,13 @@ private struct SmsNumberDetailsContent: View {
     }
 }
 
-/// «فك القفل» — المالك فقط (الصفحة أصلاً للمالك)
+/// «فك القفل» — «رسائل رمز الدخول» (`team.sms`؛ `kwtsms-admin unlock` يسأل السيرفر)
 private struct SmsUnlockButton: View {
     @ObservedObject var store: SmsNumberDetailsStore
     @EnvironmentObject var authVM: AuthViewModel
 
     var body: some View {
-        if authVM.isOwner {
+        if authVM.canUseSms {
             Button { store.confirmUnlock = true } label: {
                 AdminPillLabel(title: store.unlocking ? L10n.t("جاري فك القفل…", "Unlocking…") : L10n.t("فك القفل", "Unlock"),
                                icon: "lock.open", style: .soft, height: DS.Hub.pillHeightCard, fullWidth: true)

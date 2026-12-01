@@ -6,9 +6,8 @@ import Foundation
 //    (البحث الشامل وجدول الانتقال يقرآنها). لكل معرّف قسمه وبيته الواحد (`AdminCatalogHome`، spec B.7) وكلماته: الكلمات
 //    القديمة تجد البيت الجديد («المؤشرات» ← «الإحصاءات»، «الرسائل» ← صفحة «رسائل الأعضاء»…).
 //    الصفحة نفسها لكل بيت يرسمها `AdminToolCatalog.homePage(_:)` — المكان الواحد من المعرّف إلى الصفحة.
-// ٢) `AdminGateLogic`: رسالة `AdminAreaGate` حين يرفض قسماً — «هذا القسم للمالك فقط» للقسم المقصور على المالك بسقف جدول
-//    الأدوار وحده («التطبيق والنظام»: كل خاناته `isOwnerOnly`)، وغيره «هذا القسم ليس ضمن صلاحياتك» («الفريق والصلاحيات»
-//    يراه المدير).
+// ٢) `AdminGateLogic`: رسالة `AdminAreaGate` حين يرفض قسماً — «هذا القسم للمالك فقط» لقسم كل خاناته تحت سقف المالك، وغيره
+//    «هذا القسم ليس ضمن صلاحياتك». منذ ٢٠٢٦-١١-٣٠ لا سقف للمالك في الجدول (الترحيل 20261130210000)، فالبوابة تقول الثانية.
 // ٣) `AdminAreaNames` و`AdminAreaLayout` (٢٠٢٦-١١-٢٨، ترتيب المالك المعتمد `admin-ia`/`admin-sections`): أسماء الأقسام الستة،
 //    ومجموعات كل قسم بعناوينها الصغيرة وترتيبها — الصفحات ترسم عناوينها من هنا.
 //
@@ -39,6 +38,10 @@ nonisolated enum AdminCatalogTool: String, CaseIterable, Hashable {
     /// جديد (U19): «الأجهزة والإشعارات» صار بيتاً وحده (spec C.13) — كان مدموجاً في `access.usage` للمالك
     case accessDevices = "access.devices"
     case appSections = "app.sections"
+    /// جديد (إصلاحات المنتقد ٢٠٢٦-١١-٣٠): «الأقسام والقوائم» (وفيها «اعتماد الأخبار قبل نشرها») و«قواعد الأعضاء» بيتان
+    /// يجدهما البحث بكلماتهما — كانت كلماتهما تفتح جذر القسم
+    case appVisible = "app.visible"
+    case appRules = "app.rules"
     case appCategories = "app.categories"
     case appNames = "app.names"
     case appForceUpdate = "app.forceUpdate"
@@ -53,10 +56,16 @@ nonisolated enum AdminCatalogTool: String, CaseIterable, Hashable {
         // «الاستخدام» في «الإحصاءات» منذ ٢٠٢٦-١١-٢٨ (كان في «الفريق والأمان»)
         case .metricsFamily, .metricsApprovals, .accessUsage: return "metrics"
         case .teamMembers, .accessRegistration: return "team"
-        // رسائل رمز الدخول والأجهزة في «التطبيق والنظام» ← «النظام» منذ ٢٠٢٦-١١-٢٨ (للمالك وحده كما كانتا)
-        case .appSections, .appCategories, .appNames, .appForceUpdate, .appErrors, .accessSms, .accessDevices: return "app"
+        // رسائل رمز الدخول والأجهزة في «التطبيق والنظام» ← «النظام» منذ ٢٠٢٦-١١-٢٨. خانتاهما `team.sms`/`team.devices` تتبعان قسم
+        // «الفريق» على السيرفر (تُفتحان لغير المالك منذ ٢٠٢٦-١١-٣٠) — الفهرس يظهرهما بخانتيهما (`AdminToolCatalog`، `itemGated`)
+        case .appSections, .appVisible, .appRules, .appCategories, .appNames, .appForceUpdate, .appErrors, .accessSms,
+             .accessDevices: return "app"
         }
     }
+
+    /// تظهر بخانتها وحدها لا بقسمها في القوائم (`app`): رسائل رمز الدخول والأجهزة — خانتاهما تتبعان «الفريق» على السيرفر، فعضو
+    /// الفريق المسموح له بهما بلا قسم «النظام» يجدهما (٢٠٢٦-١١-٣٠)
+    var itemGated: Bool { self == .accessSms || self == .accessDevices }
 
     /// البيت الواحد الذي تفتحه الأداة (spec B.7، B.6 «AdminToolCatalog»)
     var home: AdminCatalogHome {
@@ -77,6 +86,8 @@ nonisolated enum AdminCatalogTool: String, CaseIterable, Hashable {
         case .accessUsage:        return .usage
         case .accessDevices:      return .devices
         case .appSections:        return .appRoot
+        case .appVisible:         return .visibleLists
+        case .appRules:           return .memberRules
         case .appCategories:      return .categories
         case .appNames:           return .familyNames
         case .appForceUpdate:     return .forceUpdate
@@ -139,10 +150,17 @@ nonisolated enum AdminCatalogTool: String, CaseIterable, Hashable {
                     "تسجيل فاشل", "بدون جهاز", "ما دخلوا"]
         case .appSections:
             // «حالة النظام» صارت حالة مربّع «التطبيق» وبطاقة حالته (spec B.2)
-            return ["التطبيق والنظام", "الفريق والنظام", "التطبيق", "لغة", "ميزات", "ديوانيات", "مشاريع", "استطلاعات", "أخبار", "اعتماد", "شجرة النساء",
-                    "الأقسام الظاهرة للأعضاء", "عداد", "تعديل", "حد", "حدّ التعديلات الذاتية",
-                    "صيانة", "تشغيل", "وضع الصيانة", "النظام", "حالة النظام", "معلومات", "إعادة التعيين", "افتراضي",
-                    "استعادة"]
+            // «اعتماد الأخبار» بيته «الأقسام والقوائم»، و«حدّ التعديلات» بيته «قواعد الأعضاء» (إصلاحات المنتقد ٢٠٢٦-١١-٣٠)
+            return ["التطبيق والنظام", "الفريق والنظام", "التطبيق",
+                    "صيانة", "تشغيل", "وضع الصيانة", "حالة التطبيق", "النظام", "حالة النظام", "معلومات", "إعادة التعيين",
+                    "افتراضي", "استعادة"]
+        case .appVisible:
+            return ["الأقسام والقوائم", "الأقسام الظاهرة", "الأقسام الظاهرة للأعضاء", "ما يظهر للأعضاء", "لغة", "ميزات",
+                    "ديوانيات", "مشاريع", "استطلاعات", "شجرة النساء",
+                    "اعتماد", "اعتماد الأخبار", "اعتماد الأخبار قبل نشرها", "مراجعة الأخبار"]
+        case .appRules:
+            return ["قواعد الأعضاء", "حدّ التعديلات", "حد التعديلات", "حدّ التعديلات الذاتية", "عداد", "إعادة ضبط العداد",
+                    "لقطة الشاشة", "منع لقطة الشاشة", "تنبيه الصورة", "تذكير الصورة"]
         case .appCategories:
             return ["تصنيفات", "قوائم"]
         case .appNames:
@@ -189,6 +207,10 @@ nonisolated enum AdminCatalogHome: String, CaseIterable, Hashable {
     case devices
     /// جذر «التطبيق» (`AdminAppAreaPage`)
     case appRoot
+    /// «الأقسام والقوائم» (`AdminAppGroupHost(tile: .visible)`) — وفيها «اعتماد الأخبار قبل نشرها»
+    case visibleLists
+    /// «قواعد الأعضاء» (`AdminAppGroupHost(tile: .rules)`) — حدّ التعديلات · لقطة الشاشة · تنبيه الصورة
+    case memberRules
     /// «تصنيفات الأخبار والمكتبة» (`CategoriesManagerView`)
     case categories
     /// «أسماء العوائل والفروع» (`AdminFamilyNamesView`)
@@ -348,7 +370,7 @@ nonisolated enum AdminAreaLayout {
         case .metricsApprovals:  return .approvals
         case .teamMembers:       return .team
         case .accessRegistration: return .people
-        case .appSections:       return .visible
+        case .appSections, .appVisible, .appRules: return .visible
         case .appCategories, .appNames: return .lists
         case .appForceUpdate:    return .operations
         case .accessSms, .accessDevices, .appErrors: return .system

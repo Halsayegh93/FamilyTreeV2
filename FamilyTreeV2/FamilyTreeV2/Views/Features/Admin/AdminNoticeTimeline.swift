@@ -4,8 +4,9 @@ import SwiftUI
 //
 // كان خطّاً زمنياً بنقاط ملوّنة (اختيار ٢٠٢٦-١١-٠٦). صار قوائم اللوحة الواحدة: كل قسم («يحتاج إجراء الآن»، اليوم، أمس…)
 // بطاقة بيضاء من صفوفها (`dsGroupedRow` — كل صفّ جزؤه، فيبقى السحب والتحديد لكل صفّ)، والصفّ:
-//   [مربّع النوع ٣٠ ممتلئ] العنوان ١٥ (غير المقروء متوسط + نقطة ذهبية) ……… الوقت [›]
-//                          النص ١٣ رمادي · ما تغيّر · مَن فعل [الحالة]
+//   [مربّع النوع ٤٠ بلونه + حرف الشخص على ركنه — عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠] العنوان ١٥ (غير المقروء متوسط + نقطة
+//                          ذهبية) ……… الوقت [›]
+//                          كلمة النوع بلونه · النص ١٣ رمادي · ما تغيّر · مَن فعل [الحالة]
 //                          [الملف] [تنبيه] · [شحن الرصيد]
 // في «يحتاج إجراء الآن» زرّ البيت الواحد كحلي في طرف الصفّ («إعلان» · «مراجعة» · «راجع» · «شحن الرصيد») — تحت النص من
 // أحجام إمكانية الوصول. الأزرار عناصر مستقلة للقارئ الصوتي، والنص عنصر واحد بإجراءاته («مقروء»، «حذف»).
@@ -102,7 +103,7 @@ struct AdminNoticeListRow: View {
         .padding(.vertical, DSNoticeMetrics.paddingV)
         .frame(maxWidth: .infinity, minHeight: DS.Hub.rowMinHeightTwoLines, alignment: .leading)
         .dsGroupedRow(position, radius: DS.Hub.cardRadius,
-                      dividerInset: DSNoticeMetrics.dividerInset(icon: DS.Hub.iconSquare, selecting: showsCircle),
+                      dividerInset: DSNoticeMetrics.dividerInset(icon: DS.Hub.inboxTypeSquare, selecting: showsCircle),
                       highlight: selecting && picked ? AppSection.admin.ink.opacity(DS.Opacity.tintFill) : nil)
     }
 
@@ -111,29 +112,44 @@ struct AdminNoticeListRow: View {
             if showsCircle {
                 DSNoticeSelectCircle(picked: picked, tint: AppSection.admin.ink)
             }
-            AdminIconSquare(symbol: item.icon, tint: item.tint, filled: true)
+            // مربّع النوع بلونه وحرف الشخص على ركنه — صفّ «الوارد» المعتمد (عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠)
+            AdminTypeSquare(icon: item.icon, fill: AdminInboxTypeFill.fill(for: item.tint), personName: item.person ?? "")
         }
     }
 
     // MARK: النص
 
+    /// الطلب والحالة المشتقة: نصّه (مَن ولماذا) عنواناً وكلمة نوعه تحته («سالم يطلب الانضمام» / «انضمام») — العيّنة؛
+    /// الباقي (النظام والنشاط) عنوانه كما هو وتحته «النوع · النص»
+    private var bodyAsTitle: Bool {
+        item.typeWord != nil && item.category == .action && !item.subtitle.isEmpty
+    }
+
+    private var shownTitle: String { bodyAsTitle ? item.subtitle : item.title }
+    private var shownLine: String { bodyAsTitle ? "" : item.subtitle }
+
+    /// «انضمام · سالم» — كلمة النوع بلون مربّعه، والفاصل رمادي فاتح، والنص ١٣ رمادي
+    private var lineText: Text {
+        let tone = item.isUnread || item.pinned ? DS.Color.textSecondary : DS.Color.textTertiary
+        let detail = Text(verbatim: shownLine).font(DS.Font.role(.subtitle)).foregroundColor(tone)
+        guard let word = item.typeWord, !word.isEmpty else { return detail }
+        let head = Text(verbatim: word).font(DS.Font.role(.inboxTypeWord)).foregroundColor(item.tint)
+        guard !shownLine.isEmpty else { return head }
+        return head + Text(verbatim: " · ").font(DS.Font.role(.subtitle)).foregroundColor(DS.Color.textTertiary) + detail
+    }
+
+    /// «تغييرات الأعضاء»: ثلاثة أسطر أقصى — الجملة · «تعديل عضو · الاسم» · مَن فعل (إصلاحات المنتقد ٢٠٢٦-١١-٣٠)
+    private var isChange: Bool { item.category == .changes }
+
     private var textBlock: some View {
         VStack(alignment: .leading, spacing: DSNoticeMetrics.lineGap) {
             titleLine
-            if !item.subtitle.isEmpty {
-                // الحالة المشتقة (الآن) نصّها كاملاً حتى ٣ أسطر، والإشعار سطران أقصى
-                Text(verbatim: item.subtitle)
-                    .dsFont(.subtitle)
-                    .foregroundColor(item.isUnread || item.pinned ? DS.Color.textSecondary : DS.Color.textTertiary)
-                    .lineLimit(item.pinned ? 3 : 2)
+            if !shownLine.isEmpty || item.typeWord != nil {
+                // الحالة المشتقة (الآن) نصّها كاملاً حتى ٣ أسطر، والإشعار سطران أقصى، وتغيير العضو سطر واحد
+                lineText
+                    .lineLimit(item.pinned ? 3 : (isChange ? (typeSize.isAccessibilitySize ? 2 : 1) : 2))
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-            }
-            if let fields = changedFields {
-                Text(verbatim: fields)
-                    .dsFont(.subtitle)
-                    .foregroundColor(DS.Color.textTertiary)
-                    .lineLimit(1)
             }
             metaLine
         }
@@ -155,10 +171,11 @@ struct AdminNoticeListRow: View {
 
     private var titleLine: some View {
         HStack(alignment: .firstTextBaseline, spacing: DS.Spacing.sm) {
-            Text(verbatim: item.title)
+            Text(verbatim: shownTitle)
                 .dsFont(item.isUnread ? .rowTitle : .body)
                 .foregroundColor(DS.Color.textPrimary)
-                .lineLimit(2)
+                // تغيير العضو ثلاثة أسطر أقصى بالحجم العادي، ويلتفّ بأحجام إمكانية الوصول (لا يُقصّ — البند ١٧)
+                .lineLimit(isChange && item.meta != nil && !typeSize.isAccessibilitySize ? 1 : (typeSize.isAccessibilitySize ? 3 : 2))
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: DS.Spacing.xs)
@@ -179,12 +196,7 @@ struct AdminNoticeListRow: View {
         }
     }
 
-    /// «قبل ← بعد» مكانه مربّع التفاصيل (spec B.7)؛ في الصفّ أسماء ما تغيّر فقط: «تاريخ الميلاد · الصورة +2»
-    private var changedFields: String? {
-        guard let changes = item.rich?.changes, !changes.isEmpty else { return nil }
-        let names = changes.prefix(2).map(\.displayLabel).joined(separator: " · ")
-        return changes.count > 2 ? "\(names) +\(changes.count - 2)" : names
-    }
+    // «قبل ← بعد» مكانه مربّع التفاصيل (spec B.7)، وما تغيّر في جملة العنوان («تغيّر: تاريخ الميلاد…») — لا سطر رابع
 
     /// مَن فعل («أضافه أبوه فهد»، «بواسطة: فيصل») وحالة الابن المضاف
     @ViewBuilder
@@ -195,7 +207,7 @@ struct AdminNoticeListRow: View {
                     Text(verbatim: meta)
                         .dsFont(.subtitle)
                         .foregroundColor(DS.Color.textTertiary)
-                        .lineLimit(2)
+                        .lineLimit(isChange && !typeSize.isAccessibilitySize ? 1 : 2)
                 }
                 if let child {
                     AdminSelfChildStatusChip(review: child.review)

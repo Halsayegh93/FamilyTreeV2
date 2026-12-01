@@ -83,7 +83,7 @@ struct AdminMemberCounts: Equatable {
     var womenDeceased: Int? { women.flatMap { w in womenAlive.map { w - $0 } } }
     var totalDeceased: Int? { total.flatMap { t in totalAlive.map { t - $0 } } }
 
-    /// الرجال من أعضاء الشجرة المحمّلة
+    /// الرجال من أعضاء الشجرة المحمّلة — بقاعدة رأس الشجرة نفسها (`AdminMenCount`)
     @MainActor
     mutating func setMen(from all: [FamilyMember]) {
         guard !all.isEmpty else { return }
@@ -92,7 +92,7 @@ struct AdminMemberCounts: Equatable {
         // وحساب المرأة (`isWomanAccount`) ليس رجلاً — تُعدّ مرة واحدة بعقدتها في شجرة النساء (`setWomen`)
         // وابن البنت (`DaughterSonsIndex`) ليس من شجرة الرجال — بيته شجرة النساء
         let sons = DaughterSonsIndex.shared.ids
-        for m in all where m.role != .pending && m.hasName && !m.isWomanAccount && !sons.contains(m.id) {
+        for m in all where AdminMenCount.counts(m, daughterSons: sons) {
             total += 1
             if m.isDeceased != true { alive += 1 }
         }
@@ -122,8 +122,7 @@ struct AdminMemberCounts: Equatable {
         guard store.loaded, !all.isEmpty else { return }
         let sons = DaughterSonsIndex.shared.ids
         let men = all.filter {
-            $0.role != .pending && $0.hasName && !$0.isWomanAccount && !sons.contains($0.id)
-                && $0.isDeceased != true && store.info($0.id) != nil
+            AdminMenCount.counts($0, daughterSons: sons) && $0.isDeceased != true && store.info($0.id) != nil
         }.count
         let outside = WomenStore.outsideFamilyIds
         let linked = WomenStore.linkedUserByWoman
@@ -397,5 +396,14 @@ struct AdminHeaderIcon: View {
                 }
             }
             .contentShape(Circle())
+    }
+}
+
+/// من يُعدّ «رجلاً» في أرقام الإدارة («اليوم»، «العائلة»، «الإحصاءات») — قاعدة رأس شجرة العائلة نفسها
+/// (`FamilyMember.isCountable`: لا معلّق ولا حساب امرأة ولا موقوف ولا مخفي من الشجرة ولا سجلّ بلا اسم) وبلا ابن البنت
+/// (بيته شجرة النساء). طلب المالك ٢٠٢٦-١١-٣٠ «وحّد الرقمين»: كانت الإدارة تعدّ المخفيين (2,752) والشجرة لا (2,750).
+nonisolated enum AdminMenCount {
+    static func counts(_ m: FamilyMember, daughterSons: Set<UUID>) -> Bool {
+        m.isCountable && !daughterSons.contains(m.id)
     }
 }

@@ -238,7 +238,8 @@ struct EditProfileView: View {
             .dsAlert(L10n.t("خطأ", "Error"), isPresented: $showSaveError) {
                 Button(L10n.t("حسناً", "OK")) {}
             } message: {
-                Text(L10n.t("تعذر الحفظ. حاول مرة أخرى.", "Save failed. Try again."))
+                // طلب للإدارة رُفض برفض معروف (بلا اتصال، حدّ الطلبات بنصّ السيرفر) — وإلا الرسالة العامة
+                Text(AdminRequestSource.failureText ?? L10n.t("تعذر الحفظ. حاول مرة أخرى.", "Save failed. Try again."))
             }
             .dsAlert(
                 L10n.t("إرسال للإدارة", "Send to Admins"),

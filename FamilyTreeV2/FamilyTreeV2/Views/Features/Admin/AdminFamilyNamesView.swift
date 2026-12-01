@@ -18,7 +18,8 @@ struct AdminFamilyNamesView: View {
     @State private var renameText = ""
     @State private var deleting: FamilyNameOption?
 
-    private var canManage: Bool { authVM.canManageSettings || authVM.isAdmin }
+    /// «إعدادات التطبيق» (`app.settings`) — السيرفر يكتب `family_names` بها وحدها (الترحيل 20261130210000)
+    private var canManage: Bool { authVM.canManageSettings }
 
     /// لون مجال «الشجرة والأعضاء»
     private let tint = DS.Color.composerProject

@@ -3,7 +3,8 @@ import Foundation
 // MARK: - منطق «إشعارات الإدارة» الخالص (إعادة تصميم الإدارة ٢٠٢٦-١١-٢٦، الوحدة U18 — spec C.15)
 //
 // ما لا يحتاج SwiftUI ولا السيرفر، في مكان واحد يُفحص بلا محاكي:
-//   • الفلاتر الخمسة (بُعد واحد = شرائح تلتفّ، spec A.9) وأعدادها
+//   • الفلاتر (بُعد واحد: مربّعات الرأس الثلاثة «يحتاج إجراء · النشاط · النظام»، و«الكل» = بلا تحديد — القرار ٥ ٢٠٢٦-١١-٣٠) وأعدادها
+//     — المربّعات تقسم القائمة (كل إشعار في مربّع واحد، والطلب المعالَج في «النشاط»)، فمجموعها = كل ما في القائمة
 //   • الأقسام: «يحتاج إجراء الآن» أولاً (الحالات المشتقة ثم إشعارات تنتظر قراراً)، ثم الأيام الأحدث أولاً
 //   • ما ترسمه الصفحة مكان القائمة من حال المخزن (`AdminStoreHealth`): هيكل · خطأ + «أعد المحاولة» · فارغ · فارغ بالفلتر
 //   • نتيجة جلب `AdminNoticeStore`: نجح، أو سبب الفشل الذي يُسجَّل
@@ -22,20 +23,44 @@ nonisolated enum AdminNoticeCategory: String, Hashable {
 nonisolated enum AdminNoticeLogic {
     // MARK: الفلاتر
 
-    /// شرائح الصفحة — بُعد واحد، خمسة خيارات (spec A.9 الاستعمال ١)
+    /// فلاتر الصفحة — بُعد واحد. منذ عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠ (القرار ٥): ثلاثة مربّعات أعداد في الرأس (يحتاج إجراء ·
+    /// النشاط · النظام)، و«النشاط» يجمع «تغييرات الأعضاء» و«نشاط الفريق»، و«الكل» = بلا تحديد
     enum Filter: String, CaseIterable, Identifiable, Hashable {
-        case all, action, changes, team, system
+        case all, action, activity, system
         var id: String { rawValue }
 
         var title: String {
             switch self {
-            case .all:     return L10n.t("الكل", "All")
-            case .action:  return L10n.t("يحتاج إجراء", "Needs action")
-            case .changes: return L10n.t("تغييرات الأعضاء", "Member changes")
-            case .team:    return L10n.t("نشاط الفريق", "Team activity")
-            case .system:  return L10n.t("النظام", "System")
+            case .all:      return L10n.t("الكل", "All")
+            case .action:   return L10n.t("يحتاج إجراء", "Needs action")
+            case .activity: return L10n.t("النشاط", "Activity")
+            case .system:   return L10n.t("النظام", "System")
             }
         }
+
+        /// رمز مربّع الرأس
+        var icon: String {
+            switch self {
+            case .all:      return "tray.full"
+            case .action:   return "list.clipboard"
+            case .activity: return "point.3.filled.connected.trianglepath.dotted"
+            case .system:   return "slider.horizontal.3"
+            }
+        }
+    }
+
+    /// مربّعات الرأس بترتيبها (من اليمين) — «الكل» ليس مربّعاً: هو حال «بلا تحديد»
+    static let tiles: [Filter] = [.action, .activity, .system]
+
+    /// رقم المربّع: عدد فلتره (والصفر صفر باهت) — nil قبل وصول البيانات («—»)
+    static func tileCount(_ filter: Filter, counts: [Filter: Int], ready: Bool) -> Int? {
+        guard ready else { return nil }
+        return counts[filter] ?? 0
+    }
+
+    /// الضغط على مربّع: يختاره، والضغط على المختار يرجع «الكل» (بلا تحديد)
+    static func toggled(_ current: Filter, tapped: Filter) -> Filter {
+        current == tapped ? .all : tapped
     }
 
     /// ما يحتاجه المنطق من الصفّ
@@ -49,14 +74,17 @@ nonisolated enum AdminNoticeLogic {
         var date: Date
     }
 
+    /// المربّعات الثلاثة تقسم كل إشعار في القائمة على مربّع واحد (إصلاحات المنتقد ٢٠٢٦-١١-٣٠، البند ١٠): مجموع أرقامها = كل
+    /// ما في القائمة. ما يحتاج إجراء ← «يحتاج إجراء»؛ «النظام» ← «النظام»؛ والباقي ← «النشاط» (تغييرات الأعضاء ونشاط الفريق
+    /// — القرار ٥ — والطلبات التي عولجت)
+    static func tile(_ fact: Fact) -> Filter {
+        if fact.needsAction || fact.pinned { return .action }
+        if fact.category == .system { return .system }
+        return .activity
+    }
+
     static func matches(_ fact: Fact, _ filter: Filter) -> Bool {
-        switch filter {
-        case .all:     return true
-        case .action:  return fact.needsAction
-        case .changes: return fact.category == .changes
-        case .team:    return fact.category == .team
-        case .system:  return fact.category == .system
-        }
+        filter == .all || tile(fact) == filter
     }
 
     static func counts(_ facts: [Fact]) -> [Filter: Int] {

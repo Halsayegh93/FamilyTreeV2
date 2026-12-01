@@ -457,8 +457,10 @@ struct EditChildSheet: View {
 
             isSaving = false
             if success, requestFailed {
-                errorMessage = L10n.t("حُفظت التعديلات، لكن تعذّر إرسال طلب الوفاة للإدارة. يرجى المحاولة مرة أخرى.",
-                                      "Changes saved, but the death request couldn't be sent. Try again.")
+                // السبب المعروف (بلا اتصال، حدّ الطلبات بنصّ السيرفر) مكان «يرجى المحاولة مرة أخرى»
+                errorMessage = L10n.t("حُفظت التعديلات، لكن تعذّر إرسال طلب الوفاة للإدارة.",
+                                      "Changes saved, but the death request couldn't be sent.")
+                    + " " + (adminRequestVM.lastTreeEditError ?? L10n.t("يرجى المحاولة مرة أخرى.", "Try again."))
                 showErrorAlert = true
             } else if success {
                 deathRequestSent = deathNeedsApproval

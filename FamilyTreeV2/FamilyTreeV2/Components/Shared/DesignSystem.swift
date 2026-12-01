@@ -92,6 +92,11 @@ enum DS {
         static let inboxChipLine = SwiftUI.Color.adaptive(light: "#D3D8DE", dark: "#3A424C")
         static let inboxDoneFill     = SwiftUI.Color(hex: "#2E7D4F")
         static let inboxMessagesFill = SwiftUI.Color(hex: "#1E7A86")
+        /// البلاغ والشكوى والإخفاء (قرار المالك ٢٠٢٦-١١-٣٠، عيّنة تنظيم الإدارة — القرار ٦؛ ثم «خله بنفسجي واضح» واختار «أ»):
+        /// بنفسجي واضح ثابت بالوضعين، الأبيض فوقه ٧٫٥:١ — والأحمر لـ«عاجل» وحده
+        static let inboxReportFill = SwiftUI.Color(hex: "#6A35B8")
+        /// كلمة النوع بلون مربّعها: فاتح = المربّع نفسه (٧٫٥:١ على الأبيض)، وداكن أفتح (٨٫٨:١ على البطاقات الداكنة)
+        static let inboxReportInk = SwiftUI.Color.adaptive(light: "#6A35B8", dark: "#C9B3F5")
 
         // Gradients
         // الهوية: الأزرار والهيدرات والبطاقات بلون واحد بدون تدرّج — يبقى الاسم للتوافق.
@@ -234,6 +239,12 @@ enum DS {
         static let adminRole      = SwiftUI.Color.adaptive(light: "#7E3F42", dark: "#EDA9A8") // وردي عنّابي
         static let monitorRole    = SwiftUI.Color.adaptive(light: "#286153", dark: "#97CBB9") // أخضر نعناعي
         static let supervisorRole = SwiftUI.Color.adaptive(light: "#6C4F20", dark: "#D9B88A") // ذهبي
+        /// مربّع الدور في «فريق الإدارة» (عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠، الجزء ٨): لون الدور الفاتح ثابتاً بالوضعين تحت رمز
+        /// أبيض (٧٫٧ · ٧٫٨ · ٧٫٢ · ٧٫٦ :١)
+        static let ownerRoleFill      = SwiftUI.Color(hex: "#594C7A")
+        static let adminRoleFill      = SwiftUI.Color(hex: "#7E3F42")
+        static let monitorRoleFill    = SwiftUI.Color(hex: "#286153")
+        static let supervisorRoleFill = SwiftUI.Color(hex: "#6C4F20")
         static let memberRole     = SwiftUI.Color.adaptive(light: "#32587C", dark: "#9DC2E7") // أزرق
         static let pendingRole    = slate   // رصاصي
 
@@ -2329,6 +2340,8 @@ extension DS.TextRole {
     static let treeNodeMicro = DS.TextRole(size: 8.5, weight: .heavy)
     /// كلمة «زوجة» داخل مربّع الزوجة الصغير، واسمها تحته
     static let treeNodeTiny = DS.TextRole(size: 8, weight: .semibold)
+    /// «أنت هنا» فوق عقدتك في الشجرتين — ١٤ شبه عريض (كانت `badge` ١١ — المالك ٢٠٢٦-١١-٣٠ «نكبر نص انت هنا»)
+    static let treeYouHere = DS.TextRole(size: 14, weight: .semibold)
 }
 
 extension DS.Glyph {
@@ -2677,6 +2690,13 @@ extension DS {
         static let inboxPersonBadgeRing: CGFloat = 2
         /// إزاحة دائرة الشخص خارج ركن المربّع (جهة النص)
         static let inboxPersonBadgeOffset: CGFloat = DS.Spacing.sm
+        /// محرّر «صلاحيات الأدوار» (عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠، القرار ٤): شريط الدور ٤٠، وشريط الكلمات الثلاث في الصفّ
+        /// ٣٢ (لمسه بارتفاع الصفّ ٤٤)، وزاويته، وخلفية رأس القسم الرملية الخفيفة
+        static let roleStripHeight: CGFloat = 40
+        static let accessStripSegment: CGFloat = 30
+        static let accessStripHeight: CGFloat = 34
+        static let accessStripRadius: CGFloat = DS.Radius.md
+        static let accessHeaderFill = DS.Color.cardBackgroundSoft.opacity(0.6)
         /// رأس «الوارد» (العيّنة inbox-header ٢٠٢٦-١١-٢٨): دائرتا «تحديد» و«الإعدادات» متساويتان — زجاج أبيض ١٠٪ بإطار ١٦٪
         static let inboxCircle: CGFloat = 38
         static let inboxCircleFill = SwiftUI.Color.white.opacity(0.10)
@@ -2912,6 +2932,18 @@ extension DS {
         static let padding: CGFloat = DS.Spacing.md
         static let minHeight: CGFloat = 52
     }
+
+    /// الرسالة العلوية (`DSTopNotice`، طلب المالك ٢٠٢٦-١٢-٠١ «خلها رسالة علوية»): تنزل تحت شريط الحالة — رمز + سطران —
+    /// وتختفي وحدها، والضغط أو السحب لأعلى يغلقها؛ النزول والصعود ومهلة الاختفاء من `MomentToast`
+    enum TopNotice {
+        /// تبقى ظاهرة ثم تصعد وتختفي — عرضها ثانيةً يعيد المهلة
+        static let hold: Double = 3
+        /// سحب لأعلى بهذا القدر يغلقها
+        static let dismissDrag: CGFloat = 24
+        static let radius: CGFloat = DS.Radius.lg
+        static let maxWidth: CGFloat = DS.Landscape.alertMaxWidth
+        static let glyph: CGFloat = DS.Glyph.lg
+    }
 }
 
 extension DS.Hub {
@@ -3088,6 +3120,12 @@ extension DS {
         static let tileHonestText = SwiftUI.Color(hex: "#F7F1E6")
         /// شريط الملاحظة الذهبي تحت الشبكة: عرض الحدّ الذهبي
         static let stripEdge: CGFloat = 3
+        /// خانات «طلب تعديل» الصغيرة (اختيار المالك ٢٠٢٦-١١-٣٠ «أ — ٣ في الصف»): ثلاث في الصف واثنتان من أحجام إمكانية
+        /// الوصول، مربّعة وتطول ولا تُقصّ إن كبر الخط، بحلقة أيقونة أصغر — والإخفاء شريط آخرها بعرض المربّع
+        static let tileColumns = 3
+        static let tileColumnsLarge = 2
+        static let tileSmallIconRing: CGFloat = 30
+        static let tileSmallRadius: CGFloat = 12
 
         // ألوان خانات «طلب تعديل» (ثابتة تحت نصّ أبيض في الوضعين): البداية ← النهاية
         static let tileAdd = (SwiftUI.Color(hex: "#4A8469"), SwiftUI.Color(hex: "#3A715A"))

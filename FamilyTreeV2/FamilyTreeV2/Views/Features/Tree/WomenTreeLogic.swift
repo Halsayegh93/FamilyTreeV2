@@ -22,6 +22,33 @@ nonisolated enum WomenNodeTag: Equatable {
     }
 }
 
+/// إطار العقدة حسب نوع العضو (اختيار المالك «ج» ٢٠٢٦-١٢-٠١، مفحوص: tests/admin-redesign/W4): الشكل واللون كما هما،
+/// والإطار يقول من هو — من العائلة إطار بلونه كما اليوم، ومن خارج العائلة ذهبي متقطّع، وأبناء البنات مزدوج بلونه.
+/// إطار واحد للشخص أينما ظهر (تحت أبيه أو جنب زوجه)
+nonisolated enum WomenNodeFrame: Equatable {
+    /// إطار بلونه كما اليوم
+    case family
+    /// إطار ذهبي متقطّع
+    case outside
+    /// إطار مزدوج بلونه
+    case daughterChild
+
+    /// - fatherInTree: أبوه سجلّ في شجرة النساء
+    /// - hasHusband: لها زوج (`husband_id`)
+    /// - outside: سجلّات «من خارج العائلة» (`WomenStore.outsideFamilyIds`؛ فارغة إن غاب العمود)
+    static func resolve(id: UUID, isFemale: Bool, fatherId: UUID?, motherId: UUID?,
+                        fatherInTree: Bool, hasHusband: Bool, outside: Set<UUID>) -> WomenNodeFrame {
+        switch WomenNodeTag.resolve(id: id, isFemale: isFemale, fatherId: fatherId, motherId: motherId, outside: outside) {
+        case .daughterSon?, .daughterDaughter?: return .daughterChild
+        case .outsideFamily?: return .outside
+        case nil: break
+        }
+        // الزوجة الوافدة: لها زوج ولا أب لها في الشجرة — نفس قاعدة `WomenFocusTarget`
+        if isFemale && hasHusband && !fatherInTree { return .outside }
+        return .family
+    }
+}
+
 /// عقدة المستخدم في شجرة النساء لزرّ «موقعك» — بالمعرّفات وحدها (كان تخميناً بأول ٣ كلمات من الاسم فيوصل لغيره):
 /// ١) عقدة بمعرّف ملفه نفسه (الرجل: عقدته المرآة؛ ابن/بنت البنت بمعرّف ملفه) ٢) عقدة مربوطة بحسابه (`linked_user_id`)
 nonisolated enum WomenMyNode {
@@ -122,6 +149,19 @@ nonisolated struct WomenSpouseGeometry: Equatable {
     /// قطر شكل الزوج/الزوجة
     var husbandSquare: CGFloat { 92 * k }
     var wifeSquare: CGFloat { husbandSquare }
+    /// دائرة زوج البنت من خارج العائلة بحجم عقدة البنت نفسها (طلب المالك ٢٠٢٦-١٢-٠١ «كبر دائرة زوج من خارج العائلة»)
+    var outsideHusbandSquare: CGFloat { circle }
+    /// قطر دائرة الزوج: الكبيرة لمن هو من خارج العائلة، و٩٢ للزوج من العائلة (`spouse_shown`)
+    func husbandSquare(outside: Bool) -> CGFloat { outside ? outsideHusbandSquare : husbandSquare }
+    /// الخط الذهبي إلى الحافة القريبة من دائرة الزوج بمقاسها الفعلي
+    func husbandLineTo(outside: Bool) -> CGFloat { husbandCellX - husbandSquare(outside: outside) / 2 }
+
+    /// إطار العقدة حسب نوع العضو (`WomenNodeFrame`) — كلها × k عند الرسم: سماكة الخط، والتقطيع (خطّ / فراغ)،
+    /// وبعد الحلقة الأولى والثانية (المزدوج) عن حافة الشكل — الحلقة الأولى هي إطار اليوم نفسه
+    static let frameLine: CGFloat = 2
+    static let frameDash: [CGFloat] = [5, 3.5]
+    static let frameInner: CGFloat = 2.5
+    static let frameOuter: CGFloat = 6.5
     /// عرض خليته وكبسولة اسمه
     var husbandCellW: CGFloat { 150 * k }
     var wifeCellW: CGFloat { husbandCellW }

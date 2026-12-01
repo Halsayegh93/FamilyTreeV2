@@ -810,8 +810,14 @@ extension TreePlace {
                     return TreePlace(tree: .men, change: .outsideWife(husbandId: r.requesterId, name: lines.name),
                                      kindLabel: kindLabel)
                 case .mother:
-                    return TreePlace(tree: .men, change: .subject(r.requesterId), kindLabel: kindLabel,
-                                     noteOverride: L10n.t("أمّ من خارج العائلة: \(lines.name)", "Mother from outside the family: \(lines.name)"))
+                    // مكان من تُضاف له الأم: «لـ:» في شجرة النساء، أو صاحبة الطلب (حساب امرأة ← عقدتها)، وإلا الرجل
+                    // في شجرة الرجال. كان يبحث عن صاحبة الطلب في شجرة الرجال فيقول «لا يمكن تحديد مكانه» (٢٠٢٦-١٢-٠١)
+                    let note = L10n.t("أمّ من خارج العائلة: \(lines.name)", "Mother from outside the family: \(lines.name)")
+                    if let childId = motherChildNode(lines, parent: p?.parentMemberId.flatMap(UUID.init(uuidString:)),
+                                                     requester: r.requesterId, data: data) {
+                        return TreePlace(tree: .women, change: .subject(childId), kindLabel: kindLabel, noteOverride: note)
+                    }
+                    return TreePlace(tree: .men, change: .subject(r.requesterId), kindLabel: kindLabel, noteOverride: note)
                 case nil:
                     guard let f = p?.parentMemberId.flatMap(UUID.init(uuidString:)), data.man(f) != nil else { return nil }
                     return TreePlace(tree: .women, change: .add(name: lines.name, female: true), addFatherId: f,
@@ -846,6 +852,22 @@ extension TreePlace {
             if (p?.reason ?? "").hasPrefix("profile_") { return nil }
             return TreePlace(tree: tree, change: .subject(target), kindLabel: kindLabel)
         }
+    }
+
+    /// عقدة من تُضاف لها الأم في شجرة النساء: «لـ:» بالاسم الكامل (تحت أبيها المرفق أولاً، أو الوحيدة بالاسم)،
+    /// وإلا صاحبة الطلب إن كانت حساب امرأة مربوطاً بعقدتها. nil = رجل ← مكانه في شجرة الرجال
+    static func motherChildNode(_ lines: WomenTreeRequestLines, parent: UUID?, requester: UUID,
+                                data: TreePlaceData) -> UUID? {
+        if let who = lines.forWhom?.trimmingCharacters(in: .whitespacesAndNewlines), !who.isEmpty {
+            let named = data.women.filter { $0.fullName.trimmingCharacters(in: .whitespacesAndNewlines) == who }
+            if let w = named.first(where: { parent != nil && $0.fatherId == parent }) ?? (named.count == 1 ? named.first : nil) {
+                return w.id
+            }
+        }
+        if let m = data.man(requester), m.isWomanAccount, let node = WomenStore.node(forAccount: requester) {
+            return node.id
+        }
+        return nil
     }
 
     /// تغيير الاسم (`new_value` = الاسم الجديد)؛ تغيير العائلة تعريف فقط

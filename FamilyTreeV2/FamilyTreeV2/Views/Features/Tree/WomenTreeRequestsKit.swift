@@ -6,28 +6,23 @@ import SwiftUI
 // الألوان: الإضافة أخضر، تعديل البيانات كحلي، الوفاة رمادي، الحذف أحمر — ونقطة ذهبية على الطلبات الجديدة.
 // ثلاث في السطر، والسطر الأخير الناقص في الوسط (لا خانة يتيمة على الطرف). بلا «إضافة صورة» (لا صور للإناث).
 
-/// طلبات تعديل البيانات الجديدة — كلها تصل للإدارة طلباً يدوياً (`other`) لا يُنفَّذ تلقائياً عند القبول
+/// طلبات تعديل البيانات — تُنفَّذ عند القبول (`private.apply_women_request`) عدا «طلب آخر» اليدوي.
+/// «تاريخ وفاة» للمتوفّاة = نوع `deceased` نفسه بالتاريخ (توحيد ٢٠٢٦-١١-٣٠)، و«إخفاء من الشجرة» = `delete` الذي صار
+/// إخفاءً على السيرفر (20261130230000) — الأسماء من `MemberCardLogic.requestTitle` الواحدة للشجرتين
 enum WomanEditRequest: String, Identifiable {
-    case editName, editBirth, deceased, other, delete
+    case editName, editBirth, deceased, deathDate, other, delete
     var id: String { rawValue }
 
-    var title: String {
-        switch self {
-        case .editName: return L10n.t("تعديل اسم", "Edit name")
-        case .editBirth: return L10n.t("تعديل ميلاد", "Edit birth")
-        case .deceased: return L10n.t("تسجيل وفاة", "Record death")
-        case .other: return L10n.t("طلب آخر", "Other request")
-        case .delete: return L10n.t("طلب حذف", "Request deletion")
-        }
-    }
+    var title: String { MemberCardLogic.requestTitle("req." + rawValue) }
     /// عنوان مربّع الطلب وسطره في «الوارد» (بالعربية دائماً — بيانات تقرؤها الإدارة)
     var sourceTitle: String {
         switch self {
         case .editName: return "طلب تعديل اسم"
         case .editBirth: return "طلب تعديل تاريخ الميلاد"
         case .deceased: return "طلب تسجيل وفاة"
+        case .deathDate: return "طلب إضافة تاريخ وفاة"
         case .other: return "طلب آخر"
-        case .delete: return "طلب حذف"
+        case .delete: return "طلب إخفاء من الشجرة"
         }
     }
     var boxTitle: String {
@@ -35,8 +30,9 @@ enum WomanEditRequest: String, Identifiable {
         case .editName: return L10n.t("طلب تعديل اسم", "Request a name change")
         case .editBirth: return L10n.t("طلب تعديل تاريخ الميلاد", "Request a birth date change")
         case .deceased: return L10n.t("طلب تسجيل وفاة", "Request recording a death")
+        case .deathDate: return L10n.t("طلب إضافة تاريخ وفاة", "Request adding a death date")
         case .other: return L10n.t("طلب آخر", "Other request")
-        case .delete: return L10n.t("طلب حذف", "Request deletion")
+        case .delete: return L10n.t("طلب إخفاء من الشجرة", "Request hiding from the tree")
         }
     }
     /// أيقونات طلبات شجرة العائلة نفسها (`TreeEditAction.iconName`) — تصميم واحد في الشجرتين
@@ -45,8 +41,9 @@ enum WomanEditRequest: String, Identifiable {
         case .editName: return TreeEditAction.editName.iconName
         case .editBirth: return TreeEditAction.editBirth.iconName
         case .deceased: return TreeEditAction.deceased.iconName
+        case .deathDate: return TreeEditAction.addDeathDate.iconName
         case .other: return TreeEditAction.other.iconName
-        case .delete: return TreeEditAction.delete.iconName
+        case .delete: return "eye.slash"   // الإخفاء — رمز شجرة العائلة نفسه
         }
     }
 }
@@ -174,6 +171,8 @@ struct WomanEditRequestBox: View {
     let kind: WomanEditRequest
     let womanName: String
     let currentFirstName: String
+    /// «تاريخ وفاة»: التاريخ المسجّل (YYYY-MM-DD) يبدأ به المنتقي بدل اليوم — nil = اليوم
+    var currentDeathDate: String? = nil
     let isBusy: Bool
     let onSend: (_ lines: [String], _ value: WomanEditValue) -> Void
     let onCancel: () -> Void
@@ -190,13 +189,14 @@ struct WomanEditRequestBox: View {
         switch kind {
         case .editName, .other: return !trimmed.isEmpty
         case .editBirth: return hasDate
+        case .deathDate: return true   // التاريخ مطلوب ومختار دائماً (بلا مفتاح)
         case .deceased, .delete: return true
         }
     }
 
     private var tint: Color {
         switch kind {
-        case .deceased: return DS.Color.textSecondary
+        case .deceased, .deathDate: return DS.Color.textSecondary
         case .delete: return DS.Color.error
         default: return DS.Color.actionNavy
         }
@@ -221,7 +221,7 @@ struct WomanEditRequestBox: View {
             canSubmit: canSend,
             isBusy: isBusy,
             note: L10n.t("يُرسل للإدارة للمراجعة", "Sent to the administration for review"),
-            hasUnsavedChanges: !trimmed.isEmpty || !trimmedNotes.isEmpty || hasDate,
+            hasUnsavedChanges: !trimmed.isEmpty || !trimmedNotes.isEmpty || (hasDate && kind != .deathDate),
             onSubmit: { if canSend { onSend(lines, value) } },
             onCancel: onCancel
         ) {
@@ -237,12 +237,26 @@ struct WomanEditRequestBox: View {
                     dateRow(L10n.t("تاريخ الميلاد الصحيح", "Correct birth date"))
                 case .deceased:
                     dateRow(L10n.t("تاريخ الوفاة (إن عُرف)", "Date of death (if known)"))
+                case .deathDate:
+                    // المتوفّاة: التاريخ هو الطلب — يُختار مباشرة بلا مفتاح، ويبدأ بالمسجّل إن وُجد
+                    DatePicker(L10n.t("تاريخ الوفاة", "Date of death"), selection: $date, in: ...Date(),
+                               displayedComponents: .date)
+                        .datePickerStyle(.compact)
+                        .environment(\.calendar, Calendar(identifier: .gregorian))
+                        .dsFont(.rowTitle)
+                        .foregroundStyle(DS.Color.textPrimary)
+                        .onAppear {
+                            if let d = currentDeathDate.map({ String($0.prefix(10)) }).flatMap(Self.dayFormatter.date(from:)) {
+                                date = d
+                            }
+                        }
                 case .other:
                     DSComposerField(icon: "text.bubble.fill", label: L10n.t("الطلب", "Request"),
                                     placeholder: L10n.t("اكتب ما تريد تعديله", "Describe the change"),
                                     text: $text, multiline: true)
                 case .delete:
-                    Text(L10n.t("تراجع الإدارة الطلب قبل الحذف.", "The administration reviews it before deleting."))
+                    Text(L10n.t("تُخفى من الشجرة وتبقى في السجل بعد موافقة الإدارة.",
+                                "Hidden from the tree and kept in the record once the admins approve."))
                         .dsFont(.footnote)
                         .foregroundStyle(DS.Color.textSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -278,6 +292,7 @@ struct WomanEditRequestBox: View {
         switch kind {
         case .editName: return WomanEditValue(name: trimmed.isEmpty ? nil : trimmed)
         case .editBirth, .deceased: return WomanEditValue(date: day)
+        case .deathDate: return WomanEditValue(date: Self.dayFormatter.string(from: date))
         case .other, .delete: return WomanEditValue()
         }
     }
@@ -294,10 +309,12 @@ struct WomanEditRequestBox: View {
             if let day { out.append("تاريخ الميلاد الصحيح: " + day) }
         case .deceased:
             out.append("تاريخ الوفاة: " + (day ?? "غير معروف"))
+        case .deathDate:
+            out.append("تاريخ الوفاة: " + Self.dayFormatter.string(from: date))
         case .other:
             out.append("الطلب: " + trimmed)
         case .delete:
-            out.append("المطلوب: حذف السجل من شجرة النساء")
+            out.append("المطلوب: إخفاء السجل من شجرة النساء (يبقى في السجل)")
         }
         if !trimmedNotes.isEmpty {
             out.append((kind == .delete ? "السبب: " : "ملاحظات: ") + trimmedNotes)

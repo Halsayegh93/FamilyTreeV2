@@ -118,15 +118,18 @@ struct AdminSmsView: View {
     /// آخر جلب ناجح للنظرة في هذه الصفحة — «آخر تحديث» آخرها
     @State private var refreshedAt: Date?
 
-    /// الصفحة لصاحبها (`canViewSystemSettings`)، والسيرفر رفض بلا بيانات = مقفولة
+    /// الصفحة لمن له «رسائل رمز الدخول» (`team.sms` — المالك، ومن سمح له المالك)، والسيرفر رفض بلا بيانات = مقفولة
     private var canView: Bool {
-        authVM.canViewSystemSettings && !(store.state == .denied && store.status == nil)
+        authVM.adminSees(.teamSms) && !(store.state == .denied && store.status == nil)
     }
 
     var body: some View {
         let sections = SmsPageLogic.sections(canView: canView, hasOverview: store.overview != nil)
-        AdminPage(header: header, content: AnyView(SmsPageSections(sections: sections, store: store, actions: actions)),
-                  updatedAt: refreshedAt)
+        // ليست لك (لا خانة `team.sms`، أو رفضها السيرفر `forbidden`/42501): سطر واحد بلا بيانات
+        let content: AnyView = canView
+            ? AnyView(SmsPageSections(sections: sections, store: store, actions: actions))
+            : AnyView(DSNoteCard(AdminPermissionsLogic.notInYourScope, icon: "lock.fill", tint: DS.Color.warning).adminCard())
+        AdminPage(header: header, content: content, updatedAt: refreshedAt)
             .refreshable { await reload(force: true) }
             .task { await reload(force: false) }
             .modifier(SmsPagePresentations(actions: actions))
@@ -137,13 +140,13 @@ struct AdminSmsView: View {
         AdminPageHeader(back: outerBack ?? backTitle,
                         title: SmsText.pageTitle,
                         subtitle: L10n.t("KWT SMS · رمز الدخول برسالة نصية", "KWT SMS · the sign-in code by text message"),
-                        readOnly: canView && !authVM.canManageSettings,
+                        readOnly: canView && !authVM.canUseSms,
                         accessory: canView ? AnyView(SmsBandHero(store: store, actions: actions)) : nil)
     }
 
     /// النظرة + طلبات رمز الدخول (عدد المريبة) + حماية رسائل الدخول — كل واحد وحده
     private func reload(force: Bool) async {
-        guard authVM.canViewSystemSettings else { return }
+        guard authVM.adminSees(.teamSms) else { return }
         async let overview: Void = store.refresh(force: force)
         async let attempts: Void = SmsLoginAttemptsStore.shared.refresh(force: force)
         async let guardKeys: Void = SmsLoginGuardStore.shared.refresh()
@@ -198,8 +201,7 @@ private struct SmsPageSections: View {
 
     var body: some View {
         if sections.isEmpty {
-            AdminPageStateCard(.readOnly(L10n.t("رسائل رمز الدخول للمالك والمدير فقط.",
-                                                "Sign-in code messages are for the owner and admins only.")))
+            AdminPageStateCard(.readOnly(AdminPermissionsLogic.notInYourScope))
         } else {
             VStack(alignment: .leading, spacing: DS.Hub.sectionGap) {
                 ForEach(sections, id: \.self) { section($0) }

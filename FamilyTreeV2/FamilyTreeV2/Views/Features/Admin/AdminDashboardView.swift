@@ -261,7 +261,7 @@ struct AdminDashboardView: View {
     /// البيضاء في `AdminInboxLanding(pushKind:)` — نوع مجهول = «الوارد» بلا فلتر). رسائل الدخول للمالك وحده
     private func routePush(_ note: Notification) {
         guard let kind = note.userInfo?["kind"] as? String else { return }
-        guard authVM.canViewSystemSettings || !AdminNotices.ownerSystemKinds.contains(kind) else { return }
+        guard authVM.canOpenSystemNotice(kind: kind) else { return }
         let requestId = (note.userInfo?["request_id"] as? String).flatMap(UUID.init(uuidString:))
         let destinations: [AdminReviewDestination]
         if kind == AdminNotices.smsSuspicious {
@@ -313,8 +313,11 @@ struct AdminDashboardView: View {
     /// كل بيانات «اليوم» — في `.task` وفي السحب للتحديث. أرقام «العائلة» و«الوارد» أولاً (ما تُبنى عليه الصفحة)، ثم
     /// مخازن المربّعات بلا انتظار (السحب ينتهي حين تصل الأولى)
     private func loadAllAdminData(force: Bool = false) async {
-        // جدول الأقسام والبطاقات لكل دور من السيرفر — قبل الباقي (غيابه = الافتراضي المكتوب في `AdminRoleMatrix`)
-        await AppConfigValues.shared.refresh(force: force)
+        // جدول الأقسام والبطاقات لكل دور، وصلاحياتي الفعلية (الفريق: دوري + استثنائي — `my_admin_permissions()`) من السيرفر —
+        // قبل الباقي (غيابهما = الافتراضي المكتوب في `AdminRoleMatrix`، وفشل الثانية يُبقي آخر قيمة)
+        async let config: Void = AppConfigValues.shared.refresh(force: force)
+        async let mine: Void = AdminMyPermissions.shared.refresh(for: authVM.currentUser)
+        _ = await (config, mine)
         diwaniyaVM.canModerate = authVM.canModerate
         diwaniyaVM.authVM = authVM
         await withTaskGroup(of: Void.self) { group in
@@ -425,17 +428,23 @@ struct AdminDashboardView: View {
         publishNotices()
     }
 
-    /// «الفريق والأمان» و«التطبيق» (المالك): الرصيد والأجهزة (مهلة ٦٠ ث في مخزنيهما)، الأرقام الممنوعة، والإعدادات
+    /// «الفريق والنظام»: الرصيد والأجهزة (مهلة ٦٠ ث في مخزنيهما)، الأرقام الممنوعة، والإعدادات — كلٌّ لمن له خانته
+    /// (المالك، ومن سمح له المالك بها منذ ٢٠٢٦-١١-٣٠)
     private func loadTeamStores(force: Bool) async {
-        guard authVM.canViewSystemSettings else { return }
+        let seesSms = authVM.adminSees(.teamSms), seesDevices = authVM.adminSees(.teamDevices)
+        let seesBans = authVM.adminSees(.teamRegistration)
+        let seesSettings = seesBans || authVM.adminSees(.appSettings) || authVM.adminSees(.todaySystemStatus)
+        guard seesSms || seesDevices || seesSettings else { return }
         await withTaskGroup(of: Void.self) { group in
-            group.addTask { @MainActor in
-                await sms.refresh(force: force)
-                if sms.state == .loaded, force || AdminTeamClock.smsLoadedAt == nil { AdminTeamClock.smsLoadedAt = Date() }
+            if seesSms {
+                group.addTask { @MainActor in
+                    await sms.refresh(force: force)
+                    if sms.state == .loaded, force || AdminTeamClock.smsLoadedAt == nil { AdminTeamClock.smsLoadedAt = Date() }
+                }
             }
-            group.addTask { @MainActor in await devices.refresh(force: force) }
-            group.addTask { @MainActor in await loadSettings(force: force) }
-            if due(.bans, force: force) {
+            if seesDevices { group.addTask { @MainActor in await devices.refresh(force: force) } }
+            if seesSettings { group.addTask { @MainActor in await loadSettings(force: force) } }
+            if seesBans, due(.bans, force: force) {
                 fetchedAt[.bans] = Date()
                 group.addTask { @MainActor in await authVM.fetchBannedPhones() }
             }
@@ -644,7 +653,7 @@ struct AdminDashboardView: View {
 
     /// الرقم الرابع في كلمات «الوارد» — من جدول الأدوار (`attention_fourth`)
     private var fourth: (kind: AdminTodayFourth, count: Int) {
-        switch AdminRoleMatrix.attentionFourth(for: authVM.currentUser?.role) {
+        switch AdminRoleMatrix.attentionFourth(for: authVM.currentUser?.role, memberId: authVM.currentUser?.id) {
         case .messages:   return (.messages, counts.unreadMessages)
         case .treeIssues: return (.treeIssues, treeIssuesCount)
         case .reports:    return (.reports, adminRequestVM.newsReportRequests.count)

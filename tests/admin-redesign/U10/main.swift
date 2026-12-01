@@ -86,5 +86,22 @@ check(L.newPhrase(3), "3 new messages", "en new phrase")
 check(L.deleteQuestion(4), "Delete 4 messages?", "en delete question")
 L10n.isArabic = true
 
+// MARK: مربّعات الأنواع (إصلاحات المنتقد ٢٠٢٦-١١-٣٠، البند ١٢): «أخرى» تعدّ كل نوع بلا مربّع، ومنه «اعتراض»
+let tileFixed = ["استفسار", "اقتراح", "شكوى", "أخرى"]
+let kindCounts: [String: Int] = ["استفسار": 3, "شكوى": 2, "أخرى": 1, "اعتراض": 4, "قديم": 1]
+check(AdminInboxMessageLogic.tileKinds("أخرى", fixed: tileFixed, present: Array(kindCounts.keys)), ["أخرى", "اعتراض", "قديم"],
+      "«أخرى» = every type without a tile (incl. «اعتراض»)")
+check(AdminInboxMessageLogic.tileKinds("شكوى", fixed: tileFixed, present: Array(kindCounts.keys)), ["شكوى"], "a tile = its type")
+check(AdminInboxMessageLogic.tileCount("أخرى", fixed: tileFixed, kinds: kindCounts), 6, "«أخرى» count = 1 + 4 appeals + 1 old")
+check(AdminInboxMessageLogic.tileCount("اقتراح", fixed: tileFixed, kinds: kindCounts), 0, "empty tile = 0")
+check(tileFixed.reduce(0) { $0 + AdminInboxMessageLogic.tileCount($1, fixed: tileFixed, kinds: kindCounts) },
+      kindCounts.values.reduce(0, +), "the four tiles account for every message")
+let appealFacts = [AdminInboxMessageLogic.Fact(unread: false, pending: true, handled: false, today: false, kind: "اعتراض"),
+                   AdminInboxMessageLogic.Fact(unread: false, pending: true, handled: false, today: false, kind: "أخرى"),
+                   AdminInboxMessageLogic.Fact(unread: false, pending: true, handled: false, today: false, kind: "شكوى")]
+let otherPick = AdminInboxMessageLogic.Filters(statuses: [], kinds: AdminInboxMessageLogic.tileKinds(
+    "أخرى", fixed: tileFixed, present: appealFacts.map(\.kind)))
+check(AdminInboxMessageLogic.count(appealFacts, otherPick), 2, "T2: tapping «أخرى» lists what it counted (other + appeal)")
+
 print(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

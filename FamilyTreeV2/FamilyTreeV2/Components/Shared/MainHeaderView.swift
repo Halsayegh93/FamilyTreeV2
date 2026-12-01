@@ -13,6 +13,9 @@ struct MainHeaderView<TrailingContent: View>: View {
     @Environment(\.verticalSizeClass) private var vSizeClass
     /// قسم التبويب — لون الهيدر إن لم يُمرَّر تدرّج صريح (وأزرار الهيدر الزجاجية بلونه)
     @Environment(\.dsSection) private var section
+    /// بلا اتصال (مؤكَّد): سطر «بدون اتصال · آخر تحديث» تحت العنوان (`OfflineQuietLine`، قرار المالك ٢٠٢٦-١٢-٠١)
+    @ObservedObject private var offline = OfflineHold.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// الهيدر يظهر كاملاً في الوضعين — لا نضغطه أفقياً (طلب المالك)
     private var isLandscape: Bool { false }
     /// أفقي فعلاً — للهوامش الجانبية فقط (النوتش)
@@ -145,7 +148,9 @@ struct MainHeaderView<TrailingContent: View>: View {
                                         .foregroundColor(DS.Color.headerSubtitle)
                                 }
                             }
+                            if offline.isOffline { offlineLine }
                         }
+                        .animation(offlineAnimation, value: offline.isOffline)
                         .offset(x: isAnimating ? 0 : 15)
                         .opacity(isAnimating ? 1.0 : 0.0)
                         }
@@ -166,7 +171,9 @@ struct MainHeaderView<TrailingContent: View>: View {
                                     .foregroundColor(DS.Color.headerTitle)
                                     .lineLimit(1)
                                     .minimumScaleFactor(isLandscape ? 0.7 : 1.0)
+                                if offline.isOffline { offlineLine }
                             }
+                            .animation(offlineAnimation, value: offline.isOffline)
                             .offset(x: isAnimating ? 0 : 15)
                             .opacity(isAnimating ? 1.0 : 0.0)
                         }
@@ -254,6 +261,13 @@ struct MainHeaderView<TrailingContent: View>: View {
             }
         }
     }
+
+    /// السطر الهادئ — يظهر ويختفي بتلاشٍ قصير («تقليل الحركة»: بلا حركة)
+    private var offlineLine: some View {
+        OfflineQuietLine()
+            .transition(.opacity)
+    }
+    private var offlineAnimation: Animation? { reduceMotion ? nil : DSMotion.fade }
 
     private var headerBackground: some View {
         // تدرّج القسم + طبقة الرأس — «الهادئ الفاتح»: لون القسم الخفيف (مكان واحد: `DSHeaderBackground`)

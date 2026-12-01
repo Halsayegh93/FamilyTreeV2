@@ -44,7 +44,7 @@ struct ContentView: View {
     }
 
     private var root: some View {
-        // بلا اتصال: شاشة البداية فوق كل شيء (`OfflineHold`) بدل شريطي الاتصال
+        // بلا اتصال: سطر «بدون اتصال» في رأس التبويب، والغطاء على شاشة الدخول وحدها (`OfflineHold`)
         NavigationStack {
             RootView()
         }

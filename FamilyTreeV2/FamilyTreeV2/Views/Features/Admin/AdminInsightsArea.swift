@@ -33,9 +33,12 @@ nonisolated enum AdminStatsLogic {
         var family: Bool
         /// «الموافقات» (خانة `metrics.approvals` + مسار الموافقات مفعّل)
         var approvals: Bool
+        /// خانة «الموافقات» لكن مسار الموافقات مطفأ: الصفّ يبقى معطّلاً بـ«مسار الموافقات مطفأ» ومربّعه «—» (إصلاحات المنتقد
+        /// ٢٠٢٦-١١-٣٠ — لا يختفي)
+        var approvalsOff: Bool = false
 
         static func make(familyItem: Bool, approvalsItem: Bool, workflowOn: Bool) -> Access {
-            Access(family: familyItem, approvals: approvalsItem && workflowOn)
+            Access(family: familyItem, approvals: approvalsItem && workflowOn, approvalsOff: approvalsItem && !workflowOn)
         }
 
         var isEmpty: Bool { !family && !approvals }
@@ -65,6 +68,53 @@ nonisolated enum AdminStatsLogic {
     /// هذا القسم أول «التفاصيل» الظاهرة — عنوان المجموعة الصغير فوقه (`AdminAreaGroup.details`)
     static func startsDetails(_ anchor: AdminStatsAnchor, in shown: [AdminStatsAnchor]) -> Bool {
         anchor == details.first(where: shown.contains)
+    }
+
+    // MARK: الصفحات (عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠، الجزء ٤)
+
+    /// جذر القسم ثلاثة أرقام في الرأس وثلاثة صفوف (العائلة · الاستخدام · الموافقات)، وكل صفّ يفتح صفحته بأقسامها كما
+    /// كانت (الحلقات والرسوم بلا تغيير)
+    enum Page: String, CaseIterable, Hashable {
+        case root, family, usage, approvals
+    }
+
+    /// صفوف الجذر بترتيبها: «العائلة» بخانة `metrics.family`، و«الاستخدام» لمن يرى «في التطبيق» أو خانة `team.usage`،
+    /// و«الموافقات» بخانتها — والمسار مطفأ يبقيه معطّلاً (`rowDisabled`)
+    static func rows(_ access: Access, seesUsage: Bool) -> [Page] {
+        var list: [Page] = []
+        if access.family { list.append(.family) }
+        if access.family || seesUsage { list.append(.usage) }
+        if access.approvals || access.approvalsOff { list.append(.approvals) }
+        return list
+    }
+
+    /// صفّ معطّل بلا سهم ولا ضغطة: «الموافقات» والمسار مطفأ
+    static func rowDisabled(_ page: Page, _ access: Access) -> Bool {
+        page == .approvals && !access.approvals && access.approvalsOff
+    }
+
+    /// مربّع «موافقات 30 يوماً» في رأس الجذر: لمن يرى «الموافقات» — والمسار مطفأ «—»
+    static func showsApprovalsTile(_ access: Access) -> Bool { access.approvals || access.approvalsOff }
+
+    /// أقسام صفحة واحدة — من ترتيب الصفحة الطويلة نفسه (`sections`): «العائلة» = الراحلون + التفاصيل (أو بطاقة خطأ الأعضاء)،
+    /// «الاستخدام» = «في التطبيق» (و«الاستخدام» تحته في الصفحة)، «الموافقات» وحدها. الجذر بلا أقسام
+    static func sections(_ access: Access, page: Page, membersFailed: Bool = false) -> [AdminStatsAnchor] {
+        let all = sections(access, membersFailed: membersFailed)
+        switch page {
+        case .root:      return []
+        case .family:    return all.filter { $0 != .inApp && $0 != .approvals }
+        case .usage:     return access.family ? (membersFailed ? [.family] : [.inApp]) : []
+        case .approvals: return all.filter { $0 == .approvals }
+        }
+    }
+
+    /// الصفحة التي فيها القسم — هبوط «اليوم» على قسم يفتح صفحته من الجذر
+    static func page(for anchor: AdminStatsAnchor) -> Page {
+        switch anchor {
+        case .inApp:     return .usage
+        case .approvals: return .approvals
+        case .family, .departed, .growth, .ages, .roles, .tree, .outside: return .family
+        }
     }
 
     /// لماذا الصفحة فارغة
@@ -430,6 +480,59 @@ nonisolated enum AdminStatsText {
         case .approvals:       return L10n.t("آخر 30 يوماً", "Last 30 days")
         case .departed, .tree: return nil
         }
+    }
+
+    /// عنوان صفحة (اسم صفّها في الجذر)
+    static func pageTitle(_ page: AdminStatsLogic.Page) -> String {
+        switch page {
+        case .root:      return L10n.t("الإحصاءات", "Statistics")
+        case .family:    return L10n.t("العائلة", "Family")
+        case .usage:     return L10n.t("الاستخدام", "Usage")
+        case .approvals: return L10n.t("الموافقات", "Approvals")
+        }
+    }
+
+    /// كلمة النوع الملوّنة أول سطر الصفّ في الجذر («الشجرة · 724 حياً · 368 متوفى»)
+    static func pageWord(_ page: AdminStatsLogic.Page) -> String {
+        switch page {
+        case .root:      return ""
+        case .family:    return L10n.t("الشجرة", "Tree")
+        case .usage:     return L10n.t("التطبيق", "App")
+        case .approvals: return L10n.t("الطلبات", "Requests")
+        }
+    }
+
+    /// «724 حياً · 368 متوفى» — «—» قبل الوصول
+    static func familyLine(alive: Int?, deceased: Int?) -> String {
+        guard let alive, let deceased else { return AdminStoreHealthText.placeholder }
+        return AdminCensusText.living(alive) + " · " + AdminCensusText.deceased(deceased)
+    }
+
+    /// «318 مسجّلاً · 220 نشطاً» — الجزء الذي لم يصل يُترك («—» إن لم يصل شيء)
+    static func usageLine(registered: Int?, active: Int?) -> String {
+        var parts: [String] = []
+        if let registered {
+            parts.append(L10n.isArabic
+                ? AdminCensusText.counted(registered, one: "مسجّل واحد", two: "مسجّلان", few: "مسجّلين", many: "مسجّلاً",
+                                          single: "مسجّل")
+                : "\(AdminNumberText.grouped(registered)) registered")
+        }
+        if let active {
+            parts.append(L10n.isArabic
+                ? AdminCensusText.counted(active, one: "نشط واحد", two: "نشطان", few: "نشطين", many: "نشطاً", single: "نشط")
+                : "\(AdminNumberText.grouped(active)) active")
+        }
+        return parts.isEmpty ? AdminStoreHealthText.placeholder : parts.joined(separator: " · ")
+    }
+
+    /// صفّ «الموافقات» المعطّل والمسار مطفأ
+    static var approvalsOffLine: String { L10n.t("مسار الموافقات مطفأ", "The approvals workflow is off") }
+
+    /// «94 طلباً خلال 30 يوماً» — «لا طلبات في آخر 30 يوماً» للصفر، و«—» قبل الوصول
+    static func approvalsLine(_ total: Int?) -> String {
+        guard let total else { return AdminStoreHealthText.placeholder }
+        guard total > 0 else { return requests(0) }
+        return requests(total) + L10n.t(" خلال 30 يوماً", " in 30 days")
     }
 
     /// وصف الرأس (spec C.12)

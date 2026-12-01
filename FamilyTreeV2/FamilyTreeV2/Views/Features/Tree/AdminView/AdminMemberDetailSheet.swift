@@ -64,7 +64,6 @@ struct AdminMemberDetailSheet: View {
     @State private var childToDelete: FamilyMember?
     @State private var childToEdit: FamilyMember?
     @State private var phoneDuplicateWarning: String?
-    @State private var showOfflineAlert = false
 
     @State private var isSaving = false
     @State private var showEmptyNameAlert = false
@@ -322,17 +321,6 @@ struct AdminMemberDetailSheet: View {
                 Text(L10n.t(
                     "تعذر رفع الصورة. تأكد من الاتصال ثم حاول مرة أخرى.",
                     "The photo could not be uploaded. Check your connection and try again."
-                ))
-            }
-            .dsAlert(
-                L10n.t("لا يوجد اتصال بالإنترنت", "No Internet Connection"),
-                isPresented: $showOfflineAlert
-            ) {
-                Button(L10n.t("حسناً", "OK")) {}
-            } message: {
-                Text(L10n.t(
-                    "لا يمكن حفظ التعديلات بدون اتصال بالإنترنت. تأكد من الاتصال ثم حاول مجدداً.",
-                    "Changes cannot be saved without an internet connection. Check your connection and try again."
                 ))
             }
             .dsAlert(L10n.t("حذف العضو نهائياً", "Delete member permanently"), isPresented: $showDeleteConfirmation) {
@@ -1081,8 +1069,10 @@ struct AdminMemberDetailSheet: View {
                 if ok { withAnimation(DS.Anim.snappy) { accountStatus = target } }
                 else if let msg = memberVM.errorMessage { accountErrorText = msg }
             case .ban:
-                ok = await authVM.banPhone(savedPhone, reason: L10n.t("من «بيانات العضو»: \(member.fullName)",
-                                                                      "From Member details: \(member.fullName)"))
+                let outcome = await authVM.banPhoneOutcome(savedPhone, reason: L10n.t("من «بيانات العضو»: \(member.fullName)",
+                                                                                     "From Member details: \(member.fullName)"))
+                ok = outcome == .banned
+                if outcome == .protectedPhone { accountErrorText = outcome.failureMessage }
                 await refreshBan()
                 await refreshStatus()   // السيرفر يجمّد صاحب الرقم المحظور
             case .unban:
@@ -1231,7 +1221,7 @@ struct AdminMemberDetailSheet: View {
     private func performGenderMove() {
         guard !isSaving else { return }
         guard NetworkMonitor.shared.isConnected else {
-            showOfflineAlert = true
+            DSTopNotice.showOffline()   // الرسالة العلوية الواحدة لكل إجراء بلا اتصال (٢٠٢٦-١٢-٠١)
             return
         }
         let toFemale = selectedGender == "female"
@@ -1335,7 +1325,7 @@ struct AdminMemberDetailSheet: View {
     private func saveAction() {
         guard !isSaving else { return }
         guard NetworkMonitor.shared.isConnected else {
-            showOfflineAlert = true
+            DSTopNotice.showOffline()   // الرسالة العلوية الواحدة لكل إجراء بلا اتصال (٢٠٢٦-١٢-٠١)
             return
         }
         // «تسجيل الوفاة» لا يعرض الاسم ولا الرقم ولا يحفظهما (التواريخ فقط)

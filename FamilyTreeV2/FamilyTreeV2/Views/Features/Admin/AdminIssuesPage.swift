@@ -445,6 +445,20 @@ struct AdminIssuesPage: View {
                               trailing: groups.isEmpty ? nil : AdminNumberText.grouped(groups.count))
             if groups.isEmpty {
                 emptyLine(L10n.t("لا أسماء مكررة تحت أب واحد", "No repeated names under one father"))
+            } else if seesAll && !women.isEmpty {
+                // الرجال والنساء قسمان كقائمة «العائلة» (طلب المالك ٢٠٢٦-١١-٣٠ «كل شي بالعائلة يكون على هذا الطريقة»)
+                ForEach([false, true], id: \.self) { inWomen in
+                    let part = inWomen ? data.women : data.men
+                    AdminSectionLabel(title: inWomen ? L10n.t("النساء", "Women") : L10n.t("الرجال", "Men"),
+                                      trailing: AdminNumberText.grouped(part.count))
+                    if part.isEmpty {
+                        emptyLine(L10n.t("لا أسماء مكررة", "No repeated names"))
+                    } else {
+                        ForEach(part, id: \.id) { group in
+                            AnyView(groupCard(group, inWomen: inWomen))
+                        }
+                    }
+                }
             } else {
                 ForEach(groups, id: \.0.id) { group, inWomen in
                     AnyView(groupCard(group, inWomen: inWomen))

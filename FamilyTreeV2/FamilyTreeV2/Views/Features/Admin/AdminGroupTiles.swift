@@ -43,15 +43,16 @@ nonisolated enum AdminAppTile: String, CaseIterable, Hashable {
 
     var icon: String {
         switch self {
-        case .visible:    return "rectangle.on.rectangle"
+        // رموز عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠ (الجزء ٧)
+        case .visible:    return "rectangle.grid.1x2"
         case .rules:      return "checklist"
         case .lists:      return "list.bullet.rectangle.fill"
-        case .operations: return "gearshape.fill"
-        case .whatsNew:   return "text.badge.star"
-        case .sms:        return "ellipsis.message.fill"
+        case .operations: return "power"
+        case .whatsNew:   return "star"
+        case .sms:        return "ellipsis.message"
         case .devices:    return "iphone"
-        case .errors:     return "exclamationmark.triangle.fill"
-        case .system:     return "info.circle.fill"
+        case .errors:     return "exclamationmark.triangle"
+        case .system:     return "info.circle"
         }
     }
 
@@ -64,23 +65,22 @@ nonisolated enum AdminAppTile: String, CaseIterable, Hashable {
     }
 }
 
-/// مربّعات «الفريق والصلاحيات»: «الفريق» (فريق الإدارة) ثم «الأعضاء» (صلاحيات الأعضاء · التسجيل والمنع)
+/// مربّعات «الفريق والصلاحيات» (عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠، الجزء ٧ — القرار ٢): «الفريق والصلاحيات» يجمع فريق الإدارة
+/// وصلاحيات الأدوار وقواعد الأعضاء (صلاحيات الأعضاء + حدّ التعديلات) في صفحة واحدة، ثم «التسجيل والمنع»
 nonisolated enum AdminTeamTile: String, CaseIterable, Hashable {
-    case team, memberAccess, registration
+    case team, registration
 
     var title: String {
         switch self {
-        case .team:         return L10n.t("فريق الإدارة", "Admin team")
-        case .memberAccess: return L10n.t("صلاحيات الأعضاء", "Member permissions")
+        case .team:         return L10n.t("الفريق والصلاحيات", "Team and permissions")
         case .registration: return L10n.t("التسجيل والمنع", "Sign-up and blocking")
         }
     }
 
     var icon: String {
         switch self {
-        case .team:         return "star.fill"
-        case .memberAccess: return "person.2.badge.key.fill"
-        case .registration: return "person.badge.plus"
+        case .team:         return "checkmark.shield"
+        case .registration: return "plus"
         }
     }
 }
@@ -89,25 +89,28 @@ nonisolated enum AdminGroupTilesLogic {
     /// ثلاثة في كل صف (كـ«يحتاج مراجعتك»)
     static let columns = 3
 
-    /// «التطبيق والنظام» (للمالك — بوابة القسم): رسائل رمز الدخول والأجهزة بخانتيهما في جدول الأدوار كما كانتا في «النظام»
-    static func appTiles(seesSms: Bool, seesDevices: Bool) -> [AdminAppTile] {
+    /// «التطبيق والنظام» (للمالك — بوابة القسم): رسائل رمز الدخول والأجهزة بخانتيهما في جدول الأدوار كما كانتا في «النظام».
+    /// منذ عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠: الأقسام والقوائم · حالة التطبيق · ما الجديد · رسائل رمز الدخول · الأجهزة والإشعارات ·
+    /// الأخطاء · النظام — «قواعد الأعضاء» انتقلت إلى «الفريق والصلاحيات»
+    /// - seesApp: قسم «النظام» (`app`) ظاهر — بدونه (عضو فريق سُمح له برسائل الدخول أو الأجهزة وحدها، ٢٠٢٦-١١-٣٠) يبقى مربّعاهما فقط
+    static func appTiles(seesSms: Bool, seesDevices: Bool, seesApp: Bool = true) -> [AdminAppTile] {
         AdminAppTile.allCases.filter { tile in
             switch tile {
             case .lists:   return false   // دُمجت في «الأقسام والقوائم» (`.visible`)
+            case .rules:   return false   // في صفحة «الفريق والصلاحيات» («قواعد الأعضاء»)
             case .sms:     return seesSms
             case .devices: return seesDevices
-            default:       return true
+            default:       return seesApp
             }
         }
     }
 
-    /// «الفريق والصلاحيات»: فريق الإدارة (`team.members`) · صلاحيات الأعضاء (المالك وحده) · التسجيل والمنع
-    /// (`team.registration`)
+    /// «الفريق والصلاحيات»: الصفحة المدموجة لمن يرى فريق الإدارة (`team.members` — المالك يعدّل، المدير يطّلع) أو للمالك
+    /// (صلاحيات الأعضاء وقواعدهم كانت له وحده) · التسجيل والمنع (`team.registration`)
     static func teamTiles(seesTeam: Bool, isOwner: Bool, seesRegistration: Bool) -> [AdminTeamTile] {
         AdminTeamTile.allCases.filter { tile in
             switch tile {
-            case .team:         return seesTeam
-            case .memberAccess: return isOwner
+            case .team:         return seesTeam || isOwner
             case .registration: return seesRegistration
             }
         }

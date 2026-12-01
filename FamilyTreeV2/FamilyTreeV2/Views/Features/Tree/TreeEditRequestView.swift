@@ -62,7 +62,8 @@ struct TreeEditRequestView: View {
         case .deceased: return L10n.t("طلب تسجيل وفاة", "Mark Deceased Request")
         case .addDeathDate: return L10n.t("طلب إضافة تاريخ وفاة", "Add Death Date Request")
         case .addPhoto: return L10n.t("طلب إضافة صورة", "Add Photo Request")
-        case .delete: return L10n.t("طلب حذف", "Delete Request")
+        // الحذف في شجرة العائلة إخفاء (توحيد ٢٠٢٦-١١-٣٠): «إخفاء من الشجرة» كخانته
+        case .delete: return L10n.t("طلب إخفاء من الشجرة", "Hide From Tree Request")
         case .other: return L10n.t("طلب آخر", "Other Request")
         }
     }
@@ -121,7 +122,7 @@ struct TreeEditRequestView: View {
             // «طلب حذف» (§11): «مكانه في الشجرة» أولاً — «يُحذف» بإطار أحمر متقطّع وتنبيه الأبناء، وزرّ الشجرة الكاملة
             if action == .delete {
                 AnyView(TreePlaceSection(place: TreePlace(tree: .men, change: .delete(member.id),
-                                                          kindLabel: L10n.t("طلب حذف", "Delete Request")),
+                                                          kindLabel: L10n.t("طلب إخفاء", "Hide Request")),
                                          index: 0, men: memberVM.allMembers))
             }
             // قسم واحد بلغة مربّعات العمل («أسلوب واحد»): رأسه نوع الطلب بلونه، ثم العضو، ثم الحقل، ثم الملاحظات
@@ -286,7 +287,7 @@ struct TreeEditRequestView: View {
     private var notesLabel: String {
         switch action {
         case .delete:
-            return L10n.t("سبب الحذف (مطلوب)", "Removal Reason (required)")
+            return L10n.t("سبب الإخفاء (مطلوب)", "Reason for hiding (required)")
         case .other:
             return L10n.t("تفاصيل الطلب (مطلوب)", "Request Details (required)")
         default:
@@ -297,7 +298,7 @@ struct TreeEditRequestView: View {
     private var notesPlaceholder: String {
         switch action {
         case .delete:
-            return L10n.t("اكتب سبب طلب الحذف...", "Write the removal reason...")
+            return L10n.t("اكتب سبب طلب الإخفاء...", "Write the reason for hiding...")
         case .other:
             return L10n.t("اكتب طلبك أو ملاحظتك للإدارة...", "Write your request to admin...")
         default:
@@ -427,8 +428,9 @@ struct TreeEditRequestView: View {
                 if sent {
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                     showSuccessAlert = true
-                } else {
+                } else if !adminRequestVM.lastTreeEditOffline {   // بلا اتصال: الرسالة العلوية وحدها
                     UINotificationFeedbackGenerator().notificationOccurred(.error)
+                    errorMessage = adminRequestVM.lastTreeEditError
                     showErrorAlert = true
                 }
             }
@@ -450,8 +452,8 @@ struct TreeEditRequestView: View {
                 showSuccessAlert = true
             } else {
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
-                errorMessage = adminRequestVM.lastTreeEditError.map { L10n.t($0, "Only the account owner can change the number.") }
-                showErrorAlert = true
+                errorMessage = adminRequestVM.lastTreeEditError   // بلغة التطبيق: بلا اتصال · حدّ الطلبات · الرقم لصاحبه
+                showErrorAlert = !adminRequestVM.lastTreeEditOffline   // بلا اتصال: الرسالة العلوية وحدها
             }
         }
     }
@@ -502,8 +504,9 @@ struct TreeEditRequestView: View {
                     errorMessage = sent > 0
                         ? L10n.t("أُرسل \(sent) وتعذّر الباقي — حاول إرسالهم مرة أخرى.",
                                  "\(sent) sent, the rest failed — try sending them again.")
-                        : nil
-                    showErrorAlert = true
+                        : adminRequestVM.lastTreeEditError
+                    // بلا اتصال ولم يُرسل شيء: الرسالة العلوية وحدها
+                    showErrorAlert = sent > 0 || !adminRequestVM.lastTreeEditOffline
                     return
                 }
                 sent += 1

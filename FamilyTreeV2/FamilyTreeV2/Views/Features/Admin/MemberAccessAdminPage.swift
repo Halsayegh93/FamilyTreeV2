@@ -230,13 +230,11 @@ struct MemberAccessCategoryPage: View {
     }
 
     private func toggle(_ s: MemberScreen, on: Bool, enabled: Bool) -> some View {
-        // المعطّل مع شاشته المخفية يبدو مطفأً (لا أخضر باهت يوحي بأنه ظاهر)
-        Toggle(s.title, isOn: Binding(get: { enabled && on }, set: { save(MemberAccess.setting(s, to: $0, category: category, matrix: matrix)) }))
-            .labelsHidden()
-            .tint(DS.Color.toggleOn)
-            .disabled(!canEdit || !enabled)
-            .opacity(enabled ? 1 : DS.Opacity.disabled)
-            .accessibilityValue(enabled && on ? L10n.t("ظاهر", "Visible") : L10n.t("مخفي", "Hidden"))
+        // المعطّل مع شاشته المخفية يبدو مطفأً (لا أخضر باهت يوحي بأنه ظاهر) — المفتاح نفسه في «صلاحيات الأدوار»
+        AdminOnOffSwitch(title: s.title, isOn: on, canToggle: canEdit, parentOn: enabled,
+                         onWord: L10n.t("ظاهر", "Visible"), offWord: L10n.t("مخفي", "Hidden")) {
+            save(MemberAccess.setting(s, to: $0, category: category, matrix: matrix))
+        }
     }
 
     // MARK: الحفظ (المالك — `set_app_config`)

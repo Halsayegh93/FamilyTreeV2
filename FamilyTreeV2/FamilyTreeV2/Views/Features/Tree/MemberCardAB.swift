@@ -436,34 +436,46 @@ enum MemberTilePalette {
         case .delete: return DS.MemberCard.tileDelete
         }
     }
+
+    /// لون الخانة من مجموعتها في الترتيب الواحد للشجرتين (`MemberCardLogic.requestTone`)
+    init(_ tone: MemberCardLogic.TileTone) {
+        switch tone {
+        case .add: self = .add
+        case .edit: self = .edit
+        case .record: self = .record
+        case .other: self = .other
+        case .delete: self = .delete
+        }
+    }
 }
 
-/// خانة «طلب تعديل»: الأيقونة بيضاء في حلقة كريمية، والاسم، ولمن، والسطر الصادق — وخلفها رسمة كبيرة باهتة
+/// خانة «طلب تعديل» الصغيرة (اختيار المالك ٢٠٢٦-١١-٣٠ «أ — ٣ في الصف»، العيّنة `admin-org/request-tiles-smaller.png`):
+/// مربّع بلون مجموعته فيه حلقة أيقونة صغيرة · الاسم · وتحت الاسم سطر توضيحي فرعي بالاسم الأول (`tileSubtitle`: «زوج لفاطمة»)، أو «طلبك قيد
+/// المراجعة · افتحه» على خانة عليها طلبك المعلّق. بلا اسم الشخص تحت كل خانة — الاسم في رأس المربّع
 struct MemberRequestTile: View {
     let title: String
-    let subtitle: String?
     let icon: String
     let palette: MemberTilePalette
-    /// السطر الصادق (`MemberCardLogic.Honesty`) أو «طلبك قيد المراجعة · افتحه»
-    let line: String
+    /// السطر الفرعي (`MemberCardLogic.tileSubtitle`) أو «طلبك قيد المراجعة · افتحه» — nil = لا سطر
+    var line: String? = nil
     var lineStyle: LineStyle = .honest
     let action: () -> Void
 
     enum LineStyle { case honest, pending, warning }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: DS.MemberCard.tileRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: DS.MemberCard.tileSmallRadius, style: .continuous)
         let (fill, deep) = palette.colors
         Button {
             guard TapDebouncer.shared.canFire("MemberRequestTile_\(title)") else { return }
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             action()
         } label: {
-            VStack(spacing: DS.Spacing.xsm) {
+            VStack(spacing: DS.Spacing.xs) {
                 Image(systemName: icon)
-                    .dsGlyph(DS.Glyph.lg)
+                    .dsGlyph(DS.Glyph.md)
                     .foregroundColor(DS.Color.textOnPrimary)
-                    .frame(width: DS.MemberCard.tileIconRing, height: DS.MemberCard.tileIconRing)
+                    .frame(width: DS.MemberCard.tileSmallIconRing, height: DS.MemberCard.tileSmallIconRing)
                     .background(Circle().fill(DS.Color.textOnPrimary.opacity(DS.MemberCard.tileDiscOpacity)))
                     .overlay(Circle().strokeBorder(DS.MemberCard.tileRing.opacity(DS.MemberCard.tileRingOpacity),
                                                    lineWidth: DS.MemberCard.avatarRing))
@@ -473,37 +485,22 @@ struct MemberRequestTile: View {
                     .foregroundColor(DS.Color.textOnPrimary)
                     .lineLimit(2)
                     .minimumScaleFactor(DSBox.buttonLabelMinScale)
-                VStack(spacing: DS.Spacing.xxs) {
-                    if let subtitle {
-                        Text(subtitle)
-                            .dsFont(.caption)
-                            .foregroundColor(DS.Color.textOnPrimary.opacity(DS.MemberCard.tileSubtitleOpacity))
-                            .lineLimit(1)
-                            .minimumScaleFactor(DSBox.buttonLabelMinScale)
-                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                if let line {
                     Text(line)
                         .dsFont(.micro)
-                        .foregroundColor(lineColor)
+                        .foregroundColor(MemberRequestLine.color(lineStyle))
                         .lineLimit(2)
                         .minimumScaleFactor(DSBox.buttonLabelMinScale)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .multilineTextAlignment(.center)
-            .padding(.horizontal, DS.Spacing.sm)
-            .padding(.vertical, DS.Spacing.md)
-            .frame(maxWidth: .infinity, minHeight: DS.MemberCard.tileMinHeight, maxHeight: .infinity)
-            .background(
-                ZStack(alignment: .bottomTrailing) {
-                    shape.fill(LinearGradient(colors: [fill, deep], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    Image(systemName: icon)
-                        .font(DS.Font.icon(DS.MemberCard.tileWatermark, weight: .light))
-                        .foregroundColor(DS.Color.textOnPrimary.opacity(DS.MemberCard.tileWatermarkOpacity))
-                        .offset(x: DS.Spacing.md, y: DS.Spacing.md)
-                        .accessibilityHidden(true)
-                }
-                .clipShape(shape)
-            )
-            .overlay(MemberTilePressVeil(radius: DS.MemberCard.tileRadius))
+            .padding(.horizontal, DS.Spacing.xs)
+            .padding(.vertical, DS.Spacing.sm)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(shape.fill(LinearGradient(colors: [fill, deep], startPoint: .topLeading, endPoint: .bottomTrailing)))
+            .overlay(MemberTilePressVeil(radius: DS.MemberCard.tileSmallRadius))
             .dsSubtleShadow()
             .contentShape(shape)
         }
@@ -511,16 +508,87 @@ struct MemberRequestTile: View {
         .buttonStyle(AdminTilePressStyle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-        .accessibilityValue([subtitle, line].compactMap { $0 }.joined(separator: "، "))
+        .accessibilityValue(line ?? "")
         .accessibilityAddTraits(.isButton)
     }
+}
 
-    private var lineColor: Color {
-        switch lineStyle {
+/// لون السطر الصغير على الخانة الملوّنة (فاتح ثابت فوق التعبئة في الوضعين)
+private enum MemberRequestLine {
+    static func color(_ style: MemberRequestTile.LineStyle) -> Color {
+        switch style {
         case .honest: return DS.MemberCard.tileHonestText
         case .pending: return DS.MemberCard.tilePendingText
         case .warning: return DS.MemberCard.tileWarningText
         }
+    }
+}
+
+/// شريط الإخفاء آخر «طلب تعديل» بعرض المربّع (توحيد ٢٠٢٦-١١-٣٠): أحمر، الأيقونة والاسم في سطر وتحته سطره الصغير.
+/// من له أسرة مرتبطة: الشريط باهت معطّل وسطره الرمادي تحته («له/لها أسرة مرتبطة»)
+struct MemberRequestHideBar: View {
+    let title: String
+    let icon: String
+    /// `MemberCardLogic.HideTile.note` أو «طلبك قيد المراجعة · افتحه»
+    let line: String
+    var lineStyle: MemberRequestTile.LineStyle = .warning
+    var enabled: Bool = true
+    let action: () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: DS.MemberCard.tileSmallRadius, style: .continuous)
+        let (fill, deep) = MemberTilePalette.delete.colors
+        VStack(spacing: DS.Spacing.xs) {
+            Button {
+                guard TapDebouncer.shared.canFire("MemberRequestHideBar") else { return }
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                action()
+            } label: {
+                VStack(spacing: DS.Spacing.xxs) {
+                    HStack(spacing: DS.Spacing.sm) {
+                        Image(systemName: icon)
+                            .dsGlyph(DS.Glyph.md)
+                            .accessibilityHidden(true)
+                        Text(title)
+                            .dsFont(.rowTitle)
+                            .lineLimit(1)
+                            .minimumScaleFactor(DSBox.buttonLabelMinScale)
+                    }
+                    .foregroundColor(DS.Color.textOnPrimary)
+                    if enabled {
+                        Text(line)
+                            .dsFont(.micro)
+                            .foregroundColor(MemberRequestLine.color(lineStyle))
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, DS.Spacing.md)
+                .padding(.vertical, DS.Spacing.sm)
+                .frame(maxWidth: .infinity, minHeight: DSBox.buttonHeight)
+                .background(shape.fill(LinearGradient(colors: [fill, deep], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                .overlay(MemberTilePressVeil(radius: DS.MemberCard.tileSmallRadius))
+                .contentShape(shape)
+            }
+            .buttonStyle(AdminTilePressStyle())
+            .disabled(!enabled)
+            .opacity(enabled ? 1 : DSActionFill.disabledOpacity)
+            if !enabled {
+                Text(line)
+                    .dsFont(.caption)
+                    .foregroundColor(DS.Color.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityHidden(true)   // يقوله الشريط نفسه
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(line)
+        .accessibilityAddTraits(enabled ? .isButton : [.isButton, .isStaticText])
+        .accessibilityAction { if enabled { action() } }
     }
 }
 
@@ -539,14 +607,65 @@ private struct MemberTilePressVeil: View {
     }
 }
 
-/// شبكة الخانات: اثنتان في السطر (واحدة من أحجام إمكانية الوصول)، والسطر الناقص في المنتصف
+/// شبكة الخانات الصغيرة: ثلاث في الصف (اثنتان من أحجام إمكانية الوصول)، مربّعات متساوية تطول كلها معاً ولا تُقصّ إن كبر
+/// الخط، والصف الأخير الناقص في الوسط (`MemberCardLogic.tileRows`)
 struct MemberRequestGrid<Content: View>: View {
     @ViewBuilder let content: () -> Content
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        DSTileGridLayout(columns: typeSize.isAccessibilitySize ? 1 : 2, spacing: DS.Spacing.sm, square: false) {
+        MemberRequestTileLayout(columns: typeSize.isAccessibilitySize ? DS.MemberCard.tileColumnsLarge
+                                                                      : DS.MemberCard.tileColumns,
+                                spacing: DS.Spacing.sm) {
             content()
+        }
+    }
+}
+
+/// التخطيط: عرض الخانة = (العرض − الفراغات) ÷ الأعمدة، والارتفاع = الأكبر من العرض وأطول محتوى (كل الخانات بارتفاع واحد)
+private struct MemberRequestTileLayout: Layout {
+    let columns: Int
+    let spacing: CGFloat
+
+    private func tileWidth(_ width: CGFloat) -> CGFloat {
+        let c = max(1, columns)
+        return max(0, (width - spacing * CGFloat(c - 1)) / CGFloat(c))
+    }
+
+    private func tileHeight(_ w: CGFloat, _ subviews: Subviews) -> CGFloat {
+        let tallest = subviews.map { $0.sizeThatFits(ProposedViewSize(width: w, height: nil)).height }.max() ?? 0
+        return max(w, tallest)
+    }
+
+    /// العرض المقترح محدوداً (الحاويات تسأل بلا عرض أحياناً — مثل `DSTileGridLayout`)
+    private func finiteWidth(_ proposed: CGFloat?) -> CGFloat {
+        guard let proposed, proposed.isFinite else { return DS.Landscape.columnMinWidth }
+        return max(0, proposed)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = finiteWidth(proposal.width)
+        let h = tileHeight(tileWidth(width), subviews)
+        let rows = MemberCardLogic.tileRows(count: subviews.count, columns: columns).count
+        return CGSize(width: width, height: CGFloat(rows) * h + CGFloat(max(0, rows - 1)) * spacing)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let w = tileWidth(bounds.width)
+        let h = tileHeight(w, subviews)
+        var index = 0
+        var y = bounds.minY
+        for k in MemberCardLogic.tileRows(count: subviews.count, columns: columns) {
+            let rowWidth = CGFloat(k) * w + CGFloat(max(0, k - 1)) * spacing
+            // الصف الناقص في الوسط (SwiftUI يعكس التخطيط بالعربية فالأول على اليمين)
+            var x = bounds.minX + (bounds.width - rowWidth) / 2
+            for _ in 0..<k {
+                subviews[index].place(at: CGPoint(x: x, y: y), anchor: .topLeading,
+                                      proposal: ProposedViewSize(width: w, height: h))
+                x += w + spacing
+                index += 1
+            }
+            y += h + spacing
         }
     }
 }

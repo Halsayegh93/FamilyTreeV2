@@ -22,8 +22,8 @@ typealias L = MemberCardLogic
 let man = L.familyKinds(isFemale: false, isDeceased: false)
 check(man, ["add", "edit_name", "edit_birth", "add_photo", "deceased", "delete"], "living man: old order without edit_phone")
 check(man.contains("edit_phone"), false, "no phone request for someone else")
-check(L.familyKinds(isFemale: false, isDeceased: true), ["add", "edit_name", "edit_birth", "add_death_date", "add_photo", "delete"],
-      "deceased man: death date instead of death")
+check(L.familyKinds(isFemale: false, isDeceased: true), ["add", "edit_name", "edit_birth", "add_photo", "add_death_date", "delete"],
+      "deceased man: death date instead of death (data before death — unified order 2026-11-30)")
 check(L.familyKinds(isFemale: true, isDeceased: false).contains("add_photo"), false, "no photo request for a woman")
 check(L.familyKinds(isFemale: true, isDeceased: true).contains("add_photo"), false, "no photo request for a deceased woman")
 check(L.familyKinds(isFemale: true, isDeceased: true).contains("edit_phone"), false, "no phone request for a woman")
@@ -34,7 +34,7 @@ check(L.familyHonesty("edit_birth").text, "يُطبَّق عند الموافق�
 check(L.familyHonesty("add").text, "يُطبَّق عند الموافقة", "family son applies on approval")
 check(L.familyHonesty("delete").text, "يُخفى ويبقى في السجل", "family delete = hidden, kept")
 check(L.womenHonesty("req.delete", isFemale: true, hasHusband: false, hasFatherWives: false).text,
-      "يُحذف بموافقة المالك أو المدير", "women delete = owner or admin")
+      "يُخفى ويبقى في السجل", "women delete = hide, kept (server 20261130230000)")
 check(L.womenHonesty("req.other", isFemale: true, hasHusband: false, hasFatherWives: false).text,
       "تنفّذه الإدارة بيدها", "women «other» is manual")
 check(L.womenHonesty("req.editBirth", isFemale: true, hasHusband: false, hasFatherWives: false), .afterApproval, "women birth auto")
@@ -58,14 +58,13 @@ check(adult, ["child", "husband", "addMother", "req.editName", "req.editBirth", 
 check(L.womenRequestIds(isFemale: true, hasHusband: false, hasMother: true, isFatherNode: false, isDeceased: false, age: 13).contains("husband"),
       true, "13 is not under 13")
 let father = L.womenRequestIds(isFemale: false, hasHusband: false, hasMother: true, isFatherNode: true, isDeceased: true, age: 80)
-check(father, ["child", "wife", "sister", "req.editName", "req.editBirth", "req.other", "req.delete"], "man node (my father, deceased)")
+check(father, ["child", "wife", "sister", "req.editName", "req.editBirth", "req.deathDate", "req.other", "req.delete"],
+      "man node (my father, deceased): «تاريخ وفاة»")
 check(L.womenRequestIds(isFemale: false, hasHusband: false, hasMother: true, isFatherNode: false, isDeceased: false, age: 5).contains("child"),
       true, "young boy keeps children (rule is for girls)")
-check(L.womenGridNote(isFemale: true, age: 5), "«أبناء» و«الزوج» لا يظهران: عمرها المسجّل 5 سنوات، أقل من 13.", "young-girl note")
+check(L.womenGridNote(isFemale: true, age: 5), "«إضافة أبناء» و«إضافة زوج» لا يظهران: عمرها المسجّل 5 سنوات، أقل من 13.", "young-girl note")
 check(L.womenGridNote(isFemale: true, age: 20), nil, "no note for adult")
 check(L.womenGridNote(isFemale: true, age: nil), nil, "no note without birth")
-check(L.familyGridNote(isFemale: false).contains("لا «تعديل رقم» لغيرك"), true, "family note explains phone")
-check(L.familyGridNote(isFemale: false).contains("«إضافة صورة» للرجال فقط"), true, "family note explains photo")
 
 // MARK: ٤) «طلبك قيد المراجعة» على الخانة
 

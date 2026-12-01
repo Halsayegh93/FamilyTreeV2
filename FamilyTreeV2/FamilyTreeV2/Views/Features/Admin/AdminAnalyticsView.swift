@@ -23,10 +23,13 @@ struct AdminAnalyticsView: View {
     private let anchor: AdminStatsAnchor?
     /// جذر القسم: العنوان قائمة الأقسام والرجوع «الإدارة» — وإلا صفحة مدفوعة برجوع إلى ما فتحها
     private let isAreaRoot: Bool
+    /// الجذر (ثلاثة أرقام وثلاثة صفوف — عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠) أو صفحة صفّ بأقسامها
+    private let page: AdminStatsLogic.Page
 
-    init(anchor: AdminStatsAnchor? = nil, isAreaRoot: Bool = false) {
+    init(anchor: AdminStatsAnchor? = nil, isAreaRoot: Bool = false, page: AdminStatsLogic.Page? = nil) {
         self.anchor = anchor
         self.isAreaRoot = isAreaRoot
+        self.page = page ?? (isAreaRoot ? .root : .family)
     }
 
     @EnvironmentObject var authVM: AuthViewModel
@@ -57,6 +60,8 @@ struct AdminAnalyticsView: View {
     @State private var scrollTarget: AdminStatsAnchor?
     @State private var pushed: AdminStatsPushedPage?
     @State private var isPushed = false
+    /// «الاستخدام» في صفّ الجذر («220 نشطاً») — نفس جلب بطاقة «الاستخدام»
+    @State private var usage: AppUsageStats? = AppUsageStats.cached
 
     // MARK: الظهور
 
@@ -80,44 +85,58 @@ struct AdminAnalyticsView: View {
     private var seesUsage: Bool { authVM.adminSees(.teamUsage) }
 
     private var shown: [AdminStatsAnchor] {
-        AdminStatsLogic.sections(access, membersFailed: membersHealth == .failed(lastGood: nil))
+        AdminStatsLogic.sections(access, page: page, membersFailed: membersHealth == .failed(lastGood: nil))
     }
+
+    /// «الاستخدام» (`team.usage`) في صفحة «الاستخدام» وحدها (صفّ مستقلّ في الجذر منذ ٢٠٢٦-١١-٣٠)
+    private var showsUsageSection: Bool { page == .usage && seesUsage }
 
     // MARK: الصفحة
 
     // حارس المكدس: الصفحة طبقة خلف `AnyView`
     var body: some View {
-        AnyView(page)
+        AnyView(pageView)
             .debugStackProbe(isAreaRoot ? "AdminMetricsAreaView" : "AdminAnalyticsView")
     }
 
-    private var page: some View {
+    private var pageView: some View {
         ScrollViewReader { proxy in
             AdminHubPage {
-                AdminBandHeader(backTitle: isAreaRoot ? AdminArea.homeTitle : L10n.t("رجوع", "Back"),
-                                title: AdminArea.metrics.title, subtitle: AdminStatsText.subtitle(access),
-                                isAreaRoot: isAreaRoot)
-            } content: {
-                // «الاستخدام» (`team.usage`) لمن لا يرى أقسام العائلة — أول الصفحة (وإلا تحت «في التطبيق»)
-                if seesUsage && !shown.contains(.inApp) {
-                    AnyView(AdminUsageSection())
+                if page == .root {
+                    // الجذر: ثلاثة أرقام رئيسية مربّعات أعداد بشكل «الوارد» (عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠)
+                    AdminBandHeader(backTitle: isAreaRoot ? AdminArea.homeTitle : L10n.t("رجوع", "Back"),
+                                    title: AdminArea.metrics.title, isAreaRoot: isAreaRoot, items: rootTiles)
+                } else {
+                    AdminBandHeader(backTitle: L10n.t("رجوع", "Back"), title: AdminStatsText.pageTitle(page),
+                                    subtitle: page == .family ? AdminStatsText.subtitle(access) : nil)
                 }
-                ForEach(shown, id: \.self) { anchor in
-                    if AdminStatsLogic.startsDetails(anchor, in: shown) {
-                        AnyView(AdminGroupHeader(title: AdminAreaGroup.details.title))
-                    }
-                    section(anchor).id(anchor)
-                    // «الاستخدام» في «في التطبيق» (انتقل من «الفريق والأمان» ٢٠٢٦-١١-٢٨ — بخانته نفسها)
-                    if anchor == .inApp && seesUsage {
+            } content: {
+                if page == .root {
+                    rootContent
+                } else {
+                    // «الاستخدام» (`team.usage`) لمن لا يرى أقسام العائلة — أول الصفحة (وإلا تحت «في التطبيق»)
+                    if showsUsageSection && !shown.contains(.inApp) {
                         AnyView(AdminUsageSection())
                     }
-                }
-                if shown.isEmpty && !seesUsage {
-                    emptyState
-                } else if let updatedAt {
-                    AdminStatsFooter(date: updatedAt)
+                    ForEach(shown, id: \.self) { anchor in
+                        if AdminStatsLogic.startsDetails(anchor, in: shown) {
+                            AnyView(AdminGroupHeader(title: AdminAreaGroup.details.title))
+                        }
+                        section(anchor).id(anchor)
+                        // «الاستخدام» في «في التطبيق» (انتقل من «الفريق والأمان» ٢٠٢٦-١١-٢٨ — بخانته نفسها)
+                        if anchor == .inApp && showsUsageSection {
+                            AnyView(AdminUsageSection())
+                        }
+                    }
+                    if shown.isEmpty && !showsUsageSection {
+                        emptyState
+                    } else if let updatedAt {
+                        AdminStatsFooter(date: updatedAt)
+                    }
                 }
             }
+            // عنوان قسم باسم الصفحة لا يتكرّر تحت رأسها («الموافقات»)
+            .environment(\.adminGroupTitle, page == .root ? nil : AdminStatsText.pageTitle(page))
             .onChange(of: scrollTarget) { target in
                 guard let target else { return }
                 scrollTarget = nil
@@ -141,8 +160,14 @@ struct AdminAnalyticsView: View {
             let possible = AdminStatsLogic.sections(.make(familyItem: authVM.adminSees(.metricsFamily),
                                                           approvalsItem: authVM.adminSees(.metricsApprovals),
                                                           workflowOn: true))
-            pendingAnchor = AdminStatsLogic.scrollTarget(explicit: anchor, stored: AdminAreaRouter.take(.stats, hop: hop),
-                                                         shown: possible)
+            let target = AdminStatsLogic.scrollTarget(explicit: anchor, stored: AdminAreaRouter.take(.stats, hop: hop),
+                                                      shown: possible)
+            if page == .root {
+                // الجذر بلا أقسام: الهبوط على قسم يفتح صفحته (التي تُمرَّر إليه)
+                if let target { openPage(AdminStatsLogic.page(for: target), anchor: target) }
+            } else {
+                pendingAnchor = target
+            }
             rebuild()
             await load(force: false)
         }
@@ -200,6 +225,114 @@ struct AdminAnalyticsView: View {
         case .family, .approvals:
             return AnyView(EmptyView())
         }
+    }
+
+    // MARK: الجذر (عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠، الجزء ٤)
+
+    /// الأحياء · مسجّلون · موافقات ٣٠ يوماً — مربّعات أعداد محايدة للاطلاع (بلا ضغطة ولا لون حال)، كلٌّ بحال مخزنه
+    private var rootTiles: [AdminHeaderItem] {
+        let f = snapshot.figures
+        var items: [AdminHeaderItem] = []
+        if access.family {
+            let alive = f.totalAlive
+            items.append(AdminHeaderItem(id: "living", value: alive, label: L10n.t("الأحياء", "Living"),
+                                         health: AdminStoreHealth.combined([membersHealth, womenHealth]),
+                                         retry: { Task { await load(force: true) } },
+                                         spoken: alive.map { L10n.t("\(AdminCensusText.living($0)) في العائلة",
+                                                                    "\($0) living in the family") },
+                                         icon: "person.2"))
+            let registered = f.inApp
+            items.append(AdminHeaderItem(id: "registered", value: registered, label: L10n.t("مسجّلون", "Registered"),
+                                         health: AdminStoreHealth.combined([membersHealth, womenHealth, accountsHealth]),
+                                         retry: { Task { await reloadAccountsAndWomen() } },
+                                         spoken: registered.map { L10n.t("\($0) مسجّلون في التطبيق", "\($0) registered in the app") },
+                                         icon: "iphone"))
+        }
+        if access.approvals {
+            let total = approvalsTotal
+            items.append(AdminHeaderItem(id: "approvals", value: total, label: L10n.t("موافقات 30 يوماً", "Approvals, 30 days"),
+                                         health: approvals.health, retry: { Task { await approvals.load() } },
+                                         spoken: total.map { L10n.t("\($0) طلباً خلال 30 يوماً", "\($0) requests in 30 days") },
+                                         icon: "checkmark"))
+        } else if AdminStatsLogic.showsApprovalsTile(access) {
+            // المسار مطفأ: المربّع باقٍ بـ«—» (لا يختفي) — بعد قراءة المفتاح، وقبلها هيكل
+            items.append(AdminHeaderItem(id: "approvals", value: nil, label: L10n.t("موافقات 30 يوماً", "Approvals, 30 days"),
+                                         health: flagReady ? .loaded(at: Date()) : .loading,
+                                         spoken: L10n.t("موافقات 30 يوماً، \(AdminStatsText.approvalsOffLine)",
+                                                        "Approvals, 30 days, \(AdminStatsText.approvalsOffLine)"),
+                                         icon: "checkmark"))
+        }
+        return items
+    }
+
+    /// مجموع طلبات آخر ٣٠ يوماً (انقبلت + انرفضت + تنتظر — رقم بطاقة «الموافقات» نفسه) — nil قبل الوصول
+    private var approvalsTotal: Int? {
+        guard approvals.health.hasData else { return nil }
+        let t = approvals.report.totals
+        return t.executed + t.rejected + t.pending
+    }
+
+    /// ثلاثة صفوف بمربّع نوع بلونه، كلٌّ يفتح صفحته (الحلقات والرسوم كما هي)
+    @ViewBuilder
+    private var rootContent: some View {
+        let rows = AdminStatsLogic.rows(access, seesUsage: seesUsage)
+        if rows.isEmpty {
+            emptyState
+        } else {
+            AnyView(VStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element) { index, row in
+                    if AdminStatsLogic.rowDisabled(row, access) {
+                        // المسار مطفأ: الصفّ باقٍ معطّلاً بلا سهم (إصلاحات المنتقد ٢٠٢٦-١١-٣٠)
+                        AdminInboxRow(model: rootRowModel(row), position: DSGroupPosition(index: index, count: rows.count))
+                            .opacity(DS.Opacity.disabled)
+                            .accessibilityElement(children: .combine)
+                    } else {
+                        Button { openPage(row, anchor: nil) } label: {
+                            AdminInboxRow(model: rootRowModel(row), position: DSGroupPosition(index: index, count: rows.count),
+                                          trailing: AnyView(DSChevron()))
+                        }
+                        .buttonStyle(DSNoticePressStyle())
+                        .accessibilityHint(L10n.t("يفتح الصفحة", "Opens the page"))
+                    }
+                }
+            })
+            if let updatedAt { AdminStatsFooter(date: updatedAt) }
+        }
+    }
+
+    private func rootRowModel(_ row: AdminStatsLogic.Page) -> AdminInboxRowModel {
+        let f = snapshot.figures
+        let icon: String
+        let fill: Color
+        let ink: Color
+        let line: String
+        switch row {
+        case .family:
+            icon = "person.2.fill"; fill = DS.Color.palmFill; ink = DS.Color.palm
+            line = AdminStatsText.familyLine(alive: snapshot.built ? f.totalAlive : nil,
+                                             deceased: snapshot.built ? f.totalDeceased : nil)
+        case .usage:
+            icon = "iphone"; fill = DS.Color.seaFill; ink = DS.Color.sea
+            line = AdminStatsText.usageLine(registered: access.family ? f.inApp : nil,
+                                            active: seesUsage ? usage?.active : nil)
+        case .approvals, .root:
+            icon = "checkmark"
+            if AdminStatsLogic.rowDisabled(.approvals, access) {
+                fill = DS.Color.slateFill; ink = DS.Color.textTertiary
+                line = flagReady ? AdminStatsText.approvalsOffLine : AdminStoreHealthText.placeholder
+            } else {
+                fill = DS.Color.primaryFill; ink = DS.Color.primary
+                line = AdminStatsText.approvalsLine(approvalsTotal)
+            }
+        }
+        return AdminInboxRowModel(name: AdminStatsText.pageTitle(row), avatarName: "", typeIcon: icon, typeFill: fill,
+                                  typeWord: AdminStatsText.pageWord(row), typeInk: ink, time: "", ask: line)
+    }
+
+    /// صفحة صفّ — والهبوط من «اليوم» على قسم فيها يمرّرها إليه
+    private func openPage(_ row: AdminStatsLogic.Page, anchor: AdminStatsAnchor?) {
+        guard row != .root else { return }
+        push(.metrics) { AnyView(AdminAnalyticsView(anchor: anchor, page: row)) }
     }
 
     /// لا «العائلة» ولا «الموافقات» لهذا الدور (أو «الموافقات» والمسار مطفأ) — بطاقة تقول لماذا، لا صفحة بيضاء
@@ -317,7 +450,16 @@ struct AdminAnalyticsView: View {
         flagReady = true
         rebuild()
         updatedAt = Date()
-        if access.approvals { await approvals.load() }
+        await withTaskGroup(of: Void.self) { group in
+            if access.approvals && (page == .root || page == .approvals) {
+                group.addTask { @MainActor in await approvals.load() }
+            }
+            if page == .root && seesUsage {
+                group.addTask { @MainActor in
+                    if let fetched = await AppUsageStats.fetch() { usage = fetched }
+                }
+            }
+        }
     }
 
     private func reloadAccountsAndWomen() async {
@@ -420,7 +562,8 @@ struct AdminStatsSnapshot {
         let sons = DaughterSonsIndex.shared.ids
         let review = AppConfigValues.shared.reviewAccountIds
         let outside = WomenStore.outsideFamilyIds
-        let men = all.filter { $0.role != .pending && $0.hasName && !$0.isWomanAccount && !sons.contains($0.id) }
+        // رجال الشجرة بقاعدة رأس الشجرة نفسها (`AdminMenCount` — بلا المخفي والموقوف، قرار المالك ٢٠٢٦-١١-٣٠)
+        let men = all.filter { AdminMenCount.counts($0, daughterSons: sons) }
         let livingMen = men.filter { $0.isDeceased != true }
         let familyWomen = women.filter { $0.isFemale && $0.hasName && !outside.contains($0.id) }
 

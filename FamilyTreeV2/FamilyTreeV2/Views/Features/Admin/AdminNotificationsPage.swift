@@ -113,8 +113,12 @@ enum AdminNotices {
     /// أنواع النظام للمالك وحده — نقر إشعارها (push أو هنا) يفتح صفحتها؛ لغيره يبقى على «اليوم»
     static let ownerSystemKinds: Set<String> = smsKinds.union([appError])
 
-    /// تنبيهات النظام (رصيد رسائل رمز الدخول، أخطاء التطبيق)
-    static let systemKinds: Set<String> = [smsBalanceLow, appError, "review_account_activity"]
+    /// «غيّر <الاسم> إعدادات التطبيق: …» / «منع <الاسم> رقماً: …» — يصل المالك حين يغيّر أحد الفريق ما فتحه له
+    /// (تقوية السيرفر — المنتقد ٢). لا صفحة له: الضغط يعرض نصّه
+    static let staffChange = "staff_change"
+
+    /// تنبيهات النظام (رصيد رسائل رمز الدخول، أخطاء التطبيق، تغييرات الفريق في الإعدادات والمنع)
+    static let systemKinds: Set<String> = [smsBalanceLow, appError, "review_account_activity", staffChange]
     private static let decidedPrefixes = ["تم قبول", "تم رفض"]
     /// تنبيهات أمنية تحتاج مراجعة («يحتاج إجراء» بزرّ «راجع»)
     static let securityKinds: Set<String> = [smsSuspicious]
@@ -191,6 +195,10 @@ struct AdminNoticeItem: Identifiable, Equatable {
     var tone: AdminNoticeTone = .system
     /// السطر الصغير: مَن فعل («أضافه أبوه فهد»، «بواسطة: فيصل»)
     var meta: String? = nil
+    /// كلمة النوع بلونه أول سطر الصفّ («انضمام»، «بلاغ»، «النظام») — عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠
+    var typeWord: String? = nil
+    /// اسم الشخص — أول حرف منه على ركن مربّع النوع (nil = المربّع وحده)
+    var person: String? = nil
 }
 
 /// محتوى الصفّ الجديد لـ«تغييرات الأعضاء»: المرسل («الإدارة · بواسطة: فلان» أو العضو) والتغييرات
@@ -269,7 +277,8 @@ final class AdminNoticeStore: ObservableObject {
             list.append(AdminNoticeItem(id: "derived.schema", category: .action, date: now, pinned: true,
                                         icon: "exclamationmark.triangle.fill", tint: DS.Color.error,
                                         title: L10n.t("خلل في إعداد قاعدة البيانات", "Database setup problem"),
-                                        subtitle: lines.joined(separator: "\n"), needsAction: true, tone: .system))
+                                        subtitle: lines.joined(separator: "\n"), needsAction: true, tone: .system,
+                                        typeWord: L10n.t("النظام", "System")))
         }
         if authVM.isAdmin {
             for m in unannounced {
@@ -279,7 +288,8 @@ final class AdminNoticeStore: ObservableObject {
                                             subtitle: [m.shortFullName, m.deathDate.flatMap { DateHelper.displayDate($0) }]
                                                 .compactMap { $0 }.joined(separator: " · "),
                                             needsAction: true, button: L10n.t("إعلان", "Announce"), target: .occasions,
-                                            tone: .request))
+                                            tone: .request, typeWord: L10n.t("وفاة لم تُعلن", "Unannounced death"),
+                                            person: m.firstName))
             }
         }
         if authVM.currentUser?.role == .monitor, let n = treeIssues, n > 0 {
@@ -289,7 +299,7 @@ final class AdminNoticeStore: ObservableObject {
                                         subtitle: L10n.t("غير مرتبط بأب، بلا اسم، ارتباط أب غير صالح",
                                                          "Unlinked, unnamed or invalid father links"),
                                         needsAction: true, button: L10n.t("مراجعة", "Review"), target: .treeProblems,
-                                        tone: .request))
+                                        tone: .request, typeWord: L10n.t("الشجرة", "Tree")))
         }
         return list
     }
@@ -314,10 +324,11 @@ enum AdminNoticeRoutes {
             return AnyView(AdminAreaGate(area: .occasions) { AnyView(AdminOccasionsPage()) }
                 .adminArea(.occasions).adminBackTitle(back))
         case .sms:
-            // بيتها «التطبيق والنظام ← النظام» منذ ٢٠٢٦-١١-٢٨ (المالك وحده كما كانت — الصفحة نفسها تحرس للمالك)
-            return AnyView(AdminAreaGate(area: .app) { AnyView(AdminSmsView(backTitle: back)) }.adminArea(.app))
+            // بيتها «الفريق والنظام ← النظام». الخانة `team.sms` تتبع قسم «الفريق» على السيرفر (لا «النظام») — البوابة بقسمها،
+            // والصفحة نفسها تحرس بخانتها (المالك، ومن سمح له المالك منذ ٢٠٢٦-١١-٣٠)
+            return AnyView(AdminAreaGate(area: .team) { AnyView(AdminSmsView(backTitle: back)) }.adminArea(.app))
         case .smsAttempts:
-            return AnyView(AdminAreaGate(area: .app) { AnyView(SmsAttemptsListPage()) }
+            return AnyView(AdminAreaGate(area: .team) { AnyView(SmsAttemptsListPage()) }
                 .adminBackTitle(back).adminArea(.app))
         case .treeProblems:
             return AnyView(AdminAreaGate(area: .family) { AnyView(AdminMembersPage(chip: .problems)) }
@@ -332,9 +343,11 @@ enum AdminNoticeRoutes {
         let kind = n.kind
         switch category {
         case .changes:
-            return ("person.text.rectangle", DS.Color.accent)
+            // «تعديل عضو» أخضر العائلة بمربّع الشجرة (عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠، الجزء ٥)
+            return ("point.3.filled.connected.trianglepath.dotted", DS.Color.palm)
         case .system:
             if kind == AdminNotices.appError { return ("exclamationmark.triangle.fill", DS.Color.error) }
+            if kind == AdminNotices.staffChange { return ("person.badge.key.fill", DS.Color.info) }
             return ("ellipsis.message.fill", DS.Color.warning)
         case .action:
             switch kind {
@@ -348,8 +361,9 @@ enum AdminNoticeRoutes {
                 return ("character.cursor.ibeam", DS.Color.info)
             case NotificationKind.photoSuggestion.rawValue, NotificationKind.galleryPending.rawValue:
                 return ("photo.fill", DS.Color.sadu)
+            // البلاغ بنفسجي داكن (القرار ٦، ٢٠٢٦-١١-٣٠) — الأحمر لـ«عاجل» وحده
             case NotificationKind.newsReport.rawValue, NotificationKind.contentReport.rawValue:
-                return ("exclamationmark.bubble.fill", DS.Color.error)
+                return ("flag.fill", DS.Color.inboxReportInk)
             case NotificationKind.newsAdd.rawValue:            return ("newspaper.fill", DS.Color.accent)
             case NotificationKind.diwaniyaPending.rawValue:    return ("tent.fill", DS.Color.palm)
             case NotificationKind.projectPending.rawValue:     return ("briefcase.fill", DS.Color.accent)
@@ -381,6 +395,42 @@ enum AdminNoticeRoutes {
             if kind.contains("diwaniya") { return (AppSection.diwaniyas.symbol, AppSection.admin.ink) }
             if kind.contains("project") { return ("briefcase.fill", DS.Color.accent) }
             return ("doc.fill", DS.Color.info)
+        }
+    }
+}
+
+extension AdminNoticeRoutes {
+    /// كلمة النوع أول سطر الصفّ (عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠) — قصيرة، بلون مربّعه
+    static func word(_ n: AppNotification, _ category: AdminNotices.Category) -> String {
+        let kind = n.kind
+        switch category {
+        case .system:  return L10n.t("النظام", "System")
+        case .changes: return L10n.t("تعديل عضو", "Member edit")
+        case .team:
+            if AdminNotices.womenKinds.contains(kind) { return L10n.t("شجرة النساء", "Women's tree") }
+            if AdminNotices.memberKinds.contains(kind) { return L10n.t("الأعضاء", "Members") }
+            return L10n.t("المحتوى", "Content")
+        case .action:
+            switch kind {
+            case AdminNotices.smsSuspicious:                    return L10n.t("تنبيه أمني", "Security")
+            case "join_request", NotificationKind.linkRequest.rawValue: return L10n.t("انضمام", "Join")
+            case NotificationKind.childAdd.rawValue:            return L10n.t("إضافة ابن", "Add son")
+            case NotificationKind.treeEdit.rawValue:            return L10n.t("تعديل الشجرة", "Tree edit")
+            case NotificationKind.deceasedReport.rawValue:      return L10n.t("وفاة", "Death")
+            case NotificationKind.phoneChange.rawValue:         return L10n.t("تغيير الرقم", "Phone change")
+            case NotificationKind.nameChange.rawValue, RequestType.familyChange.rawValue:
+                return L10n.t("تغيير الاسم", "Name change")
+            case NotificationKind.photoSuggestion.rawValue, NotificationKind.galleryPending.rawValue:
+                return L10n.t("صورة", "Photo")
+            case NotificationKind.newsReport.rawValue, NotificationKind.contentReport.rawValue:
+                return L10n.t("بلاغ", "Report")
+            case NotificationKind.newsAdd.rawValue:             return L10n.t("خبر", "News")
+            case NotificationKind.diwaniyaPending.rawValue:     return L10n.t("ديوانية", "Diwaniya")
+            case NotificationKind.projectPending.rawValue:      return L10n.t("مشروع", "Project")
+            case NotificationKind.archivePending.rawValue:      return L10n.t("المكتبة", "Library")
+            case NotificationKind.contactMessage.rawValue:      return L10n.t("رسالة", "Message")
+            default:                                            return L10n.t("طلب", "Request")
+            }
         }
     }
 }
@@ -547,7 +597,8 @@ struct AdminNotificationsPage: View {
     private var allItems: [AdminNoticeItem] {
         let me = authVM.currentUser?.id
         let open = openRequestIds
-        let canSms = authVM.canViewSystemSettings
+        let canSms = authVM.canOpenSystemNotice(kind: AdminNotices.smsBalanceLow)
+        let canErrors = authVM.canOpenSystemNotice(kind: AdminNotices.appError)
         let canTopUp = canSms && sms.needsTopUp
         // الحالات المشتقة بعد أن نشرها «اليوم» في هذه الجلسة فقط — لا حالة قديمة (spec C.15)
         var list = Logic.keepsDerived(published: store.derivedPublished) ? store.derived : []
@@ -556,27 +607,26 @@ struct AdminNotificationsPage: View {
         for n in notificationVM.notifications {
             if !seesMessages && n.kind == NotificationKind.contactMessage.rawValue { continue }
             guard let category = AdminNotices.category(of: n, me: me) else { continue }
-            var item = Self.item(n, category: category, open: open, canTopUp: canTopUp, canSms: canSms)
+            var item = Self.item(n, category: category, open: open, canTopUp: canTopUp, canSms: canSms, canErrors: canErrors)
+            // حرف الشخص على ركن مربّع النوع: مَن فعل (المنفّذ أو المرسل)، والنظام بلا شخص
+            if category != .system {
+                item.person = n.createdBy.flatMap { memberVM.member(byId: $0)?.firstName }
+                    ?? (n.details?.actor?.name ?? n.details?.sender?.name).map(PersonName.firstThree)
+            }
             if category == .changes {
                 let isSelfChild = n.details?.selfChild == true
                 // إضافة الابن: نصّ الإشعار (مَن أضاف مَن) بدل «قبل ← بعد»
                 item.rich = AdminNoticeRich(sender: sender(n, style: AdminNoticeRoutes.style(n, category)),
                                             changes: isSelfChild ? [] : (n.details?.changes ?? []))
                 if isSelfChild { applySelfChild(n, to: &item) } else { applyChangeAlert(n, to: &item) }
-                // بلا تكرار (اختيار المالك ٢٠٢٦-١١-٠٦): العنوان نوع الحدث، والسطر الشخص، والصغير مَن فعل
-                if n.details?.action != nil || isSelfChild {
-                    item.title = AdminNoticeText.eventTitle(n)
-                    let person = AdminNoticeText.subjectName(n, member: { memberVM.member(byId: $0) })
-                    // مكان التغيير (شجرة النساء/العائلة) دائماً، ولو غاب الاسم
-                    var parts = person.isEmpty ? [] : [person]
-                    if !person.isEmpty, isSelfChild,
-                       let year = AdminNoticeText.birthYear(n, member: { memberVM.member(byId: $0) }) {
-                        parts.append(L10n.t("مواليد \(year)", "Born \(year)"))
-                    }
-                    if let tree = AdminNoticeText.treeLabel(n) { parts.append(tree) }
-                    if !parts.isEmpty { item.subtitle = parts.joined(separator: " · ") }
-                    item.meta = AdminNoticeText.actorLine(n, member: { memberVM.member(byId: $0) })
-                }
+                // بلا تكرار (إصلاحات المنتقد ٢٠٢٦-١١-٣٠): العنوان جملة الإشعار كصفّ الطلب («تغيّر: تاريخ الميلاد»، «فهد أضاف
+                // ابنه علي»)، وتحته «تعديل عضو · الاسم» (كلمة النوع والشخص)، والصغير مَن فعل — ثلاثة أسطر أقصى، لا «تعديل
+                // بيانات» فوق «تعديل عضو»
+                let person = AdminNoticeText.subjectName(n, member: { memberVM.member(byId: $0) })
+                item.title = AdminNoticeText.rowSentence(n, person: person)
+                item.subtitle = person
+                // الابن المضاف: الجملة تقول من أضافه
+                item.meta = isSelfChild ? nil : AdminNoticeText.actorLine(n, member: { memberVM.member(byId: $0) })
             }
             list.append(item)
         }
@@ -664,13 +714,14 @@ struct AdminNotificationsPage: View {
     }
 
     private static func item(_ n: AppNotification, category: AdminNotices.Category, open: Set<UUID>,
-                             canTopUp: Bool, canSms: Bool) -> AdminNoticeItem {
+                             canTopUp: Bool, canSms: Bool, canErrors: Bool) -> AdminNoticeItem {
         let style = AdminNoticeRoutes.style(n, category)
         var item = AdminNoticeItem(id: n.id.uuidString, category: category, date: n.createdDate,
                                    icon: style.icon, tint: style.tint, title: AdminNoticeText.shortenQuotedNames(n.title),
                                    subtitle: AdminNoticeText.shortenQuotedNames(n.body),
                                    isUnread: !n.read, notificationId: n.id)
         item.tone = AdminNoticeTone.of(n, category)
+        item.typeWord = AdminNoticeRoutes.word(n, category)
         switch category {
         case .action where n.kind == AdminNotices.smsSuspicious:
             // محاولات دخول مريبة: تحتاج إجراء ما دامت غير مقروءة، و«راجع» يبقى ← «طلبات رمز الدخول»
@@ -694,8 +745,8 @@ struct AdminNotificationsPage: View {
                 item.button = L10n.t("شحن الرصيد", "Top up")
                 item.target = .sms
             }
-            // «خطأ في التطبيق» ← «الأخطاء» (للمالك وحده — `canSms` = `canViewSystemSettings`)
-            if canSms, n.kind == AdminNotices.appError {
+            // «خطأ في التطبيق» ← «الأخطاء» (قسم «النظام» `app` — المالك ومن سمح له المالك)
+            if canErrors, n.kind == AdminNotices.appError {
                 item.button = L10n.t("الأخطاء", "Errors")
                 item.target = .errors
             }
@@ -707,7 +758,9 @@ struct AdminNotificationsPage: View {
 
     // MARK: الرأس
 
-    /// «‹ الإدارة» · «إشعارات الإدارة» · «تحديد» نصّاً في الطرف (spec C.15، mock 11) — «قراءة الكل» فوق القائمة
+    /// «‹ الإدارة» · «إشعارات الإدارة» · «تحديد» نصّاً في الطرف (spec C.15، mock 11) ← ثلاثة مربّعات أعداد على الكحلي
+    /// (يحتاج إجراء · النشاط · النظام — عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠، القرار ٥) ← البحث على الكحلي. مع التحميل تمسك
+    /// مكانها («—»)، ولا تظهر فوق «لا إشعارات» ولا فوق خطأ بلا بيانات
     private func header(_ m: Model) -> AdminPageHeader {
         var actions: [AdminPageAction] = []
         if isSelecting || (m.ready && !m.noticeIds.isEmpty) {
@@ -716,28 +769,41 @@ struct AdminNotificationsPage: View {
                                            tap: .action { toggleSelect() },
                                            textOnly: true))
         }
-        return AdminPageHeader(back: Logic.backTitle(opener), title: Self.title, actions: actions)
+        let filters = Logic.showsFilters(ready: m.ready, health: store.health, total: m.all.count)
+        return AdminPageHeader(back: Logic.backTitle(opener), title: Self.title, actions: actions,
+                               accessory: filters ? AnyView(bandFilters(m)) : nil)
+    }
+
+    /// المربّع يختار فلتره، والمختار (حلقة ذهبية) يرجع «الكل» بضغطة — و«الكل» = بلا تحديد
+    private func bandFilters(_ m: Model) -> some View {
+        let items = Logic.tiles.map { f -> AdminHeaderItem in
+            let n = Logic.tileCount(f, counts: m.counts, ready: m.ready)
+            var item = AdminHeaderItem(id: f.rawValue, value: n, label: f.title,
+                                       tap: .action { selectFilter(f) },
+                                       spoken: n.map { L10n.t("\(f.title)، \($0)", "\(f.title), \($0)") },
+                                       icon: f.icon)
+            item.selected = filter == f
+            return item
+        }
+        return VStack(alignment: .leading, spacing: DS.Spacing.md) {
+            AdminHeaderTiles(items: items)
+            AdminMembersSearchField(text: $searchText, placeholder: L10n.t("ابحث في الإشعارات", "Search notifications"),
+                                    radius: DS.Hub.familyControlRadius, idleStroke: DS.Hub.glassLine)
+        }
+    }
+
+    private func selectFilter(_ f: Filter) {
+        withAnimation(reduceMotion ? nil : DS.Anim.snappy) { filter = Logic.toggled(filter, tapped: f) }
     }
 
     // MARK: فوق القائمة
 
-    /// الشرائح (تلتفّ) ← البحث ← «12 غير مقروء … قراءة الكل». مع التحميل تمسك مكانها (بلا أعداد)، ولا تظهر فوق «لا
-    /// إشعارات» ولا فوق خطأ بلا بيانات
+    /// «12 غير مقروء … قراءة الكل» (المربّعات والبحث في الرأس الكحلي)
     private func lead(_ m: Model) -> AnyView? {
         guard Logic.showsFilters(ready: m.ready, health: store.health, total: m.all.count) else { return nil }
-        let options = Filter.allCases.map { f in
-            DSFilterOption(id: f, title: f.title, count: Logic.chipCount(f, counts: m.counts, ready: m.ready))
-        }
         let unread = m.unreadIds
-        let showsCaption = m.ready && !unread.isEmpty && !isSelecting
-        return AnyView(VStack(alignment: .leading, spacing: DS.Spacing.sm) {
-            DSFilterChips(options: options, selection: $filter, style: .admin)
-            DSSearchField(text: $searchText, placeholder: L10n.t("ابحث في الإشعارات", "Search notifications"),
-                          style: .admin)
-            if showsCaption {
-                AdminNoticeCaption(unread: unread.count) { markRead(unread) }
-            }
-        })
+        guard m.ready && !unread.isEmpty && !isSelecting else { return nil }
+        return AnyView(AdminNoticeCaption(unread: unread.count) { markRead(unread) })
     }
 
     // MARK: القائمة
@@ -965,8 +1031,8 @@ struct AdminNotificationsPage: View {
         case .action:
             return AdminNotices.securityKinds.contains(n.kind) ? L10n.t("تنبيه أمني", "Security alert")
                                                                : L10n.t("طلب", "Request")
-        case .changes: return Filter.changes.title
-        case .team:    return Filter.team.title
+        case .changes: return L10n.t("تغييرات الأعضاء", "Member changes")
+        case .team:    return L10n.t("نشاط الفريق", "Team activity")
         case .system:  return Filter.system.title
         }
     }

@@ -52,6 +52,8 @@ class AdminRequestViewModel: ObservableObject {
     @Published var isLoading: Bool = false
     /// سبب رفض آخر طلب تعديل شجرة (رسالة رسمية معروفة، مثل «تغيير الرقم متاح لصاحب الحساب فقط.») — nil = عامة
     @Published var lastTreeEditError: String?
+    /// آخر طلب تعديل لم يُرسل لأن الجهاز بلا اتصال — رسالته العلوية ظهرت، فلا تنبيه ثانٍ من الشاشة
+    var lastTreeEditOffline = false
     @Published var mergeResult: MergeResult? = nil
     @Published var errorMessage: String? = nil
 
@@ -297,6 +299,8 @@ class AdminRequestViewModel: ObservableObject {
 
     /// رسائل عربية واضحة لأخطاء `decide_admin_request` (الـ hint = اسم الخطأ)
     static func decisionErrorMessage(_ error: Error) -> String {
+        // انقطع الاتصال أثناء القرار: «لا يوجد اتصال بالإنترنت. حاول مرة أخرى.» لا الرسالة العامة
+        if ErrorHelper.isOffline(error) { return ErrorHelper.offlineText }
         let pg = error as? PostgrestError
         return decisionMessage(forKey: pg?.hint ?? pg?.message ?? "", serverMessage: pg?.message)
     }
@@ -486,7 +490,13 @@ class AdminRequestViewModel: ObservableObject {
     /// - aboutRequester: `member_id` = مقدّم الطلب والمستهدف في `targetMemberId` وحده — لعقدة في شجرة النساء بلا ملف
     ///   (صورة زوج البنت من خارج العائلة بلا حساب؛ الحارس يقبلها لزوجته أو ابنه فقط، 20261127260000)
     func submitTreeEditRequest(payload: TreeEditPayload, source: RequestSource? = nil, aboutRequester: Bool = false) async -> Bool {
-        guard NetworkMonitor.shared.requireOnline() else { return false }
+        lastTreeEditOffline = false
+        guard NetworkMonitor.shared.requireOnline() else {
+            // بلا اتصال: الرسالة العلوية ظهرت (`DSTopNotice`) — الشاشة لا تضيف تنبيهاً ثانياً في المنتصف
+            lastTreeEditError = nil
+            lastTreeEditOffline = true
+            return false
+        }
         guard let user = currentUser else { return false }
         self.isLoading = true
         self.lastTreeEditError = nil
@@ -554,7 +564,8 @@ class AdminRequestViewModel: ObservableObject {
             return true
         } catch {
             Log.error("[TreeEdit] Submit failed: \(error.localizedDescription)")
-            lastTreeEditError = ErrorHelper.adminRequestMessage(error)
+            // بلا اتصال · حدّ الطلبات (نصّ السيرفر) · الرقم لصاحبه — بلغة التطبيق
+            lastTreeEditError = ErrorHelper.requestMessage(error)
             return false
         }
     }

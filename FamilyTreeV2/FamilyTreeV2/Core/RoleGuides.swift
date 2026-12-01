@@ -189,6 +189,14 @@ struct RoleGuide: Identifiable {
     /// مجال الدور مخاطَباً به صاحبه («مجالك: المحتوى والبلاغات») — «صلاحياتي»
     var mandateForSelf: String { ownMandate ?? mandate }
 
+    /// المجال قصيراً بلا «مجاله:» — صفّ المسؤول في «فريق الإدارة» بعد كلمة دوره («مراقب · الشجرة والأعضاء»)
+    var shortMandate: String {
+        for prefix in ["مجاله: ", "Scope: "] where mandate.hasPrefix(prefix) {
+            return String(mandate.dropFirst(prefix.count))
+        }
+        return mandate
+    }
+
     /// تعريف الدور المطابق لعضو — nil لغير الأدوار المعروفة
     /// (بالترتيب في `all` لا بالأيقونة — تغيير أيقونة لا يكسر المطابقة)
     static func forRole(_ role: FamilyMember.UserRole) -> RoleGuide? {

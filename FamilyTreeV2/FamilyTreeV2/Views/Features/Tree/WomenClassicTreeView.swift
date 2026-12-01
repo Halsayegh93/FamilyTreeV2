@@ -686,7 +686,13 @@ struct WomenClassicTreeView: View {
                 .onReceive(NotificationCenter.default.publisher(for: .openWomenTree)) { _ in
                     // أو طلب «موقعك» الصريح والشجرة حيّة أصلاً — يُمسح هنا فلا يتكرر عند فتح لاحق
                     let requested = WomenLocateRequest.take()
-                    guard autoLocate || requested, let mid = meWomanId else { return }
+                    guard autoLocate || requested else { return }
+                    // طلب صريح ولا عقدة ظاهرة له — رسالة لا قفزة بلا هدف (طلب المالك ٢٠٢٦-١١-٣٠ «اذا شخص ماله عقدة
+                    // بالشجرة حط رسالة»)
+                    guard let mid = meWomanId, byId[mid] != nil else {
+                        showNotInWomenTree = true
+                        return
+                    }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { locate(mid) }
                 }
                 .onChange(of: geo.size) { newSize in
@@ -772,7 +778,7 @@ struct WomenClassicTreeView: View {
             }
         }
         // «موقعك» ولا عقدة بمعرّف المستخدم أو حسابه المربوط (مراجعة ٢٠٢٦-١١-٢٧ #4)
-        .dsAlert(L10n.t("اسمك غير موجود في شجرة النساء بعد", "You're not in the women's tree yet"),
+        .dsAlert(L10n.t("اسمك غير موجود في شجرة النساء", "You're not in the women's tree"),
                  isPresented: $showNotInWomenTree) {
             Button(L10n.t("حسناً", "OK"), role: .cancel) {}
         } message: {
@@ -971,18 +977,30 @@ struct WomenClassicTreeView: View {
 
     /// الانتقال لعضو («موقعك» وفتح الشجرة على عضوة) — نفس قاعدة شجرة العائلة: التكبير الافتراضي، العضو بمنتصف
     /// الشاشة أفقياً وفوق المنتصف قليلاً (`TreeGroupFit.memberAnchorY`) فيظهر أبوه فوقه وأبناؤه تحته
-    private func focusMember(_ id: UUID, in L: Layout) {
+    /// - exactCenter: «موقعك» — العقدة نفسها بمنتصف الشاشة أفقياً وعمودياً أينما كانت (طلب المالك ٢٠٢٦-١١-٣٠)
+    private func focusMember(_ id: UUID, in L: Layout, exactCenter: Bool = false) {
         guard let p = L.positions[id], viewport.width > 0, viewport.height > 0 else { return }
         let s = TreeGroupFit.defaultScale / L.m.k
         let node = CGRect(x: p.x, y: p.y, width: L.m.nodeW, height: L.heights[id] ?? L.m.nodeH)
         scale = s; baseScale = s
         userInteracted = true
         looseClamp = true
-        offset = TreeGroupFit.looseClamp(TreeGroupFit.memberOffset(node: node, area: cameraArea(viewport), scale: s),
-                                         content: CGSize(width: L.size.width * s, height: L.size.height * s),
+        let area = cameraArea(viewport)
+        // «موقعك»: صفوف الإخوة كلها (أبناء أمّها/أبيها الظاهرون، بالمجموعتين) بمنتصف الشاشة
+        let siblings: CGRect? = treeParentId(id).flatMap { L.childGroups[$0] }.map { groups in
+            groups.flatMap { $0 }.flatMap { $0 }.reduce(CGRect.null) { r, cid in
+                guard let q = L.positions[cid] else { return r }
+                return r.union(CGRect(x: q.x, y: q.y, width: L.m.nodeW, height: L.heights[cid] ?? L.m.nodeH))
+            }
+        }
+        let target = exactCenter
+            ? TreeFocusCamera.familyCentered(member: node, family: (siblings?.isNull ?? true) ? nil : siblings,
+                                             avail: area.avail, bandMidX: area.band.midX, scale: s)
+            : TreeGroupFit.memberOffset(node: node, area: area, scale: s)
+        offset = TreeGroupFit.looseClamp(target, content: CGSize(width: L.size.width * s, height: L.size.height * s),
                                          viewport: viewport)
         baseOffset = offset
-        autoFit = (id, .member, scale, offset)
+        autoFit = (id, exactCenter ? .me : .member, scale, offset)
     }
 
     /// حركة الكاميرا بسلاسة — ومباشرة مع «تقليل الحركة»
@@ -1037,7 +1055,11 @@ struct WomenClassicTreeView: View {
         guard let f = autoFit, grew || f.mode == .home,
               f.scale == scale, f.offset == offset, layout.positions[f.id] != nil else { return }
         moveCamera {
-            if f.mode == .member { focusMember(f.id, in: layout) } else { fitGroup(f.id, in: layout, home: f.mode == .home) }
+            switch f.mode {
+            case .member: focusMember(f.id, in: layout)
+            case .me:     focusMember(f.id, in: layout, exactCenter: true)
+            case .group, .home: fitGroup(f.id, in: layout, home: f.mode == .home)
+            }
         }
     }
 
@@ -1079,7 +1101,8 @@ struct WomenClassicTreeView: View {
         // الزوم كما هو، والعقدة مميّزة بـ «أنت هنا» وإطار ٥ ثوانٍ
         collapsed = Set(members.compactMap { $0.fatherId }).union(outsideWifeOf.values).subtracting(path)
         let L = rebuild()
-        moveCamera { focusMember(target, in: L) }
+        // «موقعك»: العقدة نفسها بمنتصف الشاشة تماماً (طلب المالك ٢٠٢٦-١١-٣٠)
+        moveCamera { focusMember(target, in: L, exactCenter: true) }
         meHighlight = target
         meHighlightTask?.cancel()
         meHighlightTask = Task { @MainActor in
@@ -1090,6 +1113,18 @@ struct WomenClassicTreeView: View {
     }
 
     // ─── العقدة ───
+    /// إطار الشخص حسب نوعه (اختيار المالك «ج» ٢٠٢٦-١٢-٠١) — القرار في `WomenNodeFrame` (مفحوص: tests/admin-redesign/W4).
+    /// «أبوه في الشجرة» لا يغيّر القرار إلا لأنثى لها زوج، فلا يُبحث عنه لغيرها (العقد تُرسم مع كل إطار سحب)
+    private func nodeFrame(_ p: FamilyMember) -> WomenNodeFrame {
+        let married = p.husbandId != nil
+        let fatherInTree = p.isFemale && married
+            ? p.fatherId.map { fid in members.contains { $0.id == fid } } ?? false
+            : true
+        return WomenNodeFrame.resolve(id: p.id, isFemale: p.isFemale, fatherId: p.fatherId, motherId: p.motherId,
+                                      fatherInTree: fatherInTree, hasHusband: married,
+                                      outside: WomenStore.outsideFamilyIds)
+    }
+
     @ViewBuilder
     private func nodeView(_ m: FamilyMember, at p: CGPoint) -> some View {
         // مقاسات التخطيط نفسها × معامل «حجم النص» — كل ما في العقدة × k (١ = الشكل الافتراضي)
@@ -1108,6 +1143,10 @@ struct WomenClassicTreeView: View {
             : (deceased ? DS.Color.textTertiary : DS.Color.male)   // الذكر: كحلي ثابت (معنى)
         // حافة الأنثى المتوفّاة بلون متناسق مع الوردي الغامق (نبيذي) لتتميّز عن الحيّة — طلب المالك
         let border: Color = (female && deceased) ? DS.Color.femaleDeceasedBorder : accent
+        // الإطار حسب نوع العضو («ج» ٢٠٢٦-١٢-٠١) — الحلقة الأولى مكان إطار اليوم، والثانية للمزدوج × k
+        let frame = nodeFrame(m)
+        let frameLine = WomenSpouseGeometry.frameLine * k
+        let frameInner = WomenSpouseGeometry.frameInner * k, frameOuter = WomenSpouseGeometry.frameOuter * k
         let kids = cChildrenOf[m.id] ?? []
         let isCollapsed = collapsed.contains(m.id)
         let showWives = !isCollapsed && !kids.isEmpty
@@ -1152,13 +1191,13 @@ struct WomenClassicTreeView: View {
                     .overlay(alignment: .top) {
                         if meHighlight == m.id {
                             Text(L10n.t("أنت هنا", "You"))
-                                .dsTreeFont(.badge, k)
+                                .dsTreeFont(.treeYouHere, k)
                                 .foregroundColor(DS.Color.onTint)
                                 .padding(.horizontal, DS.Spacing.sm * k)
-                                .padding(.vertical, DS.Spacing.xxs * k)
+                                .padding(.vertical, DS.Spacing.xs * k)
                                 .background(DS.Color.currentLocation)
                                 .clipShape(Capsule())
-                                .offset(y: -14 * k)
+                                .offset(y: -18 * k)
                                 .transition(.opacity)
                         }
                     }
@@ -1193,11 +1232,32 @@ struct WomenClassicTreeView: View {
                     .overlay(Color.clear
                         .modifier(DSClaySkin(active: female, radius: CORNER, onFill: true, section: .tree))
                         .clipShape(shape))
-                    .overlay(
-                        TreeNodeShape(leaf: leafNode, sharp: leafSharp + 2.5 * k)
-                            .strokeBorder(border, lineWidth: 2 * k)
-                            .padding(-2.5 * k)
-                    )
+                    // الإطار الخارجي حسب نوع العضو (اختيار المالك «ج» ٢٠٢٦-١٢-٠١، `WomenNodeFrame`): من العائلة إطار
+                    // اليوم بلونه، ومن خارج العائلة الشكل نفسه بخطّ ذهبي متقطّع، وأبناء البنات حلقتان بلونه.
+                    // الشارات فوقه كما هي
+                    .overlay {
+                        switch frame {
+                        case .family:
+                            TreeNodeShape(leaf: leafNode, sharp: leafSharp + frameInner)
+                                .strokeBorder(border, lineWidth: frameLine)
+                                .padding(-frameInner)
+                        case .outside:
+                            TreeNodeShape(leaf: leafNode, sharp: leafSharp + frameInner)
+                                .strokeBorder(DS.Color.accentLight,
+                                              style: StrokeStyle(lineWidth: frameLine,
+                                                                 dash: WomenSpouseGeometry.frameDash.map { $0 * k }))
+                                .padding(-frameInner)
+                        case .daughterChild:
+                            ZStack {
+                                TreeNodeShape(leaf: leafNode, sharp: leafSharp + frameInner)
+                                    .strokeBorder(border, lineWidth: frameLine)
+                                    .padding(-frameInner)
+                                TreeNodeShape(leaf: leafNode, sharp: leafSharp + frameOuter)
+                                    .strokeBorder(border, lineWidth: frameLine)
+                                    .padding(-frameOuter)
+                            }
+                        }
+                    }
                     // شارة الوفاة: قلب مكسور رمادي (غير ملوّن)
                     .overlay(alignment: .bottomTrailing) {
                         if deceased {
@@ -1311,12 +1371,14 @@ struct WomenClassicTreeView: View {
             // وسط شكلها، وخط ذهبي قصير من حافتها إلى دائرته. فوق الشكل لا داخله — لا يكبّر العقدة
             .overlay(alignment: .top) {
                 if layout.husbandCells.contains(m.id), let h = cOutsideHusband[m.id] {
+                    // من خارج العائلة: دائرته بحجم عقدتها (١٠٥ × k)، ومن العائلة ٩٢ كما اليوم — الموضع والخط من مقاسه الفعلي
+                    let hOutside = nodeFrame(h) == .outside
                     ZStack(alignment: .top) {
-                        spouseLine(count: 1, leading: false)
+                        spouseLine(count: 1, leading: false, husbandOutside: hOutside)
                             .offset(y: CIRCLE / 2 - M.k)
                             .opacity(h.isHiddenFromTree ? DS.Opacity.disabled : 1)
                         husbandCell(h)
-                            .offset(x: M.husbandCellX, y: CIRCLE / 2 - M.husbandSquare / 2)
+                            .offset(x: M.husbandCellX, y: CIRCLE / 2 - M.spouse.husbandSquare(outside: hOutside) / 2)
                     }
                 }
             }
@@ -1368,10 +1430,11 @@ struct WomenClassicTreeView: View {
         ))
     }
 
-    /// الخطّ الذهبي بين العضو وزوجه/زوجاته في جهة: من حافة شكله إلى أبعد خلية — `WomenSpouseGeometry`
-    private func spouseLine(count: Int, leading: Bool) -> some View {
+    /// الخطّ الذهبي بين العضو وزوجه/زوجاته في جهة: من حافة شكله إلى أبعد خلية — `WomenSpouseGeometry`.
+    /// - husbandOutside: لجهة زوج البنت — الخط حتى حافة دائرته بمقاسها الفعلي (الكبيرة لمن هو من خارج العائلة)
+    private func spouseLine(count: Int, leading: Bool, husbandOutside: Bool? = nil) -> some View {
         let g = layout.m.spouse
-        let from = g.lineFrom, to = g.lineTo(count)
+        let from = g.lineFrom, to = husbandOutside.map { g.husbandLineTo(outside: $0) } ?? g.lineTo(count)
         let mid = (from + to) / 2
         return Rectangle()
             .fill(DS.Color.accentLight)
@@ -1414,12 +1477,18 @@ struct WomenClassicTreeView: View {
     /// خلية الزوج/الزوجة الواحدة (٢٠٢٦-١١-٢٨): نفس المقاس والكبسولة والمسافة للاثنين — الفرق اللون والشكل.
     /// كل واحد بلونه (طلب المالك ٢٠٢٦-١١-٢٨ «كل واحد منهم لون اذا الزوج بدون صورة»): الزوجة «ورقة» بلون الإناث
     /// وكلمة «زوجة»، والزوج دائرة بصورته، وبلا صورة دائرة مليئة بلون الذكور وأول حرف أبيض (المتوفى رمادي)
+    /// الإطار حسب نوعه («ج» ٢٠٢٦-١٢-٠١، `WomenNodeFrame`): من خارج العائلة (الزوجة الوافدة، وزوج البنت من خارجها)
+    /// ذهبي متقطّع حول الشكل، وغيره بلا إطار خارجي كما اليوم. زوج البنت من خارج العائلة دائرته بحجم عقدتها (١٠٥ × k)
+    /// وفيها صورته أو صورة حسابه المربوط (`WomenTreePhoto`)، والحلقة البيضاء فوقها؛ الزوجات ٩٢ كما هن
     private func spouseCell(_ p: FamilyMember, name: String, female: Bool) -> some View {
-        let k = layout.m.k, side = layout.m.husbandSquare
+        let k = layout.m.k
+        let outsideFrame = nodeFrame(p) == .outside
+        let side = female ? layout.m.wifeSquare : layout.m.spouse.husbandSquare(outside: outsideFrame)
         let deceased = p.isDeceased == true
         let tint: Color = female ? (deceased ? DS.Color.femaleDeceased : rose) : husbandRingColor(p)
         let shape = TreeNodeShape(leaf: female, sharp: 5 * k)
-        let photo = female ? nil : p.avatarUrl.flatMap { URL(string: $0) }
+        let photo = WomenTreePhoto.url(isFemale: female, own: p.avatarUrl, linked: linkedAvatars[p.id])
+            .flatMap { URL(string: $0) }
         // اللون المليء: الزوجة دائماً، والزوج بلا صورة (لون الذكور، والمتوفى رمادي)
         let solid = female || photo == nil
         let fill: Color = female ? tint : (deceased ? DS.Color.textTertiary : DS.Color.maleFill)
@@ -1448,7 +1517,18 @@ struct WomenClassicTreeView: View {
                     }
                 }
                 .frame(width: side, height: side)
-                .overlay(shape.strokeBorder(solid ? DS.Color.textOnPrimary : tint, lineWidth: 2 * k))
+                .overlay(shape.strokeBorder(solid || outsideFrame ? DS.Color.textOnPrimary : tint, lineWidth: 2 * k))
+                // من خارج العائلة: إطار ذهبي متقطّع حول الشكل بنفس بعد إطار العقدة — شارة الإخفاء فوقه
+                .overlay {
+                    if outsideFrame {
+                        let inner = WomenSpouseGeometry.frameInner * k
+                        TreeNodeShape(leaf: female, sharp: 5 * k + inner)
+                            .strokeBorder(DS.Color.accentLight,
+                                          style: StrokeStyle(lineWidth: WomenSpouseGeometry.frameLine * k,
+                                                             dash: WomenSpouseGeometry.frameDash.map { $0 * k }))
+                            .padding(-inner)
+                    }
+                }
                 .overlay(alignment: .topTrailing) {
                     if p.isHiddenFromTree {
                         Circle().fill(DS.Color.background)
@@ -1527,13 +1607,12 @@ struct WomenClassicTreeView: View {
         return DSMotion.treeNodeDelay(idx, base: 0)
     }
 
-    /// سنوات المتوفّى «ميلاد - وفاة» مع لاحقة «م»، والمجهولة «٠٠٠٠م» — يطابق شجرة العائلة.
+    /// سنوات المتوفّى «ميلاد - وفاة» مع لاحقة «م» — يطابق شجرة العائلة. المجهولة لا تُكتب «0000» (كان «0000م - 1940م»):
+    /// «توفي 1940م» / «مواليد 1920م» (توحيد ٢٠٢٦-١١-٣٠، `TreeLifeSpanText`)
     private func lifeSpanNeat(_ m: FamilyMember) -> String? {
         guard m.isDeceased == true else { return nil }
-        let by = year(m.birthDate), dy = year(m.deathDate)
-        guard by != nil || dy != nil else { return nil }   // كلاهما مفقود → «متوفى» في الشريط
-        // الميلاد يميناً والوفاة يساراً و«م» بعد كل سنة «1920م - 2000م» (قرار المالك ٢٠٢٦-١١-٢٨)
-        return TreeLifeSpanText.span(birthYear: by, deathYear: dy)
+        // الميلاد يميناً والوفاة يساراً و«م» بعد كل سنة «1920م - 2000م» (قرار المالك ٢٠٢٦-١١-٢٨)؛ كلاهما مفقود → «متوفى»
+        return TreeLifeSpanText.span(birthYear: year(m.birthDate), deathYear: year(m.deathDate), female: m.isFemale)
     }
     private func year(_ s: String?) -> String? {
         guard let s, let r = s.range(of: "\\d{4}", options: .regularExpression) else { return nil }

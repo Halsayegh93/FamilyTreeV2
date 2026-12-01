@@ -431,7 +431,8 @@ enum AdminInboxGroup {
         case .phone:   return DS.Color.seaFill
         case .photos:  return DS.Color.saduFill
         case .content: return DS.Color.goldFill
-        case .report:  return DS.Color.errorFill
+        // البنفسجي الداكن للبلاغ والإخفاء (القرار ٦، ٢٠٢٦-١١-٣٠) — الأحمر لـ«عاجل» وحده
+        case .report:  return DS.Color.inboxReportFill
         }
     }
 
@@ -444,7 +445,7 @@ enum AdminInboxGroup {
         case .phone:   return DS.Color.sea
         case .photos:  return DS.Color.sadu
         case .content: return DS.Color.accent
-        case .report:  return DS.Color.error
+        case .report:  return DS.Color.inboxReportInk
         }
     }
 
@@ -585,10 +586,15 @@ struct AdminInboxRow: View {
     let position: DSGroupPosition
     var selecting: Bool = false
     var picked: Bool = false
+    /// ما في طرف الصفّ بمنتصفه (سهم الباب «‹» أو زرّ البيت) — عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠ (الإحصاءات، إشعارات
+    /// الإدارة). nil = بلا شيء (صفّ «الوارد» كما كان)
+    var trailing: AnyView? = nil
+    /// سطر حرّ آخر النص (رقم الرد و«واتساب» في «الرسائل») — nil = بلا سطر
+    var footer: AnyView? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(alignment: .top, spacing: DSNoticeMetrics.gap) {
+        HStack(alignment: trailing == nil ? .top : .center, spacing: DSNoticeMetrics.gap) {
             if selecting {
                 DSNoticeSelectCircle(picked: picked, tint: AppSection.admin.ink)
                     .frame(height: DS.Hub.inboxTypeSquare)
@@ -615,6 +621,12 @@ struct AdminInboxRow: View {
                 if hasStateLine {
                     stateLine.padding(.top, DS.Spacing.xxs)
                 }
+                if let footer {
+                    footer.padding(.top, DS.Spacing.xxs)
+                }
+            }
+            if let trailing, !selecting {
+                trailing.fixedSize()
             }
         }
         .padding(.horizontal, DSNoticeMetrics.paddingH)
@@ -705,28 +717,49 @@ struct AdminInboxRow: View {
 
     /// مربّع النوع ٤٠ (زاوية ١٢، رمز أبيض ٢٠) وعلى ركنه السفلي جهة النص دائرة ٢٢ بحرف الشخص أو صورته
     private var typeSquare: some View {
-        Image(dsSymbol: model.typeIcon)
+        AdminTypeSquare(icon: model.typeIcon, fill: model.typeFill, personName: model.avatarName,
+                        personURL: model.avatarURL, personTint: model.avatarTint)
+    }
+}
+
+/// مربّع النوع ٤٠ (زاوية ١٢، رمز أبيض ٢٠) وعلى ركنه السفلي جهة النص دائرة ٢٢ بحرف الشخص أو صورته — صفّ «الوارد» المعتمد،
+/// ومنذ عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠ صفوف «الإحصاءات» و«إشعارات الإدارة» و«الرسائل» و«الفريق والصلاحيات».
+/// بلا شخص (اسم فارغ وبلا صورة) = المربّع وحده
+struct AdminTypeSquare: View {
+    let icon: String
+    let fill: Color
+    var personName: String = ""
+    var personURL: String? = nil
+    var personTint: Color = DS.Color.brand
+
+    var body: some View {
+        Image(dsSymbol: icon)
             .dsGlyph(DS.Hub.inboxTypeGlyph, weight: .semibold)
             .foregroundColor(DS.Color.textOnPrimary)
             .frame(width: DS.Hub.inboxTypeSquare, height: DS.Hub.inboxTypeSquare)
-            .background(RoundedRectangle(cornerRadius: DS.Hub.inboxTypeSquareRadius, style: .continuous)
-                .fill(model.typeFill))
+            .background(RoundedRectangle(cornerRadius: DS.Hub.inboxTypeSquareRadius, style: .continuous).fill(fill))
             .overlay(alignment: .bottomTrailing) {
                 // الإزاحة الأفقية تنقلب مع اتجاه الكتابة — موجبة = إلى الخارج جهة النص في الاتجاهين
-                personBadge
-                    .offset(x: DS.Hub.inboxPersonBadgeOffset, y: DS.Hub.inboxPersonBadgeOffset)
+                if hasPerson {
+                    personBadge
+                        .offset(x: DS.Hub.inboxPersonBadgeOffset, y: DS.Hub.inboxPersonBadgeOffset)
+                }
             }
             .accessibilityHidden(true)
+    }
+
+    private var hasPerson: Bool {
+        !(personURL ?? "").isEmpty || !personName.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     @ViewBuilder
     private var personBadge: some View {
         let size = DS.Hub.inboxPersonBadge
         Group {
-            if let url = model.avatarURL, !url.isEmpty {
-                DSMemberAvatar(name: model.avatarName, avatarUrl: url, size: size, roleColor: model.avatarTint)
+            if let url = personURL, !url.isEmpty {
+                DSMemberAvatar(name: personName, avatarUrl: url, size: size, roleColor: personTint)
             } else {
-                Text(verbatim: String(model.avatarName.trimmingCharacters(in: .whitespaces).prefix(1)))
+                Text(verbatim: String(personName.trimmingCharacters(in: .whitespaces).prefix(1)))
                     .dsFont(.inboxPersonInitial)
                     .foregroundColor(DS.Color.inboxPersonInk)
                     .frame(width: size, height: size)
@@ -735,6 +768,8 @@ struct AdminInboxRow: View {
         }
         .overlay(Circle().strokeBorder(DS.Color.surface, lineWidth: DS.Hub.inboxPersonBadgeRing))
         .clipShape(Circle())
+        // الدائرة ٢٢ ثابتة — الحرف لا يكبر معها فلا يُقصّ بالخط الكبير (البند ١٧)
+        .dynamicTypeSize(...DynamicTypeSize.large)
     }
 }
 
@@ -1009,6 +1044,11 @@ enum AdminInboxTypeFill {
         if tint == DS.Color.accent { return DS.Color.goldFill }
         if tint == DS.Color.error { return DS.Color.errorFill }
         if tint == DS.Color.female { return DS.Color.femaleFill }
+        // عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠: البلاغ بنفسجي داكن، وألوان الحال بتعبئتها الثابتة
+        if tint == DS.Color.inboxReportInk { return DS.Color.inboxReportFill }
+        if tint == DS.Color.warning { return DS.Color.warningFill }
+        if tint == DS.Color.success { return DS.Color.successFill }
+        if tint == DS.Color.info { return DS.Color.inboxRequestsFill }
         return DS.Color.primaryFill
     }
 }

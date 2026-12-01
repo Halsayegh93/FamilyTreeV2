@@ -1407,8 +1407,9 @@ private struct AdminHeaderTile: View {
                 .accessibilityLabel(L10n.t("\(item.label): \(AdminStoreHealthText.failed)",
                                            "\(item.label): \(AdminStoreHealthText.failed)"))
                 .accessibilityHint(AdminStoreHealthText.retry)
-        } else if look.opens {
+        } else if look.opens || (item.selected && item.tap.isTappable) {
             AdminTapWrap(tap: item.tap, feel: .press, label: AnyView(face), accessibilityLabel: spoken)
+                .accessibilityAddTraits(item.selected ? .isSelected : [])
                 .accessibilityHint(L10n.t("يفتح القائمة", "Opens the list"))
         } else {
             face
@@ -1458,6 +1459,16 @@ private struct AdminHeaderTile: View {
         .padding(.vertical, DS.Spacing.sm)
         .background(shape.fill(Color.white.opacity(DS.Hub.inboxTileStrokeOpacity * 0.7)))
         .overlay(shape.strokeBorder(Color.white.opacity(DS.Hub.inboxTileStrokeOpacity), lineWidth: DS.Border.width))
+        .overlay {
+            // المختار: حلقة ذهبية بفراغ — نفس مربّعات «الوارد» (`AdminInboxTileButton`)
+            if item.selected {
+                let gap = DS.Hub.inboxTileRingGap + DS.Hub.inboxTileRing
+                RoundedRectangle(cornerRadius: DS.Hub.inboxTileRadius + gap, style: .continuous)
+                    .strokeBorder(DS.Color.accentLight, lineWidth: DS.Hub.inboxTileRing)
+                    .padding(-gap)
+                    .accessibilityHidden(true)
+            }
+        }
         .contentShape(shape)
     }
 }

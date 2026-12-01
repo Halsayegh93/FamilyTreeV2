@@ -244,7 +244,8 @@ struct SmsAdminError: Error, Equatable {
         case "unauthorized":
             return L10n.t("انتهت جلستك — سجّل الدخول من جديد ثم حاول.", "Your session ended — sign in again and retry.")
         case "forbidden":
-            return L10n.t("هذه الأداة للمالك والمدير فقط.", "This tool is for the owner and admins only.")
+            // `kwtsms-admin` v10: عضو الفريق بلا «رسائل رمز الدخول» (`staff_allows('team.sms', …)`)
+            return AdminPermissionsLogic.notInYourScope
         case "owner_only":
             return L10n.t("اختبار الإرسال للمالك فقط.", "Test sending is for the owner only.")
         case "kuwait_only":

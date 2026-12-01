@@ -108,6 +108,10 @@ enum AdminMemberGap: String, CaseIterable, Identifiable {
 enum AdminMemberProblem: String, CaseIterable, Identifiable {
     case orphan, noName, brokenParent, hidden, dupPhone
 
+    /// «مخفي من الشجرة» ليس مشكلة شجرة (إصلاحات المنتقد ٢٠٢٦-١١-٣٠): بيته «العائلة ← يحتاج مراجعة ← مخفيون»، فلا يُعدّ في
+    /// «مشكلات الشجرة» ولا خيار له فيها. الحالة باقية للروابط القديمة (`AdminMemberSub.hidden`) وورقة العضو
+    static var allCases: [AdminMemberProblem] { [.orphan, .noName, .brokenParent, .dupPhone] }
+
     var id: String { rawValue }
 
     var title: String {
@@ -199,7 +203,7 @@ enum AdminMemberChip: String, CaseIterable, Identifiable {
         case .deceased:     return [.all, .deathComplete, .deathIncomplete]
         case .verifyLiving: return []
         case .gaps:         return [.all, .noBirth, .noGender, .noPhoto]
-        case .problems:     return [.all, .orphan, .noName, .brokenParent, .hidden, .dupPhone]
+        case .problems:     return [.all, .orphan, .noName, .brokenParent, .dupPhone]
         }
     }
 }
@@ -785,7 +789,7 @@ enum AdminMemberFacts {
         let name = m.fullName.trimmingCharacters(in: .whitespacesAndNewlines)
         if name.isEmpty || name == "بدون اسم" { list.append(.noName) }
         if let fid = m.fatherId, !ctx.activeIds.contains(fid) { list.append(.brokenParent) }
-        if m.isHiddenFromTree { list.append(.hidden) }
+        // «مخفي من الشجرة» خرج من «مشكلات الشجرة» — بيته «مخفيون» (إصلاحات المنتقد ٢٠٢٦-١١-٣٠)
         if ctx.dupPhoneIds.contains(m.id) { list.append(.dupPhone) }
         return list
     }

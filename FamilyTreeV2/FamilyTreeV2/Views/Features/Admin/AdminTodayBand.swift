@@ -44,6 +44,9 @@ private struct AdminTodayBandBody: View {
 
     @Environment(\.dsLandscape) private var landscape
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// بلا اتصال (مؤكَّد): سطر «بدون اتصال · آخر تحديث» تحت التحية — كرأس التبويبات (`OfflineQuietLine`، ٢٠٢٦-١٢-٠١)
+    @ObservedObject private var offline = OfflineHold.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Hub.bandGap) {
@@ -90,7 +93,12 @@ private struct AdminTodayBandBody: View {
                         if let role { roleCapsule(role) }
                     }
                 }
+                if offline.isOffline {
+                    OfflineQuietLine()
+                        .transition(.opacity)
+                }
             }
+            .animation(reduceMotion ? nil : DSMotion.fade, value: offline.isOffline)
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: DS.Spacing.xsm) { buttons }
         }

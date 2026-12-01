@@ -150,11 +150,13 @@ struct AdminForceUpdateView: View {
                     title: L10n.t("الآيفون", "iPhone"),
                     buildHint: L10n.t("رقم البناء في App Store — نسختك \(AppBuild.current)", "App Store build — yours is \(AppBuild.current)"),
                     urlTitle: L10n.t("رابط App Store / TestFlight", "App Store / TestFlight link"),
+                    urlOwnerOnly: AdminPermissionsLogic.isOwnerOnlyColumn("ios_update_url", isOwner: authVM.isOwner),
                     draft: $ios))
                 AnyView(AdminUpdatePlatformCard(
                     title: L10n.t("الأندرويد", "Android"),
                     buildHint: L10n.t("رقم البناء (versionCode) في Google Play", "Google Play versionCode"),
                     urlTitle: L10n.t("رابط Google Play / التحميل", "Google Play / download link"),
+                    urlOwnerOnly: AdminPermissionsLogic.isOwnerOnlyColumn("android_update_url", isOwner: authVM.isOwner),
                     draft: $android))
                 AnyView(boxCard)
                 AnyView(pagesCard)
@@ -280,7 +282,7 @@ struct AdminForceUpdateView: View {
             AdminUpdateURLField(title: urlTitle, text: urlDraft, onSave: {
                 let v = urlDraft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
                 save(urlKey, v.isEmpty ? nil : v)
-            })
+            }, ownerOnly: AdminPermissionsLogic.isOwnerOnlyColumn(urlKey, isOwner: authVM.isOwner))
         }
     }
 
@@ -361,6 +363,8 @@ private struct AdminUpdatePlatformCard: View {
     let title: String
     let buildHint: String
     let urlTitle: String
+    /// رابط المتجر للمالك وحده (المنتقد ٢) — لغيره نصّاً و«للمالك فقط»
+    var urlOwnerOnly: Bool = false
     @Binding var draft: AdminUpdatePlatform
 
     private var latest: Int { draft.latestBuild }
@@ -402,7 +406,7 @@ private struct AdminUpdatePlatformCard: View {
                     .foregroundColor(DS.Color.textTertiary)
             }
 
-            AdminUpdateURLField(title: urlTitle, text: $draft.updateURL, onSave: nil)
+            AdminUpdateURLField(title: urlTitle, text: $draft.updateURL, onSave: nil, ownerOnly: urlOwnerOnly)
         }
     }
 
@@ -526,6 +530,8 @@ private struct AdminUpdateURLField: View {
     let title: String
     @Binding var text: String
     let onSave: (() -> Void)?
+    /// رابط التحديث للمالك وحده (`ios_update_url`/`android_update_url` — المنتقد ٢): نصّ و«للمالك فقط» بلا حفظ
+    var ownerOnly: Bool = false
 
     var body: some View {
         HStack(spacing: DS.Spacing.sm) {
@@ -537,19 +543,33 @@ private struct AdminUpdateURLField: View {
                     .foregroundColor(DS.Color.fieldLabel)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                TextField(title, text: $text)
-                    .dsFieldFont(.bodyCompact)
-                    .foregroundColor(DS.Color.textPrimary)
-                    .keyboardType(.URL)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .environment(\.layoutDirection, .leftToRight)
+                if ownerOnly {
+                    Text(verbatim: text.isEmpty ? "—" : text)
+                        .dsFieldFont(.bodyCompact)
+                        .foregroundColor(DS.Color.textSecondary)
+                        .lineLimit(2)
+                        .environment(\.layoutDirection, .leftToRight)
+                } else {
+                    field
+                }
             }
-            if let onSave {
+            if ownerOnly {
+                AdminOwnerOnlyPill()
+            } else if let onSave {
                 DSChipButton(L10n.t("حفظ", "Save"), isSelected: true, action: onSave)
             }
         }
         .dsRowBox()
+    }
+
+    private var field: some View {
+        TextField(title, text: $text)
+            .dsFieldFont(.bodyCompact)
+            .foregroundColor(DS.Color.textPrimary)
+            .keyboardType(.URL)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .environment(\.layoutDirection, .leftToRight)
     }
 }
 

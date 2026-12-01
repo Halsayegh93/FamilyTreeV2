@@ -59,7 +59,7 @@ struct AdminFamilyCensus: Equatable {
         let accounts = AdminAccountsStore.shared
         if accounts.loaded {
             c.menAccounts = members.filter { m in
-                m.role != .pending && m.hasName && !m.isWomanAccount && !sons.contains(m.id) && accounts.info(m.id) != nil
+                AdminMenCount.counts(m, daughterSons: sons) && accounts.info(m.id) != nil
             }.count
         }
         return c

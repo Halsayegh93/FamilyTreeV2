@@ -9,10 +9,11 @@ import Foundation
 //        "monitor": {…}, "supervisor": {…}}
 // • مفتاح غائب، أو دور غائب، أو خانة غائبة أو قيمتها غير معروفة = الافتراضي المكتوب هنا (= المقترح المعتمد) — خانةً خانة.
 // • المالكان (الاثنين) دائماً كل شي — لا يدخلان الجدول، فلا يقفل إعداد خاطئ أحداً منهما خارج اللوحة.
-// • السقف: ما يحرسه السيرفر للمالك وحده (قسم «التطبيق»، رسائل الدخول، التسجيل والمنع، الأجهزة) لا يفتحه الجدول لغيره —
-//   يرفضه فحص السيرفر عند الحفظ (`trg_app_config_role_matrix_guard`) ويقصّه التطبيق هنا أيضاً.
-// • الجدول للظهور فقط: الصلاحيات الفعلية (`canApproveContent`، `canRegisterMembers`… وحرّاس السيرفر) كما هي؛
-//   «يشوف ويعدّل» لا يمنح دوراً ما لا يملكه، و«يشوف بس» يُخفي أزرار التعديل حتى لو كان يملكها.
+// • منذ ٢٠٢٦-١١-٣٠ (الترحيل 20261130210000، قرار المالك «أ حسب العضو · ب حسب القسم»): القيم ثنائية `edit`/`none` (كل `read`
+//   صارت `edit`)، ولا سقف للمالك — قسم «التطبيق» ورسائل الدخول والتسجيل والمنع والأجهزة وإعدادات التطبيق تُفتح بالجدول أو
+//   باستثناء لعضو (`admin_member_permissions`)، والسيرفر يفرضها (`staff_allows`). هذا الملف يقرأ قيمة **الدور**؛ ما يراه
+//   المستخدم الحالي من الفريق = `my_admin_permissions().effective` (`AdminMyPermissions`) — والجدول قبل وصوله فقط.
+// • قدرات الأدوار (`canApproveContent`، `canRegisterMembers`… وحرّاس السيرفر) تبقى تحدّ ما يقدر عليه الدور.
 
 /// مستوى الوصول في خانة
 enum AdminAccess: String {
@@ -61,12 +62,9 @@ enum AdminRoleItem: String, CaseIterable {
     // التطبيق
     case appSettings = "app.settings"
 
-    /// يحرسه السيرفر للمالك وحده — لا يفتحه الجدول لغيره
-    var isOwnerOnly: Bool {
-        switch self {
-        case .teamSms, .teamRegistration, .teamDevices, .appSettings: return true
-        default: return false
-        }
+    /// قسم البند على السيرفر (البادئة قبل النقطة) — nil لبنود «اليوم»
+    var area: AdminArea? {
+        AdminPermissionsLogic.area(ofItem: rawValue).flatMap(AdminArea.init(rawValue:))
     }
 }
 
@@ -75,7 +73,7 @@ enum AdminRoleMatrix {
     /// مفتاح `app_config`
     static let configKey = "admin_role_matrix"
 
-    // MARK: الافتراضي (= المقترح المعتمد — نفس قيمة المفتاح في الترحيل 20261107200000)
+    // MARK: الافتراضي (= المقترح المعتمد، الترحيل 20261107200000، بعد تحويل read → edit في 20261130210000)
 
     private struct Row {
         let areas: [AdminArea: AdminAccess]
@@ -85,28 +83,28 @@ enum AdminRoleMatrix {
 
     private static let defaults: [FamilyMember.UserRole: Row] = [
         .admin: Row(
-            areas: [.inbox: .edit, .family: .edit, .occasions: .edit, .metrics: .read, .team: .read, .app: .none],
-            items: [.todayAttention: .read, .todayCensus: .read, .todaySystemStatus: .none, .todayMegaphone: .edit,
-                    .inboxMessages: .edit, .inboxPhotos: .edit, .inboxApprovalSettings: .read,
-                    .occasionsUpcoming: .edit, .occasionsAnnounce: .edit, .occasionsCards: .edit, .occasionsPublished: .read,
-                    .metricsFamily: .read, .metricsApprovals: .read,
-                    .teamMembers: .read, .teamUsage: .read, .teamSms: .none, .teamRegistration: .none, .teamDevices: .none,
+            areas: [.inbox: .edit, .family: .edit, .occasions: .edit, .metrics: .edit, .team: .edit, .app: .none],
+            items: [.todayAttention: .edit, .todayCensus: .edit, .todaySystemStatus: .none, .todayMegaphone: .edit,
+                    .inboxMessages: .edit, .inboxPhotos: .edit, .inboxApprovalSettings: .edit,
+                    .occasionsUpcoming: .edit, .occasionsAnnounce: .edit, .occasionsCards: .edit, .occasionsPublished: .edit,
+                    .metricsFamily: .edit, .metricsApprovals: .edit,
+                    .teamMembers: .edit, .teamUsage: .edit, .teamSms: .none, .teamRegistration: .none, .teamDevices: .none,
                     .appSettings: .none],
             fourth: .messages),
         .monitor: Row(
-            areas: [.inbox: .edit, .family: .edit, .occasions: .read, .metrics: .read, .team: .none, .app: .none],
-            items: [.todayAttention: .read, .todayCensus: .read, .todaySystemStatus: .none, .todayMegaphone: .none,
+            areas: [.inbox: .edit, .family: .edit, .occasions: .edit, .metrics: .edit, .team: .none, .app: .none],
+            items: [.todayAttention: .edit, .todayCensus: .edit, .todaySystemStatus: .none, .todayMegaphone: .none,
                     .inboxMessages: .none, .inboxPhotos: .edit, .inboxApprovalSettings: .none,
-                    .occasionsUpcoming: .read, .occasionsAnnounce: .none, .occasionsCards: .none, .occasionsPublished: .none,
-                    .metricsFamily: .read, .metricsApprovals: .none,
+                    .occasionsUpcoming: .edit, .occasionsAnnounce: .none, .occasionsCards: .none, .occasionsPublished: .none,
+                    .metricsFamily: .edit, .metricsApprovals: .none,
                     .teamMembers: .none, .teamUsage: .none, .teamSms: .none, .teamRegistration: .none, .teamDevices: .none,
                     .appSettings: .none],
             fourth: .treeIssues),
         .supervisor: Row(
             areas: [.inbox: .edit, .family: .none, .occasions: .edit, .metrics: .none, .team: .none, .app: .none],
-            items: [.todayAttention: .read, .todayCensus: .none, .todaySystemStatus: .none, .todayMegaphone: .none,
+            items: [.todayAttention: .edit, .todayCensus: .none, .todaySystemStatus: .none, .todayMegaphone: .none,
                     .inboxMessages: .none, .inboxPhotos: .none, .inboxApprovalSettings: .none,
-                    .occasionsUpcoming: .read, .occasionsAnnounce: .none, .occasionsCards: .edit, .occasionsPublished: .none,
+                    .occasionsUpcoming: .edit, .occasionsAnnounce: .none, .occasionsCards: .edit, .occasionsPublished: .none,
                     .metricsFamily: .none, .metricsApprovals: .none,
                     .teamMembers: .none, .teamUsage: .none, .teamSms: .none, .teamRegistration: .none, .teamDevices: .none,
                     .appSettings: .none],
@@ -115,27 +113,38 @@ enum AdminRoleMatrix {
 
     // MARK: القراءة
 
-    /// وصول الدور لقسم
+    /// قيمة الدور لقسم (خانته في الجدول — بلا سقف للمالك منذ ٢٠٢٦-١١-٣٠)
     static func access(_ area: AdminArea, for role: FamilyMember.UserRole?) -> AdminAccess {
         guard let role else { return .none }
         if role == .owner { return .edit }
         guard let row = defaults[role] else { return .none }
-        if area == .app { return .none }   // السقف: «التطبيق» للمالك وحده
         return serverValue(role: role, group: "areas", key: area.rawValue) ?? row.areas[area] ?? .none
     }
 
-    /// وصول الدور لخانة
+    /// قيمة الدور لخانة (خانتها وحدها — قسمها لا يدخل هنا؛ المحرّر يعرض الخانة كما هي، والقراءة للمستخدم تضربها بقسمها)
     static func access(_ item: AdminRoleItem, for role: FamilyMember.UserRole?) -> AdminAccess {
         guard let role else { return .none }
         if role == .owner { return .edit }
         guard let row = defaults[role] else { return .none }
-        if item.isOwnerOnly { return .none }   // السقف
         return serverValue(role: role, group: "items", key: item.rawValue) ?? row.items[item] ?? .none
     }
 
+    /// قيم الدور كلها (الأقسام الستة والبنود) — للصفحتين (أ) و(ب) ودمج الاستثناء فوقها
+    static func levels(for role: FamilyMember.UserRole) -> AdminPermissionsLogic.Levels {
+        var out = AdminPermissionsLogic.Levels()
+        for area in AdminArea.allCases { out.areas[area.rawValue] = access(area, for: role).canSee }
+        for item in AdminRoleItem.allCases { out.items[item.rawValue] = access(item, for: role).canSee }
+        return out
+    }
+
     /// الرقم الرابع في «يحتاج انتباهك»
-    static func attentionFourth(for role: FamilyMember.UserRole?) -> AdminAttentionFourth {
+    static func attentionFourth(for role: FamilyMember.UserRole?, memberId: UUID? = nil) -> AdminAttentionFourth {
         guard let role, role != .owner, let row = defaults[role] else { return .messages }
+        // استثناء العضو نفسه (`admin_member_permissions.attention_fourth`) يغلب الدور
+        if let raw = AdminMyPermissions.shared.attentionFourth(memberId: memberId, role: role),
+           let v = AdminAttentionFourth(rawValue: raw) {
+            return v
+        }
         if let raw = roleObject(role)?["attention_fourth"] as? String, let v = AdminAttentionFourth(rawValue: raw) {
             return v
         }
@@ -161,16 +170,29 @@ enum AdminRoleMatrix {
 // MARK: - اختصارات على المستخدم الحالي
 
 extension AuthViewModel {
-    /// وصول دورك لقسم من أقسام اللوحة (الجدول من السيرفر) — `canModerate` شرط أول
+    /// وصولك لقسم من أقسام اللوحة — `canModerate` شرط أول. المالك كل شيء؛ الفريق: الفعلي من السيرفر
+    /// (`my_admin_permissions()` — دورك + استثناؤك)، وقبل وصوله (أو في تجربة دور) جدول الأدوار كما كان
     func adminAccess(_ area: AdminArea) -> AdminAccess {
         guard canModerate else { return .none }
-        return AdminRoleMatrix.access(area, for: currentUser?.role)
+        let role = currentUser?.role
+        if role == .owner { return .edit }
+        if let effective = AdminMyPermissions.shared.effective(memberId: currentUser?.id, role: role) {
+            return effective.areas[area.rawValue] == true ? .edit : .none
+        }
+        return AdminRoleMatrix.access(area, for: role)
     }
 
-    /// وصول دورك لخانة من خانات اللوحة (الجدول من السيرفر)
+    /// وصولك لخانة — مثل القسم، والبند يمرّ مع قسمه فقط (قاعدة السيرفر)
     func adminAccess(_ item: AdminRoleItem) -> AdminAccess {
         guard canModerate else { return .none }
-        return AdminRoleMatrix.access(item, for: currentUser?.role)
+        let role = currentUser?.role
+        if role == .owner { return .edit }
+        if let effective = AdminMyPermissions.shared.effective(memberId: currentUser?.id, role: role) {
+            return effective.items[item.rawValue] == true ? .edit : .none
+        }
+        let own = AdminRoleMatrix.access(item, for: role).canSee
+        let area = item.area.map { AdminRoleMatrix.access($0, for: role).canSee }
+        return AdminPermissionsLogic.itemAllowed(itemValue: own, areaValue: area) ? .edit : .none
     }
 
     /// يشوف الخانة (اختصار)

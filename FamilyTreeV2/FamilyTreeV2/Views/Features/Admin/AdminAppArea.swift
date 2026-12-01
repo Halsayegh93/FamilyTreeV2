@@ -7,9 +7,9 @@ import Supabase
 //
 // للمالك وحده (`AdminAreaGate` كما هو). الرأس الكحلي: «‹ الإدارة» · «التطبيق والنظام ⌄» · «للمالك فقط. أي تغيير هنا يصل
 // لكل الأعضاء.» ثم بالترتيب المعتمد (`AdminAreaLayout.groups("app")`) — بلا تبويبات:
-//  ١) «الأقسام الظاهرة»: لغة التطبيق (قائمة) · الديوانيات · شجرة النساء · مشاريع العائلة · الاستطلاعات؛ وتحتها «قواعد
-//     الأعضاء»: اعتماد الأخبار قبل نشرها · منع لقطة الشاشة في المكتبة · حدّ التعديلات الذاتية · «إعادة ضبط العدّاد» ·
-//     تنبيه الصورة وتذكيرها.
+//  ١) «الأقسام الظاهرة»: لغة التطبيق (قائمة) · الديوانيات · شجرة النساء · مشاريع العائلة · الاستطلاعات · اعتماد الأخبار قبل
+//     نشرها (انتقل من «قواعد الأعضاء» — إصلاحات المنتقد ٢٠٢٦-١١-٣٠)؛ و«قواعد الأعضاء»: منع لقطة الشاشة في المكتبة · حدّ
+//     التعديلات الذاتية · «إعادة ضبط العدّاد» · تنبيه الصورة وتذكيرها.
 //  ٢) «القوائم»: تصنيفات الأخبار والمكتبة ‹ · أسماء العوائل والفروع ‹ · أسماء عن التطبيق ‹.
 //  ٣) «التشغيل» (كانت بطاقة «حالة التطبيق» أول الصفحة): الإصدار + حبّة «يعمل للجميع ✓» / «متوقف للأعضاء»، وتحتها
 //     «وضع الصيانة» · «إشعارات الجوال» · «فرض التحديث» ‹.
@@ -30,7 +30,8 @@ struct AdminAppAreaPage: View {
     var body: some View { AdminTeamAreaView() }
 }
 
-/// مجموعة «النظام» في «الفريق والنظام»: مربّعات «التطبيق والنظام» السابقة نفسها بنموذجها وجلبها (للمالك — `app`)
+/// مجموعة «النظام» في «الفريق والنظام»: مربّعات «التطبيق والنظام» السابقة نفسها بنموذجها وجلبها — لمن يرى قسم `app`، أو
+/// رسائل رمز الدخول/الأجهزة وحدها (مربّعاهما فقط)
 struct AdminAppSystemTiles: View {
     /// يزيد مع سحب الصفحة للتحديث — يعيد الجلب بالقوة
     var refreshToken: Int = 0
@@ -42,14 +43,14 @@ struct AdminAppSystemTiles: View {
     @ObservedObject private var devices = AdminDeviceReachStore.shared
     @ObservedObject private var errors = AdminErrorsStore.shared
 
-    /// المالك (`canManageSettings`) × «يعدّل» القسم في جدول السيرفر
+    /// «إعدادات التطبيق» (`app.settings` — المالك ومن سمح له المالك) × قسم «النظام»
     private var canEdit: Bool { authVM.canManageSettings && authVM.adminCanEdit(.app) }
     private var seesSms: Bool { authVM.adminSees(.teamSms) }
     private var seesDevices: Bool { authVM.adminSees(.teamDevices) }
 
     var body: some View {
-        AdminGroupTilesSection(title: AdminAreaGroup.system.title, note: AdminAppLogic.ownerOnlyNote,
-                               items: tiles)
+        // «التطبيق والنظام» بلا ملاحظة (عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠، الجزء ٧) — المجموعة للمالك وحده كما كانت
+        AdminGroupTilesSection(title: AdminTeamAreaText.systemGroup, items: tiles)
             .onAppear { model.bind(settingsVM: appSettingsVM, authVM: authVM) }
             .task {
                 model.bind(settingsVM: appSettingsVM, authVM: authVM)
@@ -82,7 +83,8 @@ struct AdminAppSystemTiles: View {
     // MARK: المربّعات
 
     private var tiles: [AdminGroupTileItem] {
-        AdminGroupTilesLogic.appTiles(seesSms: seesSms, seesDevices: seesDevices).map(item)
+        AdminGroupTilesLogic.appTiles(seesSms: seesSms, seesDevices: seesDevices,
+                                      seesApp: AdminArea.app.isVisible(for: authVM)).map(item)
     }
 
     private func item(_ tile: AdminAppTile) -> AdminGroupTileItem {
@@ -91,10 +93,8 @@ struct AdminAppSystemTiles: View {
         var status: String?
         var tone = AdminGroupStatusTone.plain
         var page: () -> AnyView
-        let fill: Color
         switch tile {
         case .visible:
-            fill = DS.Color.navyFill
             if loaded {
                 let on = [s.diwaniyasEnabled ?? true, s.womenTreeEnabled ?? true, s.projectsEnabled ?? true,
                           s.pollsEnabled ?? true].filter { $0 }.count
@@ -102,18 +102,13 @@ struct AdminAppSystemTiles: View {
             }
             page = { [model] in AnyView(AdminAppGroupPage(tile: tile, model: model)) }
         case .rules:
-            fill = DS.Color.palmFill
-            if loaded {
-                status = s.newsRequiresApproval ? L10n.t("الأخبار تنتظر الاعتماد", "News waits for approval")
-                                                : L10n.t("الأخبار تُنشر مباشرة", "News publishes directly")
-            }
+            // «اعتماد الأخبار» انتقل إلى «الأقسام والقوائم» — المربّع (خارج القائمة الآن) بما تحمله صفحته
+            status = L10n.t("حدّ التعديلات · لقطة الشاشة · تنبيه الصورة", "Edit limit · Screenshots · Photo reminder")
             page = { [model] in AnyView(AdminAppGroupPage(tile: tile, model: model)) }
         case .lists:
-            fill = DS.Color.goldFill
             status = L10n.t("التصنيفات · العوائل", "Categories · families")
             page = { [model] in AnyView(AdminAppGroupPage(tile: tile, model: model)) }
         case .operations:
-            fill = DS.Color.slateFill
             if loaded {
                 // كلمة مربّع «اليوم» نفسها (`AdminTodayLogic.appWord`): «الصيانة مفعّلة» · «الإشعارات موقوفة» · «يعمل للجميع ✓»
                 // — الدخول والأجهزة لهما مربّعاهما هنا
@@ -129,11 +124,9 @@ struct AdminAppSystemTiles: View {
             }
             page = { [model] in AnyView(AdminAppGroupPage(tile: tile, model: model)) }
         case .whatsNew:
-            fill = DS.Color.goldFill
             status = L10n.t("نصّ ما بعد التحديث", "Text after an update")
             page = { [canEdit] in AnyView(AdminUpdateWhatsNewView(canEdit: canEdit)) }
         case .sms:
-            fill = DS.Hub.securityFill
             let suspicious = notificationVM.notifications
                 .filter { !$0.read && $0.kind == AdminNotices.smsSuspicious }.count
             if suspicious > 0 {
@@ -152,7 +145,6 @@ struct AdminAppSystemTiles: View {
             }
             page = { AnyView(AdminSmsView()) }
         case .devices:
-            fill = DS.Color.seaFill
             if let stats = devices.stats {
                 status = L10n.t("\(AdminNumberText.grouped(stats.reach)) من \(AdminNumberText.grouped(stats.total))",
                                 "\(AdminNumberText.grouped(stats.reach)) of \(AdminNumberText.grouped(stats.total))")
@@ -160,18 +152,20 @@ struct AdminAppSystemTiles: View {
             }
             page = { AnyView(AdminPushHealthView()) }
         case .errors:
-            fill = DS.Color.errorFill
             if !errors.notConfigured, let list = errors.current {
                 status = AdminAppLogic.errorsValue(totals: Array(list.totals.values))
             }
             page = { AnyView(AdminErrorsPage()) }
         case .system:
-            fill = DS.Color.navyFill
             status = L10n.t("الإصدار \(AppVersionText.short)", "Version \(AppVersionText.short)")
             page = { [model] in AnyView(AdminAppGroupPage(tile: tile, model: model)) }
         }
-        return AdminGroupTileItem(id: "app." + tile.rawValue, title: tile.title, icon: tile.icon, fill: fill,
-                                  status: status, tone: tone, backTitle: AdminArea.app.title, area: .app, page: page)
+        // العيّنة (الجزء ٧): رمز واسم، والسطر تحته فقط حين يحتاج انتباهاً (تحذير أو خطأ) — الهادئ بلا سطر (القرار ٧)؛ والرصيد
+        // والوصول أرقام الرأس. التعبئة رصاصي، ورسائل الدخول والأجهزة بترولي
+        let shownFill = (tile == .sms || tile == .devices) ? DS.Color.seaFill : DS.Color.slateFill
+        let shownStatus = (tone == .warn || tone == .error) ? status : nil
+        return AdminGroupTileItem(id: "app." + tile.rawValue, title: tile.title, icon: tile.icon, fill: shownFill,
+                                  status: shownStatus, tone: tone, backTitle: AdminArea.app.title, area: .app, page: page)
     }
 }
 
@@ -299,7 +293,7 @@ final class AdminAppAreaModel: ObservableObject {
     // MARK: الجلب — كل مخزن وحده (فشل واحد لا يوقف الباقي)
 
     func reload(canEdit: Bool, force: Bool) async {
-        let viewsErrors = authVM?.canViewSystemSettings ?? false
+        let viewsErrors = authVM.map { AdminArea.app.isVisible(for: $0) } ?? false
         await withTaskGroup(of: Void.self) { group in
             group.addTask { @MainActor in await self.loadSettings() }
             group.addTask { @MainActor in await self.loadConfig() }
@@ -780,6 +774,11 @@ struct AdminAppMembersCard: View {
                 AdminAppToggleRow(model: model, setting: .polls, icon: "chart.bar.fill", tint: DS.Color.seaFill,
                                   subtitle: L10n.t("استطلاع داخل الخبر", "A poll inside a news post"),
                                   isOn: s.pollsEnabled ?? true, health: health, canEdit: canEdit)
+                // «اعتماد الأخبار قبل نشرها» هنا لا في «قواعد الأعضاء» (العيّنة الجزء ٩، إصلاحات المنتقد ٢٠٢٦-١١-٣٠)
+                AdminAppToggleRow(model: model, setting: .newsApproval, icon: "checkmark.shield.fill",
+                                  tint: DS.Color.navyFill,
+                                  subtitle: L10n.t("أخبار الأعضاء تنتظر اعتماد الإدارة", "Members' posts wait for approval"),
+                                  isOn: s.newsRequiresApproval, health: health, canEdit: canEdit)
             }
         }
     }
@@ -791,17 +790,13 @@ struct AdminAppRulesCard: View {
     @ObservedObject var model: AdminAppAreaModel
     let canEdit: Bool
     @EnvironmentObject var appSettingsVM: AppSettingsViewModel
+    @EnvironmentObject var authVM: AuthViewModel
     @ObservedObject private var config = AppConfigValues.shared
 
     var body: some View {
-        let s = appSettingsVM.settings
         VStack(alignment: .leading, spacing: DS.Hub.sectionHeadingGap) {
             AdminSectionLabel(title: L10n.t("قواعد الأعضاء", "Member rules"))
             AdminRowsCard(dividerInset: AdminRowDivider.iconInset) {
-                AdminAppToggleRow(model: model, setting: .newsApproval, icon: "checkmark.shield.fill",
-                                  tint: DS.Color.navyFill,
-                                  subtitle: L10n.t("أخبار الأعضاء تنتظر اعتماد الإدارة", "Members' posts wait for approval"),
-                                  isOn: s.newsRequiresApproval, health: model.settingsHealth, canEdit: canEdit)
                 // `app_config.library_screen_protection` — الحفظ والمشاركة لكل عنصر من قائمته في المكتبة
                 AdminAppMenuRow(model: model, setting: .libraryShield, icon: "eye.slash.fill", tint: DS.Color.slateFill,
                                 subtitle: L10n.t("الملفات تظهر فارغة في اللقطة", "Files show blank in screenshots"),
@@ -812,7 +807,8 @@ struct AdminAppRulesCard: View {
                                   subtitle: L10n.t("\(model.freeEdits) تعديلات لكل حقل ثم بموافقة الإدارة — للأعضاء والمشرفين",
                                                    "\(model.freeEdits) edits per field, then admin approval — members and supervisors"),
                                   isOn: !model.cooldownDisabled, health: model.editLimitHealth, canEdit: canEdit)
-                if canEdit {
+                // تصفير عدّاد كل الأعضاء للمالك وحده على السيرفر (`reset_profile_edit_counts()`)
+                if canEdit && authVM.isOwner {
                     AdminAppCommandRow(model: model, setting: .resetCounter, icon: "arrow.counterclockwise",
                                        subtitle: L10n.t("يصفّر عدّاد كل الأعضاء", "Resets every member's counter"))
                 }
@@ -891,6 +887,7 @@ private struct AdminPhotoReminderRow: View {
     let kind: Kind
     let health: AdminStoreHealth
     let canEdit: Bool
+    @EnvironmentObject private var authVM: AuthViewModel
     @ObservedObject private var config = AppConfigValues.shared
     /// قيمة حُفظت للتو (تغلب الذاكرة حتى يعيد الجلب)
     @State private var pending: Int?
@@ -927,6 +924,7 @@ private struct AdminPhotoReminderRow: View {
 
     private var control: AnyView {
         guard AdminAppLogic.showsValue(health), exists, !missing else { return AnyView(EmptyView()) }
+        if config.isLocked(kind.key, isOwner: authVM.isOwner) { return AnyView(AdminOwnerOnlyPill()) }
         let enabled = AdminAppLogic.controlEnabled(health: health, canEdit: canEdit, busy: saving)
         return AnyView(HStack(spacing: DS.Spacing.sm) {
             if saving { AdminAppSpinner() }
@@ -938,7 +936,7 @@ private struct AdminPhotoReminderRow: View {
     }
 
     private func write(_ v: Int) {
-        guard canEdit, !saving else { return }
+        guard canEdit, !saving, !config.isLocked(kind.key, isOwner: authVM.isOwner) else { return }
         let old = pending
         pending = v
         failed = nil
@@ -1015,6 +1013,7 @@ struct AdminAppSystemCard: View {
     @ObservedObject var model: AdminAppAreaModel
     let canEdit: Bool
     @EnvironmentObject var appSettingsVM: AppSettingsViewModel
+    @EnvironmentObject var authVM: AuthViewModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Hub.sectionHeadingGap) {
@@ -1035,7 +1034,8 @@ struct AdminAppSystemCard: View {
                                 .monospacedDigit()
                                 .foregroundColor(DS.Color.textSecondary)
                                 .lineLimit(1)))
-                if canEdit {
+                // أعمدتها تشمل التسجيل وعدد الأجهزة — لمن يملك خاناتها كلها (المالك دائماً)
+                if canEdit && authVM.canWriteAppSettings(AppSettingsViewModel.resetColumns) {
                     AdminAppCommandRow(model: model, setting: .restoreDefaults, icon: "arrow.counterclockwise",
                                        subtitle: L10n.t("المفاتيح في هذه الصفحة ترجع لأولها", "The switches here go back to their defaults"))
                 }
@@ -1069,10 +1069,14 @@ private struct AdminAppActingRow: View {
     let hint: String
     let health: AdminStoreHealth
     let canEdit: Bool
+    @EnvironmentObject private var authVM: AuthViewModel
+
+    /// عمود للمالك وحده (`notifications_paused` — المنتقد ٢): «للمالك فقط» بلا ضغط
+    private var ownerOnly: Bool { setting.ownerOnly(isOwner: authVM.isOwner) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if canEdit {
+            if canEdit && !ownerOnly {
                 Button { model.request(setting, to: .flag(!current)) } label: { face }
                     .buttonStyle(AdminRowPressStyle())
                     .disabled(!AdminAppLogic.controlEnabled(health: health, canEdit: canEdit, busy: model.save.isBusy))
@@ -1088,7 +1092,7 @@ private struct AdminAppActingRow: View {
 
     private var face: some View {
         AdminListRow(icon: icon, tint: tint, title: title, subtitle: subtitle, showsChevron: false) {
-            pill.fixedSize()
+            if ownerOnly { AdminOwnerOnlyPill() } else { pill.fixedSize() }
         }
     }
 
@@ -1096,6 +1100,16 @@ private struct AdminAppActingRow: View {
         model.save.isSaving(setting)
             ? AdminStatePill(title: word.text, tone: word.tone.pill, icon: word.icon, isBusy: true)
             : AdminStatePill(health: health, title: word.text, tone: word.tone.pill, icon: word.icon)
+    }
+}
+
+extension AdminAppSetting {
+    /// «للمالك فقط» لغير المالك: مفتاح `app_config` في `locked_keys`، أو عمود `app_settings` للمالك وحده
+    /// (`AdminPermissionsLogic.ownerOnlyColumns` — المنتقد ٢) — لا يُعرض تعديل يرفضه السيرفر
+    @MainActor func ownerOnly(isOwner: Bool) -> Bool {
+        guard let key = serverKey else { return false }
+        if store == .settings { return AdminPermissionsLogic.isOwnerOnlyColumn(key, isOwner: isOwner) }
+        return AppConfigValues.shared.isLocked(key, isOwner: isOwner)
     }
 }
 
@@ -1110,6 +1124,8 @@ private struct AdminAppToggleRow: View {
     let isOn: Bool
     let health: AdminStoreHealth
     let canEdit: Bool
+    @EnvironmentObject private var authVM: AuthViewModel
+    @ObservedObject private var config = AppConfigValues.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1121,6 +1137,8 @@ private struct AdminAppToggleRow: View {
     }
 
     private var control: AnyView {
+        // مفتاح في `locked_keys` (يحدد الصلاحيات) — للمالك وحده ولو سُمح بـ«إعدادات التطبيق»
+        if setting.ownerOnly(isOwner: authVM.isOwner) { return AnyView(AdminOwnerOnlyPill()) }
         guard canEdit else {
             let word = AdminAppLogic.onOffWord(isOn)
             return AnyView(AdminStatePill(health: health, title: word.text, tone: word.tone.pill).fixedSize())
@@ -1150,6 +1168,8 @@ private struct AdminAppMenuRow: View {
     let current: String
     let health: AdminStoreHealth
     let canEdit: Bool
+    @EnvironmentObject private var authVM: AuthViewModel
+    @ObservedObject private var config = AppConfigValues.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1172,6 +1192,7 @@ private struct AdminAppMenuRow: View {
                 .foregroundColor(DS.Color.textTertiary)
                 .accessibilityLabel(health.canRetry ? AdminStoreHealthText.failed : AdminStoreHealthText.loading))
         }
+        if setting.ownerOnly(isOwner: authVM.isOwner) { return AnyView(AdminOwnerOnlyPill()) }
         guard canEdit else {
             return AnyView(Text(verbatim: currentTitle)
                 .dsFont(.body)

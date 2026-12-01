@@ -46,6 +46,17 @@ nonisolated enum TreeMyPlace: Equatable {
 /// الشاشة أفقياً؛ عمودياً تتوسّط المساحة الظاهرة أكبر مجموعة تتّسع من: الأب + العضو + أول صف من أبنائه الظاهرين ←
 /// الأب + العضو ← العضو + أبناؤه ← العضو وحده. فيظهر الأب تحت بطاقة الأدوات لا تحتها، ولا يبقى نصف الشاشة فارغاً
 nonisolated enum TreeFocusCamera {
+    /// «موقعك» (المالك ٢٠٢٦-١١-٣٠ «ابى الشجرة كاملة بالمنتصف» — الشكل «أ»): العائلة الظاهرة (صفوف الإخوة ومعهم العضو)
+    /// بمنتصف الشاشة بلا فراغ في جهة — كل محور على حدة: تتّسع العائلة للمساحة الظاهرة → مركزها بمنتصف الشاشة، وإلا
+    /// العضو نفسه بالمنتصف فلا يخرج من الشاشة. `family` = nil (بلا أب ظاهر) → العضو وحده.
+    static func familyCentered(member: CGRect, family: CGRect?, avail: CGRect, bandMidX: CGFloat,
+                               scale s: CGFloat) -> CGSize {
+        let block = (family ?? member).union(member)
+        let x = block.width * s <= avail.width ? bandMidX - block.midX * s : bandMidX - member.midX * s
+        let y = block.height * s <= avail.height ? avail.midY - block.midY * s : avail.midY - member.midY * s
+        return CGSize(width: x, height: y)
+    }
+
     /// - member/father/kids: إطارات بإحداثيات الكانفس (kids = إطار أول صف من الأبناء الظاهرين)
     /// - avail: المساحة الظاهرة على الشاشة (تحت الأدوات وفوق الشريط السفلي)
     /// - bandMidX: منتصف الشاشة الأفقي

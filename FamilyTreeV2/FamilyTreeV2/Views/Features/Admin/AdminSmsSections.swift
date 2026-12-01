@@ -179,7 +179,9 @@ struct SmsAlertsCard: View {
 
     var body: some View {
         let value = draft ?? saved
-        let canEdit = authVM.canManageSettings && appSettingsVM.settings.smsLowThreshold != nil
+        let canEdit = authVM.canWriteAppSettings(["sms_low_threshold", "sms_urgent_threshold", "sms_low_repeat_hours",
+                                                  "sms_urgent_repeat_hours"])
+            && appSettingsVM.settings.smsLowThreshold != nil
         // حدود المبدّل صالحة دائماً (أدنى ≤ أعلى) ولو وصلت قيم غريبة
         let lowUpper = max(Self.lowMax, value.lowThreshold, value.urgentThreshold)
         SmsSection(title: L10n.t("تنبيهات الرصيد", "Balance alerts")) {
@@ -286,12 +288,21 @@ struct SmsValueRow: View {
     let title: String
     var subtitle: String? = nil
     let value: String
+    /// للمالك وحده (عمود `app_settings` أو مفتاح في `locked_keys` — المنتقد ٢): القيمة و«للمالك فقط» تحتها
+    var ownerOnly: Bool = false
 
     var body: some View {
-        AdminControlRow(icon: icon, tint: tint, title: title, subtitle: subtitle,
-                        control: AnyView(AdminRowValue(text: value)
-                            .multilineTextAlignment(.trailing)))
+        AdminControlRow(icon: icon, tint: tint, title: title, subtitle: subtitle, control: control)
             .accessibilityElement(children: .combine)
+    }
+
+    private var control: AnyView {
+        let text = AdminRowValue(text: value).multilineTextAlignment(.trailing)
+        guard ownerOnly else { return AnyView(text) }
+        return AnyView(VStack(alignment: .trailing, spacing: DS.Spacing.xxs) {
+            text
+            AdminOwnerOnlyPill()
+        })
     }
 }
 
@@ -384,8 +395,8 @@ struct SmsHowItWorksCard: View {
                                           "Heads-up: the KWT SMS account dashboard may show sent message text — protect the KWT password and turn on two-step verification if offered."))
                 SmsHowRow(icon: "eye.fill", tint: DS.Color.info,
                           title: L10n.t("من يرى ماذا", "Who sees what"),
-                          text: L10n.t("المالك يرى أرقام «طلبات رمز الدخول» كاملة، والمدير يرى الأرقام مخفية جزئياً، وغيرهما لا يرى الصفحة. رمز الدخول نفسه لا يظهر لأحد.",
-                                       "The owner sees full numbers in “Sign-in code requests”, admins see numbers partly masked, and no one else sees this page. The sign-in code itself is shown to no one."))
+                          text: L10n.t("المالك ومن يملك «رسائل رمز الدخول» يرون أرقام «طلبات رمز الدخول» كاملة ويفتحون تفاصيلها، وغيرهم لا يرى الصفحة. رمز الدخول نفسه لا يظهر لأحد.",
+                                       "The owner and whoever has “Sign-in code messages” see full numbers in “Sign-in code requests” and open their details; no one else sees this page. The sign-in code itself is shown to no one."))
                 SmsHowRow(icon: "checkmark.seal.fill", tint: DS.Color.success,
                           title: L10n.t("«ناجحة» و«مشبوهة»", "“Signed in” and “Suspicious”"),
                           text: L10n.t("شارة «ناجحة» (بعلامة صح) تعني أن الرقم سجّل دخولاً بعد أول طلب في الفترة؛ «مشبوهة» = 5 طلبات أو أكثر في ساعة.",

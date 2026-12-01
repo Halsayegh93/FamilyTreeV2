@@ -1,0 +1,2 @@
+-- تراجع 20261201100100_notifications_index_nulls_last
+drop index if exists public.idx_notifications_target_created_nl;

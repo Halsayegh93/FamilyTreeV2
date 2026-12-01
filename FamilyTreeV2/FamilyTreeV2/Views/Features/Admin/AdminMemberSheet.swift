@@ -111,8 +111,16 @@ struct AdminMemberSheet: View {
     private var canEdit: Bool { authVM.canEditMembers && familyEdit }
     private var canManageChildren: Bool { canEdit && authVM.currentUser?.role != .monitor }
     private var canFreeze: Bool { authVM.canFreezeMembers && familyEdit }
-    private var canBan: Bool { authVM.canManageBannedPhones && familyEdit }
-    private var canSignOutDevices: Bool { authVM.canManageDevices && familyEdit }
+    /// «امنع الرقم» (`team.registration`) — غير المالك لا يحظر رقم المالك أو أحد الفريق (السيرفر يرفضه، فلا يُعرض)
+    private var canBan: Bool {
+        authVM.canManageBannedPhones && familyEdit
+            && AdminPermissionsLogic.canBanMember(viewerIsOwner: authVM.isOwner, memberRole: member?.role.rawValue)
+    }
+    /// «تسجيل خروج» (`team.devices`) — غير المالك لا يمسّ أجهزة المالك ولا أحد الفريق (أجهزة الأعضاء وحدهم)
+    private var canSignOutDevices: Bool {
+        authVM.canManageDevices && familyEdit
+            && AdminPermissionsLogic.canSignOutDevices(viewerIsOwner: authVM.isOwner, memberRole: member?.role.rawValue)
+    }
     private var canDelete: Bool { authVM.canDeleteMembers && familyEdit }
     /// «طلبات عنه» لمن يقرّر طلبات الشجرة (مخازن «الوارد» تُجلب له وحده)
     private var seesRequests: Bool { authVM.canModerateTree }
@@ -268,7 +276,9 @@ struct AdminMemberSheet: View {
                                                              banPrefill: banPrefill, canDelete: canDelete)
         let lock = AdminMemberSheetLogic.lockNote(isSelf: isSelf(m), memberIsOwner: m.role == .owner, isDeceased: !living,
                                                   viewerCanAct: canEdit || canFreeze || canBan || canDelete)
-        let showsDevices = authVM.canViewSystemSettings && facts.status != .treeOnly && isProfile
+        // أجهزة المالك وأحد الفريق لا يراها غير المالك (المنتقد ٢ — السيرفر يحجبها)
+        let showsDevices = authVM.adminSees(.teamDevices) && facts.status != .treeOnly && isProfile
+            && seesDevices(of: m)
         let hasLogin = facts.login == true
         let card = AdminMemberSheetLogic.adminCard(
             isSelf: isSelf(m), living: living,
@@ -573,12 +583,17 @@ struct AdminMemberSheet: View {
         guard isCurrent(m) else { return }
         if let status { liveStatus = status }
         await refreshBan(m)
-        if authVM.canViewSystemSettings, isCurrent(m) {
+        if authVM.adminSees(.teamDevices), seesDevices(of: m), isCurrent(m) {
             await loadDevices(m)
         }
     }
 
     private func isCurrent(_ m: FamilyMember) -> Bool { !Task.isCancelled && currentId == m.id }
+
+    /// أجهزته تُرى هنا؟ المالك أجهزة الجميع، وغيره أجهزة الأعضاء وحدهم (لا المالك ولا أحد الفريق)
+    private func seesDevices(of m: FamilyMember) -> Bool {
+        AdminPermissionsLogic.canSignOutDevices(viewerIsOwner: authVM.isOwner, memberRole: m.role.rawValue)
+    }
 
     /// بلاغ ٢٠٢٦-١١-٢٧: من ليس في قوائم الاستخدام (`app_usage_members` تستبعد أبناء البنات عمداً — أرقام العائلة كما هي)
     /// يُسأل عنه `profile_has_login` مرة لكل عضو يُعرض — نفس نداء مربّع الجنس. الفشل يترك الحكم للقوائم (`cardLogin`)

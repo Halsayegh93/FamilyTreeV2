@@ -266,8 +266,22 @@ struct AdminPushHealthView: View {
             accessory: AnyView(statusLine))
     }
 
+    // MARK: - ما يراه المشاهد: المالك كل الأجهزة، وغيره أجهزة الأعضاء وحدهم — لا المالك ولا أحد الفريق (المنتقد ٢؛ السيرفر يحجبها)
+
+    private var visibleRows: [AdminDeviceRow]? {
+        guard let rows = store.rows else { return nil }
+        guard !authVM.isOwner else { return rows }
+        return rows.filter { row in
+            AdminPermissionsLogic.canSignOutDevices(viewerIsOwner: false,
+                                                    memberRole: memberVM.member(byId: row.memberId)?.role.rawValue)
+        }
+    }
+
+    /// أرقام الصفحة من الأجهزة الظاهرة للمشاهد
+    private var pageStats: AdminDeviceReachStats? { visibleRows.map { AdminDeviceReachStats($0) } }
+
     private var statusLine: some View {
-        let s = store.stats
+        let s = pageStats
         let ok: Bool? = s.map { $0.invalid == 0 }
         let text: String = {
             guard let ok else {
@@ -286,7 +300,7 @@ struct AdminPushHealthView: View {
             AnyView(AdminUsageFunnelCard(usage: usage, now: nowRows, nowLoaded: liveLoaded))
             AnyView(AdminLiveActivityCard(now: nowRows, day: actionRows, loaded: liveLoaded))
             AnyView(devicesSection)
-            if store.stats != nil { AnyView(perMemberCard) }
+            if pageStats != nil { AnyView(perMemberCard) }
             AnyView(settingsSection)
         }
     }
@@ -294,12 +308,12 @@ struct AdminPushHealthView: View {
     // MARK: الأجهزة — حلقة الوصول + المنصّات + التسجيلات الفاشلة (قائمتها وحذفها هنا وحدها)
 
     @ViewBuilder private var devicesSection: some View {
-        let s = store.stats
+        let s = pageStats
         VStack(alignment: .leading, spacing: DS.Spacing.sm) {
             AdminSectionLabel(title: L10n.t("الأجهزة", "Devices"),
                               trailing: s.map { L10n.t("\($0.total) جهاز", "\($0.total) devices") })
             if let s {
-                let failing = store.failingRows
+                let failing = (visibleRows ?? []).filter { !$0.isValid }
                 AnyView(AdminDevicesRingCard(
                     stats: s, lastNotification: store.lastNotification,
                     failingOpen: $failingOpen, isDeleting: isCleaningUp,
@@ -348,8 +362,9 @@ struct AdminPushHealthView: View {
     // MARK: الإعدادات والأدوات (آخر الصفحة)
 
     private var settingsSection: some View {
-        let s = store.stats
-        let canEdit = authVM.canManageSettings
+        let s = pageStats
+        // `max_devices_per_user` = «الأجهزة» (`team.devices`) على السيرفر
+        let canEdit = authVM.canWriteAppSettings(["max_devices_per_user"])
         let max = appSettingsVM.settings.maxDevicesPerUser
         return VStack(alignment: .leading, spacing: DS.Spacing.sm) {
             AdminSectionLabel(title: L10n.t("الإعدادات والأدوات", "Settings and tools"))
@@ -371,10 +386,13 @@ struct AdminPushHealthView: View {
                                 subtitle: L10n.t("يُرسل إلى جهازك فقط", "Reaches your own device only"),
                                 value: isSendingTest ? L10n.t("جارٍ…", "Sending…") : nil,
                                 tap: .action { Task { await sendTestPush() } })
-                    AdminTapRow(icon: "chart.xyaxis.line", tint: DS.Color.accent,
-                                title: L10n.t("المزيد عن الاستخدام", "More about usage"),
-                                subtitle: L10n.t("الاتجاه، الجلسات، أكثر الشاشات والأعضاء", "Trend, sessions, top screens and members"),
-                                tap: .page { AnyView(AdminUsageDetailsPage()) })
+                    // «المزيد عن الاستخدام» (`app_usage_*`) للمالك والمدير وحدهما (المنتقد ٢)
+                    if AdminPermissionsLogic.seesUsageDetails(viewerRole: authVM.currentUser?.role.rawValue) {
+                        AdminTapRow(icon: "chart.xyaxis.line", tint: DS.Color.accent,
+                                    title: L10n.t("المزيد عن الاستخدام", "More about usage"),
+                                    subtitle: L10n.t("الاتجاه، الجلسات، أكثر الشاشات والأعضاء", "Trend, sessions, top screens and members"),
+                                    tap: .page { AnyView(AdminUsageDetailsPage()) })
+                    }
                 }
                 if let testResult {
                     DSNoteCard(testResult.text, icon: testResult.success ? "checkmark.circle.fill" : "xmark.octagon.fill",
@@ -426,7 +444,7 @@ struct AdminPushHealthView: View {
     }
 
     private var groups: [MemberDevices] {
-        let rows = store.rows ?? []
+        let rows = visibleRows ?? []
         let grouped = Dictionary(grouping: rows, by: \.memberId)
         return grouped.map { id, devices in
             MemberDevices(id: id, member: memberVM.member(byId: id),
@@ -520,18 +538,30 @@ struct AdminPushHealthView: View {
         await store.refresh(force: true)
     }
 
-    // MARK: - حذف التسجيلات غير الصالحة (فارغة أو ناقصة — نفس شرط `isValid`؛ بصلاحية المالك على device_tokens، كما كان)
+    // MARK: - حذف التسجيلات غير الصالحة (فارغة أو ناقصة — نفس شرط `isValid`؛ بصلاحية «الأجهزة» على device_tokens).
+    // غير المالك يحذف تسجيلات الأعضاء وحدهم — لا أجهزة المالك ولا أحد الفريق (المنتقد ٢؛ السيرفر يحميها)
 
     private func runCleanup() async {
         guard !isCleaningUp else { return }
         isCleaningUp = true
         cleanupResult = nil
         defer { isCleaningUp = false }
-        struct Row: Decodable { let id: Int; let token: String? }
+        struct Row: Decodable {
+            let id: Int
+            let token: String?
+            let memberId: UUID?
+            enum CodingKeys: String, CodingKey { case id, token; case memberId = "member_id" }
+        }
         do {
-            let rows: [Row] = try await SupabaseConfig.client.from("device_tokens").select("id, token").execute().value
+            let rows: [Row] = try await SupabaseConfig.client.from("device_tokens").select("id, token, member_id").execute().value
+            let viewerIsOwner = authVM.isOwner
             let invalidIds = rows
                 .filter { ($0.token ?? "").trimmingCharacters(in: .whitespacesAndNewlines).count <= 20 }
+                .filter { row in
+                    AdminPermissionsLogic.canSignOutDevices(
+                        viewerIsOwner: viewerIsOwner,
+                        memberRole: row.memberId.flatMap { memberVM.member(byId: $0) }?.role.rawValue)
+                }
                 .map(\.id)
             #if DEBUG
             let dryRun = !invalidIds.isEmpty && DebugAdminProbe.dryRun("device_tokens.delete \(invalidIds.count) invalid registrations")

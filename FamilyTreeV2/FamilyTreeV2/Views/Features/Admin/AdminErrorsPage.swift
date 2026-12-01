@@ -117,12 +117,14 @@ enum AdminErrorsReply {
 }
 
 struct AdminErrorsFailure: Error, Equatable {
-    /// owner_only · not_found · sentry_error · network · bad_response · unauthorized
+    /// forbidden · owner_only · auth_unavailable · not_found · sentry_error · network · bad_response · unauthorized
     let code: String
 
     var message: String {
         switch code {
-        case "owner_only":   return L10n.t("صفحة الأخطاء للمالك فقط.", "The errors page is for the owner only.")
+        // `sentry-issues` v4: عضو الفريق بلا قسم «النظام» (`staff_allows('app', …)`) — 403 `forbidden`
+        case "forbidden", "owner_only": return AdminPermissionsLogic.notInYourScope
+        case "auth_unavailable": return L10n.t("السيرفر مشغول الآن — حاول بعد قليل.", "The server is busy right now — try again shortly.")
         case "unauthorized": return L10n.t("انتهت جلستك — سجّل الدخول من جديد.", "Your session ended — sign in again.")
         case "not_found":    return L10n.t("هذا الخطأ لم يعد موجوداً في Sentry.", "This error is no longer in Sentry.")
         case "sentry_error": return L10n.t("Sentry لم يرد الآن — حاول بعد قليل.", "Sentry didn't answer — try again shortly.")
@@ -198,7 +200,7 @@ final class AdminErrorsStore: ObservableObject {
             let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             let err = (root?["error"] as? [String: Any])?["code"] as? String
             Log.warning("[الأخطاء] رُفض النداء: \(code) \(err ?? "")")
-            throw AdminErrorsFailure(code: err ?? (code == 401 ? "unauthorized" : code == 403 ? "owner_only" : "network"))
+            throw AdminErrorsFailure(code: err ?? (code == 401 ? "unauthorized" : code == 403 ? "forbidden" : "network"))
         }
         return try decode(data)
     }
@@ -310,15 +312,15 @@ struct AdminErrorsPage: View {
         AdminHubPage {
             AnyView(AdminErrorsHeader(store: store))
         } content: {
-            if authVM.canViewSystemSettings {
+            if AdminArea.app.isVisible(for: authVM) {
                 AnyView(AdminErrorsContent(store: store))
             } else {
-                AnyView(DSNoteCard(AdminErrorsFailure(code: "owner_only").message, icon: "lock.fill", tint: DS.Color.warning)
+                AnyView(DSNoteCard(AdminErrorsFailure(code: "forbidden").message, icon: "lock.fill", tint: DS.Color.warning)
                     .adminCard())
             }
         }
         .refreshable { await store.refresh(force: true) }
-        .task { if authVM.canViewSystemSettings { await store.refresh() } }
+        .task { if AdminArea.app.isVisible(for: authVM) { await store.refresh() } }
     }
 }
 

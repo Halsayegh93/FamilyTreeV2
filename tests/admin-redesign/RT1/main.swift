@@ -15,6 +15,8 @@ typealias L = AdminReviewTilesLogic
 check(L.columns, 3, "three per row (option «ب»)")
 check(L.kinds, [.issues, .lifeDeath, .photos],
       "three tiles in one row: «المكرر والأخطاء» · «الأحياء والوفيات» · «مسجّلون بلا صورة»")
+check(AdminReviewTileKind.allCases.map(\.rawValue).contains("hidden"), false,
+      "no «المخفيون» tile — «مخفيون» lives in «تصفية» (owner 2026-11-30)")
 check(Set(L.kinds), Set(AdminReviewTileKind.allCases), "every tile kind shown")
 check(AdminReviewTileKind.allCases.map(\.rawValue).contains("problems"), false, "no separate «مشكلات الشجرة» tile")
 check(AdminReviewTileKind.allCases.map(\.rawValue).contains("married"), false, "no separate «متزوجة بلا زوج» tile")

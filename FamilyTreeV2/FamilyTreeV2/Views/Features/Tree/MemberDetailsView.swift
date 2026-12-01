@@ -39,6 +39,8 @@ struct MemberDetailsView: View {
     @State private var showDeleteBioAlert = false
 
     @State private var showEditActions = false
+    /// شجرة النساء وصلت لحكم «له أسرة مرتبطة» (بناته وزوجاته هناك) — يُعاد الرسم بعد جلبها حين لم تكن محمّلة
+    @State private var womenLinksReady = false
     /// «الطلبات المرسلة» من «تابِعه» أو خانة «طلبك قيد المراجعة» (بطاقة «AB»، البندان ٥ و٧)
     @State private var showSentRequests = false
     /// «إضافة ابن» على عقدته هو — العضو يضيف ابنه بنفسه (قرار المالك ٢٠٢٦-١٠-٢٧)
@@ -419,7 +421,7 @@ struct MemberDetailsView: View {
         .dsAlert(L10n.t("تعذّر الإبلاغ", "Couldn't report"), isPresented: $reportFailed) {
             Button(L10n.t("حسناً", "OK")) {}
         } message: {
-            Text(L10n.t("تعذّر الإبلاغ. حاول مرة أخرى.", "Couldn't send the report. Please try again."))
+            Text(AdminRequestSource.reportFailureText)
         }
         .dsAlert(L10n.t("تم الإبلاغ", "Reported"), isPresented: $reportSent) {
             Button(L10n.t("حسناً", "OK")) { }
@@ -977,7 +979,8 @@ struct MemberDetailsView: View {
         }
     }
 
-    /// اختيار نوع الطلب — نفس تصميم المربّعات: رأس ملوّن + قسم + «إلغاء» (طلب المالك)
+    /// اختيار نوع الطلب — المربّع الموحّد للشجرتين (توحيد ٢٠٢٦-١١-٣٠): رأس كحلي برمز الحافظة، خانات صغيرة ثلاث في الصف
+    /// بالترتيب الواحد، والإخفاء شريط أحمر آخراً بعرض المربّع، و«إغلاق» أسفله
     private var editActionsGrid: some View {
         DSComposer(
             title: L10n.t("طلب تعديل", "Edit Request"),
@@ -986,40 +989,80 @@ struct MemberDetailsView: View {
             tint: DS.Color.actionNavy,
             actionTitle: "",
             showsAction: false,
+            cancelTitle: L10n.t("إغلاق", "Close"),
             canSubmit: false,
             note: L10n.t("يُرسل الطلب إلى الإدارة للمراجعة", "The request goes to the admins for review"),
             onSubmit: {},
             onCancel: { showEditActions = false }
         ) {
-            // «AB»: خانات ملوّنة بنوعها، وتحت كل خانة لمن الطلب وسطر صادق (البندان ٢ و٣)، وخانة عليها طلبك
-            // المعلّق تقول «طلبك قيد المراجعة · افتحه» وتفتحه (البند ٥)
-            let actions = availableEditActions
+            // خانات ملوّنة بنوعها وسطر صغير صادق تحت كل خانة (البندان ٢ و٣)، وخانة عليها طلبك المعلّق «طلبك قيد
+            // المراجعة · افتحه» وتفتحه (البند ٥) — اسم الشخص في الرأس وحده (اختيار المالك «أ — ٣ في الصف»)
+            let split = MemberCardLogic.splitHide(availableEditActions.map(\.rawValue))
             let mine = MemberCardLogic.mineInFamily(adminRequestVM.myPendingRequests.map(Self.ref),
                                                     memberId: member.id, viewer: authVM.currentUser?.id)
             VStack(alignment: .leading, spacing: DS.Spacing.md) {
                 MemberCardGridTitle()
                 MemberRequestGrid {
-                    ForEach(Array(actions.enumerated()), id: \.element.rawValue) { i, action in
-                        let pending = MemberCardLogic.pending(kind: action.rawValue, in: mine) != nil
-                        let honesty = MemberCardLogic.familyHonesty(action.rawValue)
-                        MemberRequestTile(title: editActionLabel(for: action),
-                                          subtitle: editActionSubtitle(action),
-                                          icon: editActionIcon(action),
-                                          palette: editActionPalette(action),
-                                          line: pending ? MemberCardLogic.pendingTileText : honesty.text,
-                                          lineStyle: pending ? .pending : (honesty.isWarning ? .warning : .honest)) {
-                            if pending { openSentRequests() } else { pick(action) }
+                    ForEach(Array(split.grid.enumerated()), id: \.element) { i, kind in
+                        let pending = MemberCardLogic.pending(kind: kind, in: mine) != nil
+                        MemberRequestTile(title: MemberCardLogic.requestTitle(kind),
+                                          icon: editActionIcon(kind),
+                                          palette: MemberTilePalette(MemberCardLogic.requestTone(kind)),
+                                          line: pending ? MemberCardLogic.pendingTileText
+                                                        : MemberCardLogic.tileSubtitle(kind, name: member.firstName),
+                                          lineStyle: pending ? .pending : .honest) {
+                            if pending { openSentRequests() } else if let action = TreeEditAction(rawValue: kind) { pick(action) }
                         }
                         .dsEntrance(delay: DSMotion.staggerDelay(i, base: DSMotion.sectionsAfterHeader),
                                     scale: DSMotionRules.tilePopScale, animation: DSMotion.iconPop,
                                     anchor: .center)   // الخانات تقفز تباعاً (A1)
                     }
                 }
-                // لماذا لا «تعديل رقم» ولا «إضافة صورة» (البند ١)
-                MemberCardStrip(text: MemberCardLogic.familyGridNote(isFemale: member.isFemale))
+                if let kind = split.hide {
+                    hideBar(kind, mine: mine)
+                }
             }
         }
         .environment(\.dsComposerBackground, DS.MemberCard.boxBackground)
+        .task { await loadWomenLinksIfNeeded() }
+    }
+
+    /// شريط الإخفاء آخر المربّع: «إخفاء من الشجرة» (معطّل لمن له أسرة مرتبطة)، وابنه هو عبر «عائلتي» «حذف من عائلتي»
+    @ViewBuilder
+    private func hideBar(_ kind: String, mine: [MemberCardLogic.RequestRef]) -> some View {
+        let viaMyFamily = showsDeleteRequest && isOwnChild
+        let tile = MemberCardLogic.hideTile(isFemale: member.isFemale, hasLinkedFamily: hasLinkedFamily,
+                                            viaMyFamily: viaMyFamily)
+        let pending = viaMyFamily ? deletionPending : MemberCardLogic.pending(kind: kind, in: mine) != nil
+        MemberRequestHideBar(title: tile.title,
+                             icon: viaMyFamily ? TreeEditAction.delete.iconName : editActionIcon(kind),
+                             line: pending ? MemberCardLogic.pendingTileText : tile.note,
+                             lineStyle: pending ? .pending : .warning,
+                             enabled: pending || tile.enabled) {
+            if pending { openSentRequests() } else { pick(.delete) }
+        }
+        .dsEntrance(delay: DSMotion.staggerDelay(availableEditActions.count, base: DSMotion.sectionsAfterHeader),
+                    scale: DSMotionRules.tilePopScale, animation: DSMotion.iconPop, anchor: .center)
+    }
+
+    /// له أسرة مرتبطة (قاعدة حارس السيرفر `family_links_protected`): أحد في الشجرتين أبوه أو أمه أو زوجه هو —
+    /// أبناؤه في `profiles`، وبناته وزوجاته في شجرة النساء
+    private var hasLinkedFamily: Bool {
+        _ = womenLinksReady
+        let id = member.id
+        return MemberCardLogic.hasLinkedFamily(id, in: memberVM.allMembers.lazy.map(Self.link))
+            || MemberCardLogic.hasLinkedFamily(id, in: WomenStore.cache.lazy.map(Self.link))
+    }
+
+    nonisolated private static func link(_ m: FamilyMember) -> MemberCardLogic.FamilyLink {
+        MemberCardLogic.FamilyLink(id: m.id, father: m.fatherId, mother: m.motherId, husband: m.husbandId)
+    }
+
+    /// شجرة النساء لم تُفتح بعد — تُجلب مرة ليُحكم على البنات والزوجات (وإلا يحكم السيرفر عند القبول برسالته)
+    private func loadWomenLinksIfNeeded() async {
+        guard WomenStore.cache.isEmpty else { womenLinksReady = true; return }
+        _ = try? await WomenStore.fetch()
+        womenLinksReady = true
     }
 
     /// يغلق «طلب تعديل» ثم يفتح «الطلبات المرسلة» — نافذة واحدة في كل مرّة
@@ -1028,24 +1071,14 @@ struct MemberDetailsView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + DSMotion.panelOutDuration + 0.15) { showSentRequests = true }
     }
 
-    /// لون الخانة: الإضافة أخضر، التعديل كحلي، الوفاة رمادي، الحذف أحمر
-    private func editActionPalette(_ action: TreeEditAction) -> MemberTilePalette {
-        switch action {
-        case .add: return .add
-        case .deceased, .addDeathDate: return .record
-        case .delete: return .delete
-        case .other: return .other
-        default: return .edit
-        }
+    /// «إخفاء من الشجرة» — رمز العين المشطوبة (البند ٣)
+    private func editActionIcon(_ kind: String) -> String {
+        guard let action = TreeEditAction(rawValue: kind) else { return "square.and.pencil" }
+        return action == .delete ? "eye.slash" : action.iconName
     }
 
-    /// «حذف من الشجرة» إخفاء — رمز العين المشطوبة (البند ٣)
-    private func editActionIcon(_ action: TreeEditAction) -> String {
-        action == .delete ? "eye.slash" : action.iconName
-    }
-
-    /// الطلبات — «إضافة ابن» أولها كما كان (طلب المالك ٢٠٢٦-١٠-٢٥: «طلب إضافة» بشجرة النساء وحدها)
-    /// البند ١: لا «تعديل رقم» على بطاقة غيرك، ولا «إضافة صورة» لأنثى — القائمة من `MemberCardLogic.familyKinds`
+    /// الطلبات بالترتيب الواحد للشجرتين (`MemberCardLogic.familyKinds`): «ابن» ← البيانات ← الوفاة ← الإخفاء آخراً.
+    /// البند ١: لا «تعديل رقم» على بطاقة غيرك، ولا «إضافة صورة» لأنثى
     private var availableEditActions: [TreeEditAction] {
         MemberCardLogic.familyKinds(isFemale: member.isFemale, isDeceased: member.isDeceased == true)
             .compactMap { TreeEditAction(rawValue: $0) }
@@ -1057,41 +1090,9 @@ struct MemberDetailsView: View {
         if let closing { closing() } else { showEditActions = false }
         // بعد خروج مربّع الاختيار (حركة الخروج ثم إغلاق نافذته) — نافذة واحدة في كل مرّة
         DispatchQueue.main.asyncAfter(deadline: .now() + DSMotion.panelOutDuration + 0.15) {
-            // ابنه هو: «طلب حذف» بمسار «عائلتي» (كان زرّ الشريط السفلي، صار خانة داخل «طلب تعديل» فقط)
+            // ابنه هو: «حذف من عائلتي» بمسار «عائلتي» (كان زرّ الشريط السفلي، صار شريطاً داخل «طلب تعديل» فقط)
             if action == .delete && showsDeleteRequest && isOwnChild { confirmSelfRemoval = true; return }
             pendingEditAction = action
-        }
-    }
-
-    /// سطر «لمن» تحت كل بطاقة طلب (طلب المالك ٢٠٢٦-١٠-٢٥ «حط توضيح») — من اسم العضو المختار
-    private func editActionSubtitle(_ action: TreeEditAction) -> String {
-        let who = "«" + (member.firstName.isEmpty ? member.fullName : member.firstName) + "»"
-        switch action {
-        case .add: return L10n.t("ابن لـ", "Son of ") + who
-        case .editName: return L10n.t("اسم ", "Name of ") + who
-        case .editPhone: return L10n.t("رقم ", "Phone of ") + who
-        case .editBirth: return L10n.t("ميلاد ", "Birth of ") + who
-        case .deceased: return L10n.t("وفاة ", "Death of ") + who
-        case .addDeathDate: return L10n.t("تاريخ وفاة ", "Death date of ") + who
-        case .addPhoto: return L10n.t("صورة لـ", "Photo of ") + who
-        case .delete: return who
-        case .other: return who
-        }
-    }
-
-    private func editActionLabel(for action: TreeEditAction) -> String {
-        switch action {
-        // «ابن» (طلب المالك ٢٠٢٦-١٠-٢٥ «خلها مسمى ابن») — أبناء ذكور فقط، والسطر تحته يقول لمن
-        case .add: return L10n.t("ابن", "Son")
-        case .editName: return L10n.t("تعديل اسم", "Edit Name")
-        case .editPhone: return L10n.t("تعديل رقم", "Edit Phone")
-        case .editBirth: return L10n.t("تعديل ميلاد", "Edit Birth")
-        case .deceased: return L10n.t("تسجيل وفاة", "Deceased")
-        case .addDeathDate: return L10n.t("تاريخ وفاة", "Death Date")
-        case .addPhoto: return L10n.t("إضافة صورة", "Add Photo")
-        // البند ٣: في شجرة العائلة الحذف إخفاء — «حذف من الشجرة» وتحته «يُخفى ويبقى في السجل»
-        case .delete: return L10n.t("حذف من الشجرة", "Remove from tree")
-        case .other: return L10n.t("طلب آخر", "Other")
         }
     }
 

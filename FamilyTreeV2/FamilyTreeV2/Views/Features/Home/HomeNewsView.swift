@@ -356,7 +356,7 @@ struct HomeNewsView: View {
         .dsAlert(L10n.t("تعذّر الإبلاغ", "Couldn't report"), isPresented: $reportFailed) {
             Button(L10n.t("حسناً", "OK")) {}
         } message: {
-            Text(L10n.t("تعذّر الإبلاغ. حاول مرة أخرى.", "Couldn't send the report. Please try again."))
+            Text(AdminRequestSource.reportFailureText)
         }
         .dsAlert(L10n.t("تم الإبلاغ", "Reported"), isPresented: $newsReportSent) {
             Button(L10n.t("حسناً", "OK")) {}

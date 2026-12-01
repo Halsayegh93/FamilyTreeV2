@@ -76,7 +76,54 @@ class MemberViewModel: ObservableObject {
         cacheMembersSaveTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 2_000_000_000) // 2 ثانية
             guard !Task.isCancelled, let self else { return }
-            CacheManager.shared.save(self.allMembers, for: .members, in: self.cacheSession)
+            // النسخة تحمل دور المشاهد الذي جُلبت به؛ دور غير معروف أو قائمة بدور سابق = لا حفظ (`MembersCopyGuard`)
+            guard let role = self.copyGuard.saveRole else { return }
+            CacheManager.shared.save(self.allMembers, for: .members, in: self.cacheSession, viewerRole: role)
+        }
+    }
+
+    // MARK: - النسخة المحفوظة ودور المشاهد (٢٠٢٦-١٢-٠١)
+
+    /// دور القائمة الظاهرة مقابل دور المشاهد من الخادم، ومهل إعادة الجلب بعد عرض النسخة المحفوظة
+    private var copyGuard = MembersCopyGuard()
+    private var membersRetryTask: Task<Void, Never>?
+    private var viewerRoleWatch: AnyCancellable?
+
+    /// عرف الخادم دور المشاهد: نسخة ظاهرة بدور آخر تسقط من الذاكرة والقرص ثم تُجلب القائمة من جديد
+    @discardableResult
+    private func viewerRoleConfirmed(_ role: String) -> MembersCopyGuard.RoleChange {
+        let change = copyGuard.roleConfirmed(role)
+        switch change {
+        case .none:
+            return change
+        case .dropSavedCopy:
+            Log.info("[Members] النسخة المحفوظة بدور آخر — تسقط وتُجلب القائمة من جديد")
+            cacheMembersSaveTask?.cancel()
+            membersRetryTask?.cancel()
+            CacheManager.shared.remove(.members, in: cacheSession)
+            allMembers = []
+            membersVersion += 1
+        case .refetch:
+            Log.info("[Members] تغيّر دور المشاهد — تُحذف النسخة المحفوظة وتُجلب القائمة بالدور الجديد")
+            cacheMembersSaveTask?.cancel()
+            CacheManager.shared.remove(.members, in: cacheSession)
+        }
+        Task { [weak self] in await self?.fetchAllMembers(force: true) }
+        return change
+    }
+
+    /// فشل الجلب والنسخة المحفوظة ظاهرة: إعادة تلقائية ٥ث، ١٥ث، ٦٠ث، ثم كل ٥ دقائق — حتى تصل قائمة الخادم أو تتغيّر الجلسة
+    private func scheduleMembersRetry() {
+        guard copyGuard.retriesAfterFailure else { return }
+        membersRetryTask?.cancel()
+        let delay = copyGuard.nextRetryDelay()
+        Log.info("[Members] النسخة المحفوظة ظاهرة والجلب لم ينجح — إعادة بعد \(Int(delay)) ث")
+        let session = cacheSession
+        membersRetryTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled, CacheManager.shared.isCurrent(session), let self,
+                  self.copyGuard.retriesAfterFailure else { return }
+            await self.fetchAllMembers(force: true)
         }
     }
     
@@ -88,6 +135,15 @@ class MemberViewModel: ObservableObject {
     func configure(authVM: AuthViewModel, notificationVM: NotificationViewModel) {
         self.authVM = authVM
         self.notificationVM = notificationVM
+        // دور المشاهد من فحص الملف (الخادم) — لهذا الملف فقط
+        viewerRoleWatch = authVM.$serverViewerRole
+            .compactMap { $0 }
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak authVM] confirmed in
+                guard let self, confirmed.profileId == authVM?.currentUser?.id else { return }
+                self.viewerRoleConfirmed(confirmed.role)
+            }
     }
     
     // MARK: - Private Helpers
@@ -273,6 +329,11 @@ class MemberViewModel: ObservableObject {
                 if let userId = currentUser?.id, let me = rows.first(where: { $0.id == userId }), me != currentUser {
                     authVM?.currentUser = me
                 }
+                // صفّ المشاهد من الخادم يحمل دوره الحالي — تغيّر = النسخة المحفوظة بالدور السابق تُحذف وتُجلب القائمة
+                if let userId = currentUser?.id, let me = rows.first(where: { $0.id == userId }),
+                   viewerRoleConfirmed(me.role.rawValue) == .dropSavedCopy {
+                    return   // النسخة سقطت من الذاكرة — لا دمج فوقها، والجلب الكامل جارٍ
+                }
             } catch {
                 if ErrorHelper.isCancellation(error) { return }
                 Log.fetchError("[Members] خطأ جلب الأعضاء المتغيّرين (\(ids.count))", error)
@@ -298,12 +359,20 @@ class MemberViewModel: ObservableObject {
     }
 
     func fetchAllMembers(force: Bool = false) async {
-        // تحميل من الكاش أولاً إذا لا توجد بيانات (في background لتجنب تجميد الواجهة)
+        // تحميل من الكاش أولاً إذا لا توجد بيانات (في background لتجنب تجميد الواجهة) — بدور المشاهد الذي حُفظت به:
+        // نسخة بلا دور أو بدور غير الدور الذي أكّده الخادم تُحذف ولا تُعرض (`MembersCopyGuard`)
         if allMembers.isEmpty,
-           let cached = await CacheManager.shared.loadAsync([FamilyMember].self, for: .members, in: cacheSession) {
-            self.allMembers = cached
-            self.membersVersion += 1
-            Log.info("[Members] تم تحميل \(cached.count) عضو من الكاش")
+           let saved = await CacheManager.shared.loadTaggedAsync([FamilyMember].self, for: .members, in: cacheSession),
+           allMembers.isEmpty {
+            switch copyGuard.savedCopyLoaded(role: saved.info?.viewerRole) {
+            case .show:
+                self.allMembers = saved.value
+                self.membersVersion += 1
+                Log.info("[Members] تم تحميل \(saved.value.count) عضو من الكاش")
+            case .discard:
+                Log.info("[Members] نسخة محفوظة بلا دور أو بدور آخر — حُذفت ولم تُعرض")
+                CacheManager.shared.remove(.members, in: cacheSession)
+            }
         }
 
         // تجنب إعادة التحميل خلال 15 ثانية إلا إذا force
@@ -312,6 +381,7 @@ class MemberViewModel: ObservableObject {
         // لا نحمل من السيرفر إذا مو متصلين بالنت
         guard NetworkMonitor.shared.isConnected else {
             if allMembers.isEmpty { membersLoadFailed = true }
+            scheduleMembersRetry()
             return
         }
 
@@ -335,6 +405,11 @@ class MemberViewModel: ObservableObject {
             self.membersLoadFailed = false
             self.throttler.didFetch(key: "members")
             self.membersVersion += 1
+            // دور المشاهد في الرد نفسه (صفّه) = الدور الذي أخفى به الخادم ما أخفى — تُحفظ النسخة به
+            let viewerId = currentUser?.id
+            copyGuard.serverListArrived(viewerRole: members.first(where: { $0.id == viewerId })?.role.rawValue)
+            membersRetryTask?.cancel()
+            membersRetryTask = nil
 
             // حفظ في الكاش (debounced — يلغي أي حفظ قيد الانتظار)
             scheduleMembersCacheSave()
@@ -355,6 +430,8 @@ class MemberViewModel: ObservableObject {
             if allMembers.isEmpty { membersLoadFailed = true }
             Log.error("خطأ برمجياً في الشجرة: \(error)")
             CrashReporter.log(error, context: "fetchAllMembers")
+            // النسخة المحفوظة ظاهرة: تبقى، ويُعاد الجلب بمهلة متزايدة
+            scheduleMembersRetry()
         }
     }
 
@@ -551,7 +628,7 @@ class MemberViewModel: ObservableObject {
             lastSelfRelativeAwaitingApproval = id == nil
             await fetchWomenFamily(for: uid); return true
         } catch {
-            self.errorMessage = L10n.t("تعذّر إضافة الزوجة.", "Failed to add wife.")
+            self.errorMessage = ErrorHelper.requestMessage(error) ?? L10n.t("تعذّر إضافة الزوجة.", "Failed to add wife.")
             Log.error("[Women] addSelfWife: \(error.localizedDescription)"); return false
         }
     }
@@ -754,8 +831,10 @@ class MemberViewModel: ObservableObject {
                 errorMessage = L10n.t("هذه الميزة تحتاج تحديث السيرفر", "This feature needs a server update")
                 return .serverMissing
             }
-            errorMessage = Self.removeSelfChildMessage(hint: pg?.hint, serverMessage: pg?.message,
-                                                       canDeleteMembers: authVM?.canDeleteMembers == true)
+            // بلا اتصال · حدّ الطلبات (طلب الحذف لغير الإدارة) بنصّ السيرفر، وإلا رسالة الـ hint
+            errorMessage = ErrorHelper.requestMessage(error)
+                ?? Self.removeSelfChildMessage(hint: pg?.hint, serverMessage: pg?.message,
+                                               canDeleteMembers: authVM?.canDeleteMembers == true)
             return .failed
         }
     }
@@ -832,7 +911,7 @@ class MemberViewModel: ObservableObject {
             lastSelfRelativeAwaitingApproval = id == nil
             await fetchWomenFamily(for: uid); return true
         } catch {
-            self.errorMessage = L10n.t("تعذّر إضافة الأم.", "Failed to add mother.")
+            self.errorMessage = ErrorHelper.requestMessage(error) ?? L10n.t("تعذّر إضافة الأم.", "Failed to add mother.")
             Log.error("[Women] addSelfMother: \(error.localizedDescription)"); return false
         }
     }
@@ -1177,7 +1256,8 @@ class MemberViewModel: ObservableObject {
                 Log.info("[Family] حدّ اليوم — الابن يُرسل طلباً")
             } catch {
                 Log.error("[Family] ابن مباشر: \(error)")
-                self.errorMessage = Self.selfChildAddMessage(hint: (error as? PostgrestError)?.hint)
+                self.errorMessage = ErrorHelper.requestMessage(error)
+                    ?? Self.selfChildAddMessage(hint: (error as? PostgrestError)?.hint)
                 self.isLoading = false
                 return nil
             }
@@ -1287,10 +1367,12 @@ class MemberViewModel: ObservableObject {
                     requestSent = !rows.isEmpty
                 }
                 if !requestSent && !addedByStaff {
-                    // الابن محفوظ «معلّقاً» (يظهر للإدارة في «تفعيل الحسابات») — نقول الحقيقة للعضو
+                    // الابن محفوظ «معلّقاً» (يظهر للإدارة في «تفعيل الحسابات») — نقول الحقيقة للعضو، وسبب الرفض المعروف
+                    // (حدّ الطلبات بنصّ السيرفر، بلا اتصال) إن وُجد
+                    let reason = AdminRequestSource.failureText.map { " " + $0 } ?? ""
                     self.errorMessage = L10n.t(
-                        "حُفظ الابن، لكن تعذّر إرسال طلبه للإدارة. تواصل مع الإدارة لاعتماده.",
-                        "Your son was saved, but the request couldn't reach the administration. Please contact them to approve it."
+                        "حُفظ الابن، لكن تعذّر إرسال طلبه للإدارة.\(reason) تواصل مع الإدارة لاعتماده.",
+                        "Your son was saved, but the request couldn't reach the administration.\(reason) Please contact them to approve it."
                     )
                 }
                 if requestSent {

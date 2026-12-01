@@ -2359,8 +2359,8 @@ extension ProfileView {
             treeDaughterDoneMessage = sent
                 ? L10n.t("وصل الطلب إلى الإدارة لإضافة الأب أو تصحيح بياناته، ثم يُستكمل الربط.",
                          "Sent to the admins — they'll add or fix the father, then complete the link.")
-                : L10n.t("لم يُرسل الطلب. تحقّق من الاتصال وحاول مرة أخرى.",
-                         "The request wasn't sent. Check your connection and try again.")
+                : adminRequestVM.lastTreeEditError ?? L10n.t("لم يُرسل الطلب. تحقّق من الاتصال وحاول مرة أخرى.",
+                                                             "The request wasn't sent. Check your connection and try again.")
         }
     }
 }

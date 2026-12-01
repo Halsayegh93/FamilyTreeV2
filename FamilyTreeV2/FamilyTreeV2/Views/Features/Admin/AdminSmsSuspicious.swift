@@ -83,18 +83,18 @@ final class SmsSuspiciousActions: ObservableObject {
         banning.insert(target.e164)
         Task {
             defer { banning.remove(target.e164) }
-            let ok: Bool
+            let outcome: AuthViewModel.BanOutcome
             // تجربة الأدوار: لا كتابة، نجاح مصطنع
             if DebugAdminProbe.dryRun("banned_phones insert \(Log.masked(target.e164))") {
-                ok = true
+                outcome = .banned
             } else {
-                ok = await authVM.banPhone(target.e164, reason: SmsSuspiciousLogic.banReason)
+                outcome = await authVM.banPhoneOutcome(target.e164, reason: SmsSuspiciousLogic.banReason)
             }
-            guard ok else {
+            guard outcome == .banned else {
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
+                // الرقم المحمي (المالك أو أحد الفريق): «لا يمكن منع رقم المالك أو أحد فريق الإدارة»
                 notice = SmsNotice(title: L10n.t("لم يُمنع الرقم", "The number wasn't blocked"),
-                                   message: L10n.t("تعذّر منع الرقم. قد يكون ممنوعاً بالفعل.",
-                                                   "Couldn't block the number. It may already be blocked."))
+                                   message: outcome.failureMessage)
                 return
             }
             await AdminNoticeWrites.markRead(target.noticeIds, notificationVM)
@@ -236,7 +236,7 @@ struct SmsSuspiciousCard: View {
                                                           phoneE164: item.phoneE164, shown: item.phone)
         let owner = resolvedOwner
         let acts = SmsSuspiciousLogic.actions(phoneE164: item.phoneE164, canCall: telURL != nil, canBan: canBan,
-                                              isBanned: isBanned, ownersNumber: ownersNumber, relatedUnread: related.count)
+                                              isBanned: isBanned, ownersNumber: protectedNumber, relatedUnread: related.count)
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
             head
             meaning
@@ -268,6 +268,13 @@ struct SmsSuspiciousCard: View {
 
     private var ownersNumber: Bool {
         SmsSuspiciousLogic.isOwnersNumber(matches: lookupRows.map(match))
+    }
+
+    /// لا «امنع الرقم» عليه: رقم المالك، ولغير المالك رقم أحد الفريق أيضاً (السيرفر يرفضه — `banned_phones_staff_guard`)
+    private var protectedNumber: Bool {
+        ownersNumber || lookupRows.map(match).contains {
+            !AdminPermissionsLogic.canBanMember(viewerIsOwner: authVM.isOwner, memberRole: $0.role)
+        }
     }
 
     /// صاحب الرقم — nil قبل وصول البحث (الرقم الكامل) أو حين تعذّر

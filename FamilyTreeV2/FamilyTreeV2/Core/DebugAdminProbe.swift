@@ -9,7 +9,7 @@ import os
 //   -tmpStackCheck                 + سطر لكل «فحص» `DebugAdminProbe.stackCheck(…) { … }` (كلفة بناء جسم واحد ≤ 64 ك.ب)
 //   -tmpAdminRole owner|admin|monitor|supervisor   الدور المعروض (يُطبَّق في `AuthViewModel.currentUser`)
 //   -tmpRoleMatrix '<json>'        جدول «مين يشوف وش» بدل قيمة السيرفر (نفس شكل `admin_role_matrix`)
-//   -tmpFailStores sms,devices@20,…  فشل مصطنع لجلب المخزن؛ `@ثوانٍ` = يفشل بعد أول تحميل ناجح ومضيّ الثواني من الإقلاع
+//   -tmpFailStores sms,devices@20,roles,…  فشل مصطنع لجلب المخزن؛ `@ثوانٍ` = يفشل بعد أول تحميل ناجح ومضيّ الثواني من الإقلاع
 // قيمة غير معروفة = سطر «DEBUG-PROBE ERROR …». سطر إقلاع واحد بما هو مفعّل، وشارة DEBUG صغيرة أسفل الشاشة.
 // مع -tmpAdminRole أو -tmpRoleMatrix كل كتابة تمرّ بـ`DebugAdminProbe.dryRun(…)` تُسجَّل «DRY-RUN» ويُصطنع نجاحها:
 // السيرفر ما زال يجيب بالحساب الحقيقي (المالك)، فالتجربة تفحص ما يراه الدور لا ما يكتبه.
@@ -25,9 +25,9 @@ nonisolated enum DebugStackLimit {
 
 nonisolated enum DebugAdminProbe {
     /// المخازن التي يُصطنع فشلها بـ`-tmpFailStores` — المالك: sms·devices·usage = T0، accounts = U11، notices = U18،
-    /// inbox = U8، census = U7
+    /// inbox = U8، census = U7، roles = جدول «صلاحيات الأدوار» (هيكل ٣ ثوانٍ ثم «تعذّر التحميل ↻»)
     enum Store: String, CaseIterable {
-        case sms, devices, accounts, usage, notices, inbox, census
+        case sms, devices, accounts, usage, notices, inbox, census, roles
     }
 }
 

@@ -15,7 +15,10 @@ import SwiftUI
 //     بحث بالفروع («▍فرع جاسم (214)»)، وإلا أبجدياً (والبحث بالأقرب) — صفّ العضو يفتح ورقة العضو
 //     (`AdminMemberSheet(ids:start:)`، U13) بالسابق والتالي في قسمه. النساء وخارج العائلة بصفّ «نساء العائلة»
 //     (`AdminWomenRow`) ويفتحان ما يفتحانه هناك: مربّع المرأة (`WomanDetailSheet`) أو ورقة ابن البنت. «عرض المزيد» كل ٤٠
-//     لكل قسم.
+//     لكل قسم. مع أكثر من فئة يبقى القسم الفارغ بعنوانه («النساء · 0») ما دام في غيره أحد — الرجال والنساء دائماً معاً.
+//  ٤) «يحتاج مراجعة» في «تصفية» لكل فئة (طلب المالك ٢٠٢٦-١١-٣٠، القواعد في `AdminPeopleLogic`)، ومنه «مخفيون»: صفوف
+//     `hidden_members_report()` (`AdminHiddenMembersStore`) بقسمي «الرجال» و«النساء»، تحت كل اسم «أخفاه فلان · التاريخ»
+//     و«بطلب من فلان» — صفّ شجرة العائلة يفتح ورقة العضو (بيت «إظهار في الشجرة»)، وصفّ شجرة النساء مربّع المرأة.
 // المعاملات القديمة `chip:`/`sub:`/`womenOutside:` تبقى (روابط «اليوم» والإشعارات و`AdminUsageDevicesKit`): كل قيمة فلتر
 // أو قائمتها تُدفع فوق الجذر (`AdminMembersLogic.opening`)؛ والهبوط `AdminMembersLanding` (ومنه «مَن») من
 // `AdminAreaRouter.take` حين تُفتح بلا معاملات. الصلاحيات كما كانت: التسجيل `canRegisterMembers` (× «يعدّل» في الجدول)،
@@ -88,6 +91,8 @@ struct AdminMembersPage: View {
     @ObservedObject private var verified = AdminLivingVerifiedStore.shared
     /// «ليسا مكرّرين» المحلية لهذا المستخدم (عدد «المكرر والأخطاء»)
     @ObservedObject private var dupDismissed = AdminDuplicateDismissStore.shared
+    /// «مخفيون» في «تصفية» (`hidden_members_report()`) — صفوفه وعدده
+    @ObservedObject private var hiddenStore = AdminHiddenMembersStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
     @Environment(\.adminBackTitle) private var outerBack
@@ -117,8 +122,15 @@ struct AdminMembersPage: View {
     /// والأخطاء» فوق الصفحة يطلق `reload` — Sentry FAMILYTREE-B)
     @State private var builtKey: IndexKey?
     @State private var tree = AdminFamilyTree.empty
-    /// صفوف الفلتر: الرجال بمواضع الفهرس، ثم النساء وخارج العائلة بعدها (`people` بإزاحة `index.entries.count`)
+    /// صفوف الفلتر: الرجال بمواضع الفهرس، ثم النساء وخارج العائلة بعدها (`people` بإزاحة `index.entries.count`)، ثم صفوف
+    /// «مخفيون» (`hiddenRows` بإزاحة `hiddenOffset`)
     @State private var persons: [AdminPeopleLogic.Person] = []
+    /// «مخفيون»: الرجال ثم النساء (`AdminHiddenMembersLogic.split` — الشخص الواحد في الشجرتين صفّ واحد) وكلمات بحثهم
+    @State private var hiddenRows: [AdminHiddenMember] = []
+    @State private var hiddenWords: [[String]] = []
+    @State private var hiddenOffset = 0
+    /// صفوف «مخفيون» مبنية من قائمة وصلت — قبلها أعدادها «—»
+    @State private var hiddenReady = false
     @State private var version = 0
     @State private var memo = AdminMembersScopeMemo()
     /// أعداد قوائم «يحتاج مراجعتك» (المفتاح الغائب = لم يصل) — نفس صفحتها (U12)
@@ -201,7 +213,11 @@ struct AdminMembersPage: View {
                                         canEdit: authVM.canEditMembers && authVM.adminCanEdit(.family),
                                         canDelete: authVM.canDeleteMembers && authVM.adminCanEdit(.family),
                                         canAnnounceDeath: authVM.isAdmin, canModerate: authVM.canModerate,
-                                        onChanged: { await loadWomen(force: true) }))
+                                        onChanged: {
+                                            await loadWomen(force: true)
+                                            // «إظهار» من مربّع المرأة — قائمة «مخفيون» تُجلب من جديد
+                                            await hiddenStore.refresh(force: true)
+                                        }))
         .fullScreenCover(item: $photoURL) { p in
             ProjectPhotoViewer(urls: [p.url], startIndex: 0, section: .admin)
         }
@@ -209,11 +225,29 @@ struct AdminMembersPage: View {
             AdminLazyPage { [push] in Self.destination(push) }
         }
         .task { await start() }
-        .onChange(of: memberVM.membersVersion) { _ in rebuild() }
+        .onChange(of: memberVM.membersVersion) { _ in
+            rebuild()
+            // الإظهار والإخفاء من ورقة العضو يغيّران الأعضاء — قائمة «مخفيون» تُجلب من جديد
+            if P.hiddenMode(filters) { Task { await hiddenStore.refresh(force: true) } }
+        }
+        // ورقة العضو أُغلقت في «مخفيون» (إظهار عقدة شجرة النساء منها لا يغيّر الأعضاء) — القائمة تُجلب من جديد
+        .onChange(of: sheet == nil) { closed in
+            if closed && P.hiddenMode(filters) { Task { await hiddenStore.refresh(force: true) } }
+        }
         .onChange(of: accounts.accounts) { _ in rebuild() }
         .onChange(of: accounts.loaded) { _ in rebuild() }
-        .onChange(of: accounts.outsideSeen) { _ in refreshReviews() }
+        .onChange(of: accounts.outsideSeen) { _ in
+            refreshReviews()
+            // ابن البنت: «غائبون»/«يستخدم التطبيق» من آخر دخوله
+            buildPersons()
+            version += 1
+        }
         .onChange(of: sons.ids) { _ in rebuild() }
+        // «مخفيون» وصلت أو تغيّرت (بعد «إظهار في الشجرة» من ورقة العضو) — صفوفها في الفلتر
+        .onChange(of: hiddenStore.rows) { _ in
+            buildPersons()
+            version += 1
+        }
         .onChange(of: verified.ids) { _ in refreshReviews() }
         .onChange(of: dupDismissed.signatures) { _ in refreshIssues() }
         .onChange(of: query) { _ in limits = [:] }
@@ -248,6 +282,7 @@ struct AdminMembersPage: View {
         dupDismissed.activate(user: authVM.currentUser?.id, shared: authVM.isAdmin)
         if memberVM.allMembers.isEmpty { await memberVM.fetchAllMembers() }
         rebuild()
+        Task { await hiddenStore.refresh() }
         await sons.refresh()
         await accounts.refresh()
         if seesOthers { await loadWomen(force: false) }
@@ -256,6 +291,7 @@ struct AdminMembersPage: View {
     private func reload(force: Bool) async {
         await memberVM.fetchAllMembers(force: force)
         rebuild()
+        Task { await hiddenStore.refresh(force: force) }
         await sons.refresh()
         await accounts.refresh(force: force)
         if seesOthers { await loadWomen(force: force) }
@@ -327,19 +363,120 @@ struct AdminMembersPage: View {
         peopleBuilt = true
     }
 
-    /// ما يحتاجه الفلتر من كل صفّ: الرجال (حساب الدخول، المرساة نفسه)، ثم النساء وخارج العائلة (الربط بحساب، مرساة الفرع)
+    /// ما يحتاجه الفلتر من كل صفّ: الرجال (حساب الدخول، المرساة نفسه)، ثم النساء وخارج العائلة (الربط بحساب، مرساة الفرع)،
+    /// ثم صفوف «مخفيون» بجنسها — ومع كل صفّ قوائمه في «يحتاج مراجعة» و«القائمة» بالفكرة نفسها لكل فئة (`AdminPeopleLogic`)
     private func buildPersons() {
-        var list = index.entries.map { e in
+        // الرجال: القوائم نفسها التي كانت صفحاتها (`AdminMemberReview.rows`) و«القائمة» القديمة من الفهرس
+        var menReviews: [Int: Set<AdminMembersLanding.Review>] = [:]
+        for r in AdminMembersLogic.filterReviews {
+            guard let review = AdminMemberReview(rawValue: r.rawValue) else { continue }
+            for i in review.rows(in: index, verified: verified.ids) { menReviews[i, default: []].insert(r) }
+        }
+        var menLists: [Int: Set<String>] = [:]
+        for (key, rows) in index.lists where key.sub != .all {
+            for i in rows { menLists[i, default: []].insert(key.sub.rawValue) }
+        }
+        // «رجال» بقاعدة رأس الشجرة (`AdminMenCount`) — الموقوف والمخفي خارجها (الموقوف من «حساب موقوف»)
+        let daughterSons = sons.ids
+        var list = index.entries.enumerated().map { i, e in
             P.Person(population: .men, deceased: e.member.isDeceased == true, hasAccount: AdminMembersIndex.hasLogin(e),
-                     anchor: e.id)
+                     anchor: e.id, reviews: menReviews[i] ?? [], lists: menLists[i] ?? [],
+                     inTree: AdminMenCount.counts(e.member, daughterSons: daughterSons))
         }
         if peopleBuilt {
             list += people.map { e in
-                P.Person(population: e.fact.outside ? .outside : .women, deceased: e.fact.deceased,
-                         hasAccount: e.fact.registered, anchor: e.anchor)
+                let tags = peopleTags(e)
+                return P.Person(population: e.fact.outside ? .outside : .women, deceased: e.fact.deceased,
+                                hasAccount: e.fact.registered, anchor: e.anchor, reviews: tags.reviews, lists: tags.lists)
             }
         }
+        hiddenOffset = list.count
+        list += hiddenPersons()
         persons = list
+    }
+
+    /// استخدام الحساب المربوط (المرأة وزوج البنت): فئة «الاستخدام» لحسابها، أو «لم يدخل أبداً» لحساب برقم خارج القوائم
+    private func accountUse(linked uid: UUID?) -> P.AccountUse {
+        guard accounts.loaded, let uid else { return .none }
+        if let info = accounts.info(uid) {
+            switch info.usage {
+            case .active:        return .active
+            case .idle:          return .idle
+            case .loginNoDevice: return .noDevice
+            default:             return .none
+            }
+        }
+        guard let p = memberVM.member(byId: uid), p.isDeceased != true, p.role != .pending, p.status != .frozen,
+              !AdminMemberFacts.isBlank(p.phoneNumber) else { return .none }
+        return .neverOpened
+    }
+
+    /// قوائم صفّ من شجرة النساء أو ابن بنت — «بيانات ناقصة»: المرأة وزوج البنت بلا تاريخ ميلاد (الجنس مكتوب دائماً هناك،
+    /// ولا صور للإناث ولا لزوج البنت)، وابن البنت بقاعدة الرجل المسجّل (`AdminMemberFacts.gaps`)؛ استخدام الحساب: المربوط،
+    /// وابن البنت من آخر دخوله (`outsideSeen` — قوائم الاستخدام تستثنيه)
+    private func peopleTags(_ e: AdminWomenEntry) -> (reviews: Set<AdminMembersLanding.Review>, lists: Set<String>) {
+        let m = e.member
+        let dead = e.fact.deceased
+        let weekAgo = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
+        let added = (ApprovalWorkflow.date(m.createdAt) ?? .distantPast) >= weekAgo
+        let missing: Bool
+        let use: P.AccountUse
+        let frozen: Bool
+        switch e.kind {
+        case .woman, .outsideHusband:
+            let uid = WomenStore.linkedUserByWoman[m.id]
+            missing = AdminMemberFacts.isBlank(m.birthDate)
+            use = accountUse(linked: uid)
+            frozen = uid.flatMap { memberVM.member(byId: $0) }?.status == .frozen
+        case .son:
+            missing = !AdminMemberFacts.gaps(m, registered: true).filter { $0 != .deathIncomplete }.isEmpty
+            if accounts.loaded, let seen = accounts.outsideSeen[m.id] {
+                use = AdminMembersLogic.daysSince(seen) >= 21 ? .idle : .active
+            } else {
+                use = .none
+            }
+            frozen = m.status == .frozen
+        }
+        return (P.reviews(deceased: dead, missingData: missing, account: use),
+                P.lists(deceased: dead, addedThisWeek: added, account: use, frozen: frozen,
+                        deathComplete: !AdminMemberFacts.deathIncomplete(m)))
+    }
+
+    /// صفوف «مخفيون»: «الرجال» كل ذكر مخفي و«النساء» كل أنثى مخفية (`AdminHiddenMembersLogic.split`)، بحسابه وفرعه —
+    /// شجرة العائلة: الفرع بنفسه؛ شجرة النساء: مرساة صفّها في «نساء العائلة»، أو أبوها، أو أبو أمّه للذكر
+    private func hiddenPersons() -> [P.Person] {
+        let parts = AdminHiddenMembersLogic.split(hiddenStore.rows ?? [])
+        let rows = parts.men + parts.women
+        hiddenRows = rows
+        hiddenWords = rows.map { NameSearch.words(ArabicTextNormalizer.normalizeForSearch($0.fullName)) }
+        hiddenReady = hiddenStore.rows != nil
+        guard !rows.isEmpty else { return [] }
+        var entryById: [UUID: Int] = [:]
+        for (i, e) in index.entries.enumerated() { entryById[e.id] = i }
+        let nodes = Dictionary(womenRows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var anchors: [UUID: UUID?] = [:]
+        if peopleBuilt { for e in people { anchors[e.id] = e.anchor } }
+        let linked = WomenStore.linkedUserByWoman
+        return rows.map { m in
+            let hasAccount: Bool
+            let anchor: UUID?
+            if m.isMenTree, let i = entryById[m.id] {
+                hasAccount = AdminMembersIndex.hasLogin(index.entries[i])
+            } else {
+                hasAccount = linked[m.id] != nil || sons.ids.contains(m.id) || accounts.info(m.id) != nil
+            }
+            if m.isMenTree {
+                anchor = m.id
+            } else if let known = anchors[m.id] {
+                anchor = known
+            } else if let node = nodes[m.id] {
+                anchor = node.isFemale ? node.fatherId : (node.motherId.flatMap { nodes[$0]?.fatherId } ?? node.fatherId)
+            } else {
+                anchor = nil
+            }
+            return P.Person(population: m.isFemale ? .women : .men, deceased: m.isDeceased, hasAccount: hasAccount,
+                            anchor: anchor, reviews: [.hidden])
+        }
     }
 
     /// أعداد قوائم «يحتاج مراجعتك» — المصدر الواحد مع صفحتها (`AdminReviewHubCounts`)
@@ -417,7 +554,10 @@ struct AdminMembersPage: View {
         parts += AdminMembersLogic.filterReviews.filter(s.reviews.contains).map { P.title($0) }
         if let b = s.branch { parts.append(branchTitle(b)) }
         if !q.isEmpty { parts.append("«\(q)»") }
-        return AdminReportScope(ids: Set(men.rows.map { index.entries[$0].id }), title: parts.joined(separator: " · "))
+        // «مخفيون»: صفوفه من التقرير (معرّفات ملفات شجرة العائلة)، وإلا صفوف الفهرس
+        let ids = P.hiddenMode(s) ? men.rows.compactMap { hiddenMember($0)?.id }
+                                  : men.rows.compactMap { index.entries.indices.contains($0) ? index.entries[$0].id : nil }
+        return AdminReportScope(ids: Set(ids), title: parts.joined(separator: " · "))
     }
 
     // MARK: الطيّ عند التمرير
@@ -456,8 +596,9 @@ struct AdminMembersPage: View {
 
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// الفئات التي وصلت بياناتها — غيرها «—» لا صفر
-    private var ready: Set<Population> {
+    /// الفئات التي وصلت بياناتها — غيرها «—» لا صفر. «مخفيون»: كلها حين تصل قائمته (وتُبنى صفوفها)
+    private func ready(_ s: AdminMembersFilters) -> Set<Population> {
+        if P.hiddenMode(s) { return hiddenReady ? Set(Population.allCases) : [] }
         var out: Set<Population> = []
         if index.built { out.insert(.men) }
         if peopleBuilt { out.formUnion([.women, .outside]) }
@@ -475,37 +616,46 @@ struct AdminMembersPage: View {
         let set = filterSet(current: s)
         return AdminMembersListModel(sections: sections, set: set, snapshot: set.snapshot(s),
                                      order: P.order(s, seesOthers: sees, searching: searching), searching: searching,
-                                     showsHeaders: P.showsSections(s.people, seesOthers: sees))
+                                     showsHeaders: P.showsSections(s, seesOthers: sees))
     }
 
-    /// النطاق بعد «القائمة» (للرجال) والبحث والفرع لكل فئة، وعدّها ٢×٢ — من الذاكرة إن حُسب لهذه القيم
+    /// النطاق بعد البحث والفرع و«يحتاج مراجعة» و«القائمة» لكل فئة، وعدّها ٢×٢ — من الذاكرة إن حُسب لهذه القيم. «مخفيون»
+    /// صفوفه وحدها، وغيره الأعضاء (الرجال ثم النساء وخارج العائلة)؛ التصفية نفسها في `AdminPeopleLogic.scope`
     private func scope(branch: UUID?, sub: String?, reviews: Set<AdminMembersLanding.Review> = []) -> AdminPeopleLogic.Scope {
         let q = trimmedQuery
         let key = AdminMembersScopeMemo.Key(version: version, branch: branch, sub: sub, reviews: reviews, query: q)
         return memo.value(key) {
-            var men = index.rows(.all, .all)
-            if let list = sub.flatMap(AdminMemberSub.init(rawValue:)) {
-                let members = Set(index.rows(list.homeChip, list))
-                men = men.filter { members.contains($0) }
-            }
-            // «يحتاج مراجعة»: من في أيّ القوائم المختارة (القائمة نفسها التي كانت صفحتها — `AdminMemberReview.rows`)
-            if !reviews.isEmpty {
-                var members = Set<Int>()
-                for r in reviews {
-                    if let review = AdminMemberReview(rawValue: r.rawValue) {
-                        members.formUnion(review.rows(in: index, verified: verified.ids))
-                    }
+            var candidates: [Int]
+            if P.hiddenMode(reviews) {
+                candidates = searchedHidden(q).map { $0 + hiddenOffset }
+            } else {
+                candidates = searched(index.rows(.all, .all), q)
+                if peopleBuilt {
+                    let offset = index.entries.count
+                    candidates += searchedPeople(q).map { $0 + offset }
                 }
-                men = men.filter { members.contains($0) }
             }
-            var candidates = searched(men, q)
-            // القوائم الثلاث للرجال وحدهم — النساء وخارج العائلة خارج النتيجة حين يُختار منها شيء
-            if peopleBuilt && reviews.isEmpty {
-                let offset = index.entries.count
-                candidates += searchedPeople(q).map { $0 + offset }
-            }
-            return P.scope(persons, candidates: candidates, branch: branch.map { tree.subtree(of: $0) })
+            return P.scope(persons, candidates: candidates, branch: branch.map { tree.subtree(of: $0) }, reviews: reviews,
+                           sub: sub)
         }
+    }
+
+    /// «مخفيون» بالبحث نفسه (الاسم؛ الرقم لصفّ شجرة العائلة من الفهرس) — مواضع `hiddenRows` بترتيب السيرفر
+    private func searchedHidden(_ q: String) -> [Int] {
+        guard !q.isEmpty else { return Array(hiddenRows.indices) }
+        if NameSearch.isPhoneQuery(q) {
+            let digits = NameSearch.digits(q)
+            guard digits.count >= 3 else { return [] }
+            let phones = Dictionary(index.entries.map { ($0.id, $0.digits) }, uniquingKeysWith: { a, _ in a })
+            return hiddenRows.indices.filter { (phones[hiddenRows[$0].id] ?? "").contains(digits) }
+        }
+        let words = NameSearch.words(q)
+        var hits: [(score: Int, row: Int)] = []
+        for (i, w) in hiddenWords.enumerated() {
+            if let score = NameSearch.score(queryWords: words, candidateWords: w) { hits.append((score, i)) }
+        }
+        hits.sort { $0.score != $1.score ? $0.score < $1.score : $0.row < $1.row }
+        return hits.map(\.row)
     }
 
     /// البحث الدقيق الواحد (`NameSearch`): كل كلمة بداية كلمة بالترتيب، والرقم أرقاماً فقط — النتائج بالأقرب
@@ -542,7 +692,7 @@ struct AdminMembersPage: View {
     /// العدد لحالة تصفية (يشمل البحث — نفس ما يُرى) — nil قبل وصول ما يلزمه
     private func resultCount(_ s: AdminMembersFilters) -> Int? {
         guard index.built else { return nil }
-        return P.count(scope(branch: s.branch, sub: s.sub, reviews: s.reviews), s, seesOthers: seesOthers, ready: ready,
+        return P.count(scope(branch: s.branch, sub: s.sub, reviews: s.reviews), s, seesOthers: seesOthers, ready: ready(s),
                        accountsReady: index.accountsReady)
     }
 
@@ -558,7 +708,9 @@ struct AdminMembersPage: View {
     /// خيار = النتيجة لو اختير وحده في مجموعته مع بقية الاختيارات (`AdminPeopleLogic.filterSet`)
     private func filterSet(current: AdminMembersFilters) -> AdminFilterSet<AdminMembersFilters> {
         let members = memberVM.allMembers
-        return P.filterSet(current: current, seesOthers: seesOthers, result: { resultCount($0) },
+        // «مخفيون» لمن تقبله دالته (المالك والمدير والمراقب — «العائلة» لا تُفتح لغيرهم)
+        return P.filterSet(current: current, seesOthers: seesOthers, showsHidden: hiddenStore.health != .denied,
+                           result: { resultCount($0) },
                            branchTitle: { branchTitle($0) },
                            subTitle: { AdminMemberSub(rawValue: $0)?.title ?? $0 },
                            branchPicker: { current, pick in
@@ -648,20 +800,31 @@ struct AdminMembersPage: View {
 
     // MARK: القائمة
 
-    /// قسم ينتظر بياناته: الرجال بفلتر «الحساب» قبل قوائم الحسابات، والنساء وخارج العائلة قبل شجرة النساء
+    /// قسم ينتظر بياناته: «مخفيون» قبل قائمته؛ فئة تنتظر قوائم الحسابات (`AdminPeopleLogic.waitsForAccounts`)؛ النساء
+    /// وخارج العائلة قبل شجرة النساء
     private func waiting(_ p: Population) -> Bool {
-        p == .men ? !filters.accounts.isEmpty && !index.accountsReady : !peopleBuilt
+        if P.hiddenMode(filters) { return !hiddenReady }
+        if P.waitsForAccounts(filters, p) && !index.accountsReady { return true }
+        return p != .men && !peopleBuilt
     }
 
     private func limit(_ p: Population) -> Int { limits[p] ?? Self.pageSize }
 
     @ViewBuilder
     private func listSection(_ model: AdminMembersListModel) -> some View {
-        let shown = model.sections.filter { !$0.rows.isEmpty || waiting($0.population) }
-        if shown.isEmpty {
+        let filled = model.sections.filter { !$0.rows.isEmpty || waiting($0.population) }
+        // أكثر من فئة: كل الأقسام بعناوينها ما دام في أحدها أحد — «النساء · 0» يُقال لا يُخفى (الرجال والنساء معاً)
+        let shown = filled.isEmpty ? [] : (model.showsHeaders ? model.sections : filled)
+        if P.hiddenMode(filters) && !hiddenReady {
+            hiddenStateCard
+        } else if shown.isEmpty {
             if model.searching {
                 AdminPageStateCard(.empty(L10n.t("لا أحد بهذا الاسم أو الرقم", "Nobody with this name or number"),
                                           actionTitle: L10n.t("مسح البحث", "Clear search"), action: { query = "" }))
+            } else if P.hiddenMode(filters) && filters.branch == nil && filters.lives.isEmpty && filters.accounts.isEmpty {
+                AdminPageStateCard(.empty(L10n.t("لا أحد مخفي من الشجرة", "Nobody is hidden from the tree"),
+                                          message: L10n.t("كل أفراد العائلة ظاهرون", "Every family member is shown"),
+                                          tint: DS.Color.success))
             } else if !model.snapshot.items.isEmpty {
                 AdminFilterEmptyCard(title: AdminMembersText.noResults, editFilters: { showFilters = true })
             } else {
@@ -676,43 +839,150 @@ struct AdminMembersPage: View {
                             .padding(.top, n == 0 ? 0 : DS.Spacing.xxl)
                             .padding(.bottom, DS.Spacing.xs)
                     }
-                    AnyView(sectionBody(section, order: model.order))
+                    if section.rows.isEmpty && !waiting(section.population) {
+                        AdminMembersEmptySection()
+                    } else {
+                        AnyView(sectionBody(section, order: model.order))
+                    }
                 }
             }
         }
     }
 
+    /// «مخفيون» قبل وصول قائمته: هيكل رمادي، والفشل بلا بيانات «تعذّر التحميل ↻» يعيد جلبها وحدها (`AdminStoreHealth`)
+    @ViewBuilder
+    private var hiddenStateCard: some View {
+        if hiddenStore.health.canRetry {
+            AdminPageStateCard(.error(L10n.t("تعذّر تحميل المخفيين", "Couldn't load the hidden list"),
+                                      message: L10n.t("تحقّق من اتصالك وحاول مرة أخرى", "Check your connection and try again"),
+                                      retry: { Task { await hiddenStore.refresh(force: true) } }))
+        } else {
+            AdminPageStateCard(.loading(L10n.t("جارٍ تحميل المخفيين…", "Loading the hidden list…"), rows: 4))
+        }
+    }
+
     @ViewBuilder
     private func sectionBody(_ section: AdminPeopleLogic.Section, order: AdminMembersLogic.Order) -> some View {
-        switch section.population {
-        case .men:
-            if waiting(.men) {
-                // «لهم حساب/بلا حساب» قبل وصول قوائم الحسابات: لا قائمة فارغة مضلِّلة
-                if accounts.health.look == .unknown {
-                    AdminPageStateCard(.error(L10n.t("تعذّر تحميل الحسابات", "Couldn't load the accounts"),
-                                              message: L10n.t("تصفية «الحساب» تحتاجها", "The «Account» filter needs them"),
-                                              retry: { Task { await accounts.refresh(force: true) } }))
-                } else {
-                    AdminPageStateCard(.loading(L10n.t("جارٍ تحميل الحسابات…", "Loading accounts…"), rows: 4))
-                }
-            } else if order == .branches {
-                AnyView(groupedList(section.rows))
-            } else if order == .newest {
-                AnyView(flatList(newestFirst(section.rows)))
+        if P.hiddenMode(filters) {
+            AnyView(hiddenList(section.rows, population: section.population, order: order))
+        } else if P.waitsForAccounts(filters, section.population) && !index.accountsReady {
+            // «لهم حساب/بلا حساب» و«لم يفتحوا»/«غائبون» قبل وصول قوائم الحسابات: لا قائمة فارغة مضلِّلة
+            if accounts.health.look == .unknown {
+                AdminPageStateCard(.error(L10n.t("تعذّر تحميل الحسابات", "Couldn't load the accounts"),
+                                          message: L10n.t("هذه التصفية تحتاجها", "This filter needs them"),
+                                          retry: { Task { await accounts.refresh(force: true) } }))
             } else {
-                AnyView(flatList(section.rows))
+                AdminPageStateCard(.loading(L10n.t("جارٍ تحميل الحسابات…", "Loading accounts…"), rows: 4))
             }
-        case .women, .outside:
-            if !peopleBuilt {
-                if womenHealth.canRetry {
-                    AdminPageStateCard(.error(L10n.t("تعذّر تحميل شجرة النساء", "Couldn't load the women's tree"),
-                                              message: L10n.t("تحقّق من اتصالك وحاول مرة أخرى", "Check your connection and try again"),
-                                              retry: { Task { await loadWomen(force: true) } }))
+        } else {
+            switch section.population {
+            case .men:
+                if order == .branches {
+                    AnyView(groupedList(section.rows))
+                } else if order == .newest {
+                    AnyView(flatList(newestFirst(section.rows)))
                 } else {
-                    AdminPageStateCard(.loading(L10n.t("جارٍ تحميل شجرة النساء…", "Loading the women's tree…"), rows: 4))
+                    AnyView(flatList(section.rows))
                 }
-            } else {
-                AnyView(peopleList(section.rows, population: section.population))
+            case .women, .outside:
+                if !peopleBuilt {
+                    if womenHealth.canRetry {
+                        AdminPageStateCard(.error(L10n.t("تعذّر تحميل شجرة النساء", "Couldn't load the women's tree"),
+                                                  message: L10n.t("تحقّق من اتصالك وحاول مرة أخرى", "Check your connection and try again"),
+                                                  retry: { Task { await loadWomen(force: true) } }))
+                    } else {
+                        AdminPageStateCard(.loading(L10n.t("جارٍ تحميل شجرة النساء…", "Loading the women's tree…"), rows: 4))
+                    }
+                } else {
+                    AnyView(peopleList(section.rows, population: section.population))
+                }
+            }
+        }
+    }
+
+    // MARK: «مخفيون»
+
+    /// صفّ «مخفيون» من موضعه في `persons`
+    private func hiddenMember(_ i: Int) -> AdminHiddenMember? {
+        let n = i - hiddenOffset
+        return hiddenRows.indices.contains(n) ? hiddenRows[n] : nil
+    }
+
+    /// صفّ شجرة العائلة بملفه يفتح ورقة العضو (بيت «إظهار في الشجرة»)
+    private func opensSheet(_ m: AdminHiddenMember) -> Bool {
+        m.isMenTree && memberVM.member(byId: m.id) != nil
+    }
+
+    /// قسم «مخفيون»: «أبجدياً» بالاسم، «الأحدث» = الأحدث إخفاءً (ترتيب السيرفر)، والبحث بالأقرب
+    private func hiddenList(_ rows: [Int], population: Population, order: AdminMembersLogic.Order) -> some View {
+        let valid = rows.filter { hiddenMember($0) != nil }
+        let ordered: [Int]
+        if order == .alphabetical {
+            let names = Dictionary(valid.map { ($0, ArabicTextNormalizer.normalizeForSearch(hiddenMember($0)?.fullName ?? "")) },
+                                   uniquingKeysWith: { a, _ in a })
+            ordered = valid.sorted { (names[$0] ?? "").localizedStandardCompare(names[$1] ?? "") == .orderedAscending }
+        } else {
+            ordered = valid
+        }
+        let sheetIds = ordered.compactMap { hiddenMember($0) }.filter(opensSheet).map(\.id)
+        let visible = Array(ordered.prefix(limit(population)))
+        return VStack(alignment: .leading, spacing: 0) {
+            AdminMembersListTopRule()
+            LazyVStack(spacing: 0) {
+                ForEach(Array(visible.enumerated()), id: \.element) { pos, i in
+                    if let m = hiddenMember(i) {
+                        AnyView(hiddenRow(m, sheetIds: sheetIds))
+                            .overlay(alignment: .top) {
+                                if pos > 0 { AdminRowDivider(inset: DS.Icon.avatar + DS.Spacing.md) }
+                            }
+                    }
+                }
+            }
+            moreButton(total: ordered.count, population: population)
+        }
+    }
+
+    @ViewBuilder
+    private func hiddenRow(_ m: AdminHiddenMember, sheetIds: [UUID]) -> some View {
+        let date = ApprovalWorkflow.date(m.hiddenAt).map { AdminAppLogic.dayMonth($0) }
+        let node = m.isMenTree ? nil : womenRows.first { $0.id == m.id }
+        let profile = memberVM.member(byId: m.id)
+        // لا صور للإناث (السيرفر يفرّغها)
+        let avatar = m.isFemale ? nil : (profile?.avatarUrl ?? node?.avatarUrl)
+        let opens = opensSheet(m)
+        // كل صفّ من شجرة النساء يفتح مربّعها — ولو لم تكن في القائمة المحمّلة (تُجلب عقدتها بمعرّفها)
+        let opensWoman = !m.isMenTree && seesOthers
+        let face = AdminHiddenMemberRow(member: m, avatarUrl: avatar,
+                                        byLine: AdminHiddenMembersLogic.byLine(m, date: date),
+                                        requestLine: AdminHiddenMembersLogic.requestLine(m),
+                                        chevron: opens || opensWoman)
+        if opens {
+            Button {
+                sheet = AdminMemberSheetContext(ids: sheetIds, start: sheetIds.firstIndex(of: m.id) ?? 0)
+            } label: { face }
+                .buttonStyle(AdminRowPressStyle(bleed: DS.Spacing.lg))
+                .accessibilityHint(L10n.t("يفتح ورقة العضو — منها «إظهار في الشجرة»", "Opens the member sheet — show in tree from there"))
+        } else if opensWoman {
+            Button { openHiddenWoman(m.id, loaded: node) } label: { face }
+                .buttonStyle(AdminRowPressStyle(bleed: DS.Spacing.lg))
+                .accessibilityHint(L10n.t("يفتح التفاصيل", "Opens the details"))
+        } else {
+            face
+        }
+    }
+
+    /// مربّع المرأة من «مخفيون»: من القائمة المحمّلة، وإلا عقدتها بمعرّفها (`WomenStore.fetchNode`)
+    private func openHiddenWoman(_ id: UUID, loaded: FamilyMember?) {
+        if let loaded {
+            selectedWoman = loaded
+            return
+        }
+        Task {
+            do {
+                if let node = try await WomenStore.fetchNode(id: id) { selectedWoman = node }
+            } catch {
+                if Log.isCancellation(error) { return }
+                Log.fetchError("[AdminMembersPage] hidden woman node \(id)", error)
             }
         }
     }
@@ -785,12 +1055,17 @@ struct AdminMembersPage: View {
             if case .son(let m) = people[i - offset].kind { return m.id } else { return nil }
         }
         let visible = Array(valid.prefix(limit(population)))
+        // نتائج «يحتاج مراجعة»: الصفّ بشكل صفّ الرجل (إصلاحات المنتقد ٢٠٢٦-١١-٣٠)
+        let picked = P.hiddenMode(filters) ? [] : filters.reviews
         return VStack(alignment: .leading, spacing: 0) {
             AdminMembersListTopRule()
             LazyVStack(spacing: 0) {
                 ForEach(Array(visible.enumerated()), id: \.element) { pos, i in
                     let entry = people[i - offset]
-                    Button { openPerson(entry, sonIds: sonIds) } label: { AdminWomenRow(entry: entry) }
+                    Button { openPerson(entry, sonIds: sonIds) } label: {
+                        AdminWomenRow(entry: entry, reviewing: !picked.isEmpty,
+                                      reviewLine: picked.isEmpty ? nil : reviewLine(entry, row: i, picked: picked))
+                    }
                         .buttonStyle(AdminRowPressStyle(bleed: DS.Spacing.lg))
                         .overlay(alignment: .top) {
                             if pos > 0 { AdminRowDivider(inset: DS.Icon.avatar + DS.Spacing.md) }
@@ -799,6 +1074,24 @@ struct AdminMembersPage: View {
             }
             moreButton(total: valid.count, population: population)
         }
+    }
+
+    /// «آخر دخول …» / «لم تدخل بعد» لصفّ المرأة أو من خارج العائلة في نتائج «غائبون 21 يوماً» و«لم يفتحوا التطبيق» — آخر
+    /// دخول حسابها المربوط، ولابن البنت آخر دخوله (`outsideSeen`)
+    private func reviewLine(_ e: AdminWomenEntry, row i: Int, picked: Set<AdminMembersLanding.Review>) -> String? {
+        guard persons.indices.contains(i) else { return nil }
+        let seen: Date?
+        let female: Bool
+        switch e.kind {
+        case .woman(let m), .outsideHusband(let m):
+            female = m.isFemale
+            seen = WomenStore.linkedUserByWoman[m.id].flatMap { accounts.info($0)?.lastSeen }
+        case .son(let m):
+            female = m.isFemale
+            seen = accounts.outsideSeen[m.id] ?? accounts.info(m.id)?.lastSeen
+        }
+        return AdminMembersLogic.reviewLine(picked: picked, rowReviews: persons[i].reviews, seen: seen, female: female,
+                                            date: { DSDateText.display($0) })
     }
 
     /// كما في «نساء العائلة»: المرأة والزوج من خارج العائلة ← مربّع شجرة النساء، وابن البنت ← ورقة حسابه بين أبناء القسم
@@ -1171,6 +1464,19 @@ struct AdminMemberListRow: View {
 /// عنوان قسم فئة (F5) فوق صفوفها حين تُختار أكثر من فئة: مربّع رمز بلون سلسلتها في «اليوم» (`DS.Chart.men/women/outside`
 /// — اللون نفسه بجانب الاسم نفسه في الحلقات) · «الرجال» ١٧ شبه عريض · العدد رمادياً («—» قبل وصول بياناته). فوق عناوين
 /// الفروع داخل «الرجال»، فشكله غير شكلها (مربّع الرمز لا الشريط الأخضر، والعدد بلا كبسولة)
+/// قسم فئة بلا أحد تحت عنوانه («النساء · 0») — سطر هادئ بدل القائمة
+struct AdminMembersEmptySection: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            AdminMembersListTopRule()
+            Text(L10n.t("لا أحد هنا", "Nobody here"))
+                .dsFont(.subtitle)
+                .foregroundColor(DS.Color.textTertiary)
+                .frame(maxWidth: .infinity, minHeight: DS.Icon.tapTarget, alignment: .leading)
+        }
+    }
+}
+
 struct AdminMembersPopulationHeader: View {
     let population: AdminMembersLanding.Population
     /// nil = لم تصل بيانات الفئة

@@ -31,6 +31,8 @@ struct ProfileFieldEditBox: View {
     @State private var birthHidden = false
     @State private var isSaving = false
     @State private var failed = false
+    /// رفض معروف لطلب أُرسل (بلا اتصال، حدّ الطلبات بنصّ السيرفر) — مكان الرسالة العامة
+    @State private var failedText: String?
     @State private var resultMessage: String?
 
     var body: some View {
@@ -81,7 +83,7 @@ struct ProfileFieldEditBox: View {
                     ], selection: $isMarried)
                 }
                 if failed {
-                    DSNoteCard(L10n.t("تعذّر الحفظ، يرجى المحاولة مرة أخرى.", "Couldn't save, please try again."),
+                    DSNoteCard(failedText ?? L10n.t("تعذّر الحفظ، يرجى المحاولة مرة أخرى.", "Couldn't save, please try again."),
                                icon: "exclamationmark.triangle.fill", tint: DS.Color.error)
                 }
             }
@@ -257,7 +259,7 @@ struct ProfileFieldEditBox: View {
                 }
             }
             isSaving = false
-            guard ok else { failed = true; return }
+            guard ok else { failedText = AdminRequestSource.failureText; failed = true; return }
             let sep = L10n.t("، ", ", ")
             var lines: [String] = []
             if !saved.isEmpty { lines.append(L10n.t("تغيّر: ", "Changed: ") + saved.joined(separator: sep)) }

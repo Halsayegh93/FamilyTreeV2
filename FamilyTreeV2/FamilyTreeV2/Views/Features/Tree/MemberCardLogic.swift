@@ -5,8 +5,9 @@ import Foundation
 // منطق خالص بلا SwiftUI، تقرؤه `MemberDetailsView` (شجرة العائلة) و`WomanDetailSheet` (شجرة النساء) والشكل في
 // `MemberCardAB.swift`. البنية كما هي (المربّع بالمنتصف، ترتيب الأقسام، الأزرار) — هذا الملف يقول ماذا يظهر فقط:
 //  ١) خانات «طلب تعديل»: لا «تعديل رقم» على بطاقة غيرك، ولا «إضافة صورة» لأنثى.
-//  ٢) سطر صادق تحت كل خانة: «يُطبَّق عند الموافقة» أو «تنفّذه الإدارة بيدها».
-//  ٣) الحذف بكلامه: في شجرة العائلة «حذف من الشجرة» و«يُخفى ويبقى في السجل»، وفي شجرة النساء «يُحذف بموافقة المالك أو المدير».
+//  ٢) لا سطر تحت الخانة إلا «طلبك قيد المراجعة» (المالك ٢٠٢٦-١١-٣٠ «لا تحط توضيح»).
+//  ٣) الإخفاء بكلامه في الشجرتين (توحيد ٢٠٢٦-١١-٣٠): «إخفاء من الشجرة» و«يُخفى/تُخفى وتبقى في السجل»، ومن له أسرة مرتبطة
+//     معطّلة «له/لها أسرة مرتبطة»؛ بنته/زوجته/ابنه عبر «عائلتي» «حذف من عائلتي».
 //  ٤) بنت عمرها المسجّل أقل من 13: بلا «الزوج» و«أبناء» (بلا تاريخ ميلاد يبقيان).
 //  ٥) طلبك من نفس النوع قيد المراجعة: الخانة «طلبك قيد المراجعة» وتفتحه بدل طلب جديد.
 //  ٦) رسالة الإرسال بلا وعد «قريباً».
@@ -56,36 +57,29 @@ nonisolated enum MemberCardLogic {
         case afterApproval
         /// تنفّذه الإدارة بيدها ثم تقبله
         case adminDoes
-        /// حذف شجرة العائلة = إخفاء
+        /// الإخفاء في الشجرتين (شجرة النساء أيضاً منذ 20261130230000): يُخفى ويبقى في السجل
         case hidesKeepsRecord
-        /// حذف شجرة النساء = حذف فعلي للمالك والمدير
-        case deletesOwnerAdmin
 
         var text: String {
             switch self {
             case .afterApproval: return L10n.t("يُطبَّق عند الموافقة", "Applied once approved")
             case .adminDoes: return L10n.t("تنفّذه الإدارة بيدها", "The admins do it by hand")
             case .hidesKeepsRecord: return L10n.t("يُخفى ويبقى في السجل", "Hidden, kept in the record")
-            case .deletesOwnerAdmin: return L10n.t("يُحذف بموافقة المالك أو المدير", "Deleted once the owner or an admin approves")
             }
         }
 
-        /// الحذف بلون التحذير على الخانة
-        var isWarning: Bool { self == .hidesKeepsRecord || self == .deletesOwnerAdmin }
+        /// الإخفاء بلون التحذير على الخانة
+        var isWarning: Bool { self == .hidesKeepsRecord }
     }
 
     // MARK: خانات «طلب تعديل» في شجرة العائلة (البنود ١ و٢ و٣)
 
-    /// إجراءات `tree_edit` نفسها (`TreeEditAction.rawValue`) — بالترتيب القديم: «ابن» أولاً
+    /// إجراءات `tree_edit` نفسها (`TreeEditAction.rawValue`) بالترتيب الواحد للشجرتين (توحيد ٢٠٢٦-١١-٣٠):
+    /// الأقارب (أخضر) ← البيانات (كحلي: اسم · ميلاد · صورة) ← الوفاة (رمادي) ← الإخفاء (أحمر) آخراً بعرض المربّع
     static func familyKinds(isFemale: Bool, isDeceased: Bool) -> [String] {
         var kinds = ["add", "edit_name", "edit_birth"]
-        if isDeceased {
-            kinds.append("add_death_date")
-            if !isFemale { kinds.append("add_photo") }
-        } else {
-            if !isFemale { kinds.append("add_photo") }
-            kinds.append("deceased")
-        }
+        if !isFemale { kinds.append("add_photo") }
+        kinds.append(isDeceased ? "add_death_date" : "deceased")
         kinds.append("delete")
         // لا «edit_phone» أبداً هنا: الخانات على بطاقة غيرك، ورقمك أنت من «حسابي ← تغيير الرقم»
         return kinds
@@ -96,21 +90,13 @@ nonisolated enum MemberCardLogic {
         kind == "delete" ? .hidesKeepsRecord : .afterApproval
     }
 
-    /// السطر الذهبي تحت شبكة شجرة العائلة: لماذا لا «تعديل رقم» ولا «إضافة صورة»
-    static func familyGridNote(isFemale: Bool) -> String {
-        let phone = L10n.t("لا «تعديل رقم» لغيرك. رقمك أنت من «حسابي ← تغيير الرقم».",
-                           "No «Edit phone» for others. Change your own number from «Profile → Change number».")
-        let photo = isFemale
-            ? L10n.t(" لا صور للنساء في التطبيق.", " Women have no photos in the app.")
-            : L10n.t(" و«إضافة صورة» للرجال فقط.", " «Add photo» is for men only.")
-        return phone + photo
-    }
-
     // MARK: خانات «طلب تعديل» في شجرة النساء (البنود ٢ و٣ و٤)
 
-    /// معرّفات خانات `WomanDetailSheet.requestActions` بترتيبها — «أبناء» و«الزوج» لا يظهران لبنت أقل من 13
+    /// معرّفات خانات `WomanDetailSheet.requestActions` بالترتيب الواحد للشجرتين (توحيد ٢٠٢٦-١١-٣٠): الأقارب ← البيانات
+    /// (اسم · ميلاد · صورة زوج البنت من خارج العائلة `hasPhoto`) ← الوفاة («تاريخ وفاة» للمتوفّاة، «تسجيل وفاة» للحيّة) ←
+    /// «طلب آخر» ← الإخفاء آخراً. «ابن أو بنت» و«الزوج» لا يظهران لبنت أقل من 13
     static func womenRequestIds(isFemale: Bool, hasHusband: Bool, hasMother: Bool, isFatherNode: Bool,
-                                isDeceased: Bool, age: Int?) -> [String] {
+                                isDeceased: Bool, age: Int?, hasPhoto: Bool = false) -> [String] {
         let young = isYoungGirl(isFemale: isFemale, age: age)
         var ids: [String] = []
         if !young { ids.append("child") }
@@ -118,7 +104,8 @@ nonisolated enum MemberCardLogic {
         if !hasMother { ids.append("addMother") }
         if isFatherNode { ids.append("sister") }
         ids += ["req.editName", "req.editBirth"]
-        if !isDeceased { ids.append("req.deceased") }
+        if hasPhoto { ids.append("req.addPhoto") }
+        ids.append(isDeceased ? "req.deathDate" : "req.deceased")
         ids += ["req.other", "req.delete"]
         return ids
     }
@@ -148,9 +135,9 @@ nonisolated enum MemberCardLogic {
     static func womenHonesty(_ id: String, isFemale: Bool, hasHusband: Bool, hasFatherWives: Bool) -> Honesty {
         switch id {
         case "child": return isFemale && !hasHusband ? .adminDoes : .afterApproval
-        case "sister", "req.editName", "req.editBirth", "req.deceased", "req.addPhoto": return .afterApproval
+        case "sister", "req.editName", "req.editBirth", "req.deceased", "req.deathDate", "req.addPhoto": return .afterApproval
         case "addMother": return hasFatherWives ? .afterApproval : .adminDoes
-        case "req.delete": return .deletesOwnerAdmin
+        case "req.delete": return .hidesKeepsRecord
         default: return .adminDoes
         }
     }
@@ -158,8 +145,138 @@ nonisolated enum MemberCardLogic {
     /// السطر الذهبي تحت شبكة شجرة النساء — لبنت أقل من 13 فقط
     static func womenGridNote(isFemale: Bool, age: Int?) -> String? {
         guard isYoungGirl(isFemale: isFemale, age: age), let age else { return nil }
-        return L10n.t("«أبناء» و«الزوج» لا يظهران: عمرها المسجّل \(yearsText(age))، أقل من 13.",
+        return L10n.t("«إضافة أبناء» و«إضافة زوج» لا يظهران: عمرها المسجّل \(yearsText(age))، أقل من 13.",
                       "«Children» and «Husband» are hidden: her recorded age is \(yearsText(age)), under 13.")
+    }
+
+    // MARK: «طلب تعديل» الموحّد في الشجرتين (المالك ٢٠٢٦-١١-٣٠ «ابيك توحد و تم طبق المقترح»)
+
+    /// اسم الخانة — شجرة العائلة بإجراء `tree_edit` وشجرة النساء بمعرّف خانتها
+    static func requestTitle(_ id: String) -> String {
+        switch id {
+        case "add": return L10n.t("ابن", "Son")
+        // «إضافة أبناء/زوج/زوجة/أم/أخت» — نمط واحد (المالك ٢٠٢٦-١١-٣٠ «خلهم اوضح» و٢٠٢٦-١٢-٠١ «طبق الملاحظات»)
+        case "child": return L10n.t("إضافة أبناء", "Add children")
+        case "wife": return L10n.t("إضافة زوجة", "Add a wife")
+        case "husband": return L10n.t("إضافة زوج", "Add a husband")
+        case "addMother": return L10n.t("إضافة أم", "Add a mother")
+        case "sister": return L10n.t("إضافة أخت", "Add a sister")
+        case "edit_name", "req.editName": return L10n.t("تعديل اسم", "Edit name")
+        case "edit_phone": return L10n.t("تعديل رقم", "Edit phone")
+        case "edit_birth", "req.editBirth": return L10n.t("تعديل ميلاد", "Edit birth")
+        case "add_photo", "req.addPhoto": return L10n.t("إضافة صورة", "Add photo")
+        case "deceased", "req.deceased": return L10n.t("تسجيل وفاة", "Record death")
+        case "add_death_date", "req.deathDate": return L10n.t("تاريخ وفاة", "Death date")
+        case "other", "req.other": return L10n.t("طلب آخر", "Other request")
+        case "delete", "req.delete": return L10n.t("إخفاء من الشجرة", "Hide from tree")
+        default: return id
+        }
+    }
+
+    /// السطر التوضيحي الفرعي بالاسم الأول، على خانات الأقارب و«طلب آخر» فقط (المالك ٢٠٢٦-١٢-٠١ «طبق الملاحظات»):
+    /// الأقارب «لـ«نوير»» (أم منو؟)، و«طلب آخر» «عن «نوير»»؛ خانات البيانات والوفاة بلا سطر (الاسم في رأس المربّع)؛
+    /// بلا اسم → nil
+    static func tileSubtitle(_ id: String, name: String) -> String? {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty else { return nil }
+        switch id {
+        case "add", "child", "wife", "husband", "addMother", "sister": return L10n.t("لـ«\(n)»", "for «\(n)»")
+        case "other", "req.other": return L10n.t("عن «\(n)»", "about «\(n)»")
+        default: return nil
+        }
+    }
+
+    /// لون الخانة بمجموعتها: الأقارب أخضر، البيانات كحلي، الوفاة رمادي، «طلب آخر» بترولي، الإخفاء أحمر
+    enum TileTone: Equatable { case add, edit, record, other, delete }
+
+    static func requestTone(_ id: String) -> TileTone {
+        switch id {
+        case "edit_name", "edit_phone", "edit_birth", "add_photo",
+             "req.editName", "req.editBirth", "req.addPhoto": return .edit
+        case "deceased", "add_death_date", "req.deceased", "req.deathDate": return .record
+        case "other", "req.other": return .other
+        case "delete", "req.delete": return .delete
+        default: return .add
+        }
+    }
+
+    /// الإخفاء آخر المربّع (إجراء `delete` أو خانة `req.delete`) — يُرسم شريطاً بعرض المربّع لا خانة في الشبكة
+    static func isHideTile(_ id: String) -> Bool { id == "delete" || id == "req.delete" }
+
+    /// الخانات في الشبكة (ثلاث في الصف) والإخفاء وحده بعدها
+    static func splitHide(_ ids: [String]) -> (grid: [String], hide: String?) {
+        (ids.filter { !isHideTile($0) }, ids.first(where: isHideTile))
+    }
+
+    /// شريط الإخفاء: كلامه، ومعطّل لمن له أسرة مرتبطة (قاعدة السيرفر `family_links_protected`)، وبنته/زوجته/ابنه
+    /// عبر «عائلتي» (`remove_self_*` حذف فعلي لما أضافه) «حذف من عائلتي» كما كان سلوكه
+    struct HideTile: Equatable {
+        let title: String
+        let note: String
+        let enabled: Bool
+    }
+
+    static func hideTile(isFemale: Bool, hasLinkedFamily: Bool, viaMyFamily: Bool) -> HideTile {
+        if viaMyFamily {
+            return HideTile(title: L10n.t("حذف من عائلتي", "Remove from my family"),
+                            note: isFemale ? L10n.t("تحذفها من «عائلتي»", "Removes her from «My family»")
+                                           : L10n.t("تحذفه من «عائلتي»", "Removes him from «My family»"),
+                            enabled: true)
+        }
+        let title = requestTitle("delete")
+        if hasLinkedFamily {
+            return HideTile(title: title,
+                            note: isFemale ? L10n.t("لها أسرة مرتبطة", "She has a linked family")
+                                           : L10n.t("له أسرة مرتبطة", "He has a linked family"),
+                            enabled: false)
+        }
+        return HideTile(title: title,
+                        note: isFemale ? L10n.t("تُخفى وتبقى في السجل", "Hidden, kept in the record")
+                                       : L10n.t("يُخفى ويبقى في السجل", "Hidden, kept in the record"),
+                        enabled: true)
+    }
+
+    /// رابط سجلّ بآخر: أبوه (`father_id`/`parent_id`) وأمه وزوجه — من الشجرتين
+    struct FamilyLink: Equatable {
+        let id: UUID
+        let father: UUID?
+        let mother: UUID?
+        let husband: UUID?
+    }
+
+    /// له أسرة مرتبطة = أي سجلّ آخر أبوه أو أمه أو زوجه هو — نفس حارسَي السيرفر
+    /// (`20261130140000_hide_request_family_guard` و`20261130230000_women_delete_request_hides`)
+    static func hasLinkedFamily<S: Sequence>(_ id: UUID, in links: S) -> Bool where S.Element == FamilyLink {
+        links.contains { $0.id != id && ($0.father == id || $0.mother == id || $0.husband == id) }
+    }
+
+    /// صفوف الشبكة: ثلاث في الصف (اثنتان من أحجام إمكانية الوصول)، والصف الأخير الناقص في الوسط
+    static func tileRows(count: Int, columns: Int) -> [Int] {
+        guard count > 0, columns > 0 else { return [] }
+        var rows = Array(repeating: columns, count: count / columns)
+        if count % columns > 0 { rows.append(count % columns) }
+        return rows
+    }
+
+    /// ما يُرسل في `women` لطلب تعديل من شجرة النساء (`private.apply_women_request`) — nil = يدوي («طلب آخر»)
+    /// أو ناقص (اسم/تاريخ مطلوب). «تاريخ وفاة» للمتوفّاة = نوع `deceased` نفسه بالتاريخ (السيرفر يُبقي الوفاة ويكتب
+    /// `death_date`، ولا إعلان جديد)، وتاريخه مطلوب
+    struct WomenEditData: Equatable {
+        let kind: String
+        var name: String? = nil
+        var birth: String? = nil
+        var death: String? = nil
+    }
+
+    static func womenEditData(_ request: String, name: String?, date: String?) -> WomenEditData? {
+        switch request {
+        case "editName": return name.map { WomenEditData(kind: "edit_name", name: $0) }
+        case "editBirth": return date.map { WomenEditData(kind: "edit_birth", birth: $0) }
+        case "deceased": return WomenEditData(kind: "deceased", death: date)
+        case "deathDate": return date.map { WomenEditData(kind: "deceased", death: $0) }
+        case "delete": return WomenEditData(kind: "delete")
+        default: return nil
+        }
     }
 
     // MARK: الطلبات (البندان ٥ و٧)
@@ -196,7 +313,7 @@ nonisolated enum MemberCardLogic {
         case "addMother": return "set_mother"
         case "req.editName": return "edit_name"
         case "req.editBirth": return "edit_birth"
-        case "req.deceased": return "deceased"
+        case "req.deceased", "req.deathDate": return "deceased"
         case "req.delete": return "delete"
         default: return nil
         }

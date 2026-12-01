@@ -28,7 +28,6 @@ struct AddSonByAdminSheet: View {
     @State private var hasDeathDate: Bool = false
     @State private var deathDate: Date = Date()
     @State private var isSaving = false
-    @State private var showOfflineAlert = false
     @State private var showSaveError = false
     @State private var saveErrorText = ""
     @State private var showCompoundNameCheck = false
@@ -147,17 +146,6 @@ struct AddSonByAdminSheet: View {
             datesCard.dsStaggerIn(2)
         }
         .environment(\.layoutDirection, LanguageManager.shared.layoutDirection)
-        .dsAlert(
-            L10n.t("لا يوجد اتصال بالإنترنت", "No Internet Connection"),
-            isPresented: $showOfflineAlert
-        ) {
-            Button(L10n.t("حسناً", "OK")) {}
-        } message: {
-            Text(L10n.t(
-                "لا يمكن \(isEditMode ? "تعديل" : "إضافة") الابن بدون اتصال بالإنترنت. تأكّد من الاتصال ثم حاول مجدّداً.",
-                "Cannot \(isEditMode ? "update" : "add") the child without an internet connection. Check your connection and try again."
-            ))
-        }
         .dsAlert(L10n.t("تعذّر الحفظ", "Couldn't Save"), isPresented: $showSaveError) {
             Button(L10n.t("حسناً", "OK")) {}
         } message: {
@@ -271,7 +259,7 @@ struct AddSonByAdminSheet: View {
     private func saveAction() {
         guard !isSaving else { return }
         guard NetworkMonitor.shared.isConnected else {
-            showOfflineAlert = true
+            DSTopNotice.showOffline()   // الرسالة العلوية الواحدة لكل إجراء بلا اتصال (٢٠٢٦-١٢-٠١)
             return
         }
         isSaving = true

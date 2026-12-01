@@ -60,7 +60,7 @@ nonisolated enum AdminOccasionsLogic {
         /// - seesPublished: خانة `occasions.published` ظاهرة
         /// - areaEdit: `adminCanEdit(.occasions)`
         /// - familyEdit: `adminCanEdit(.family)` — «تواريخ الوفاة» صفحة تحت «العائلة»
-        /// - ownerSystem: `canViewSystemSettings`
+        /// - ownerSystem: «الأجهزة» (`team.devices`) — وصول الإشعارات
         static func make(isAdmin: Bool, canSendNotifications: Bool, cardKind: Bool, announceKind: Bool,
                          seesPublished: Bool, areaEdit: Bool, canEditMembers: Bool, familyEdit: Bool,
                          ownerSystem: Bool) -> Access {

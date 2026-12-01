@@ -203,8 +203,7 @@ private struct SmsAttemptsStatus: View {
 
     var body: some View {
         if store.denied {
-            DSNoteCard(L10n.t("طلبات رمز الدخول للمالك والمدير فقط.", "Sign-in code requests are for the owner and admins only."),
-                       icon: "lock.fill", tint: DS.Color.warning)
+            DSNoteCard(AdminPermissionsLogic.notInYourScope, icon: "lock.fill", tint: DS.Color.warning)
         } else if store.isFailed && !store.isLoading {
             DSNoteCard(L10n.t("تعذّر جلب طلبات رمز الدخول الآن — اسحب للتحديث.",
                               "Couldn't load sign-in attempts — pull to refresh."),
@@ -294,7 +293,8 @@ private struct SmsAttemptsNote: View {
         var parts = [L10n.t("يُحفظ \(SmsText.days(result.retentionDays))", "Kept \(SmsText.days(result.retentionDays))"),
                      L10n.t("رمز الدخول لا يُحفظ ولا يظهر لأحد", "Sign-in codes are never stored or shown")]
         if result.masked {
-            parts.append(L10n.t("الأرقام مخفية جزئياً — كاملة للمالك", "Numbers partly hidden — full for the owner"))
+            // السيرفر يعطي الأرقام كاملة لمن يملك «رسائل رمز الدخول» (`team.sms`) — المخفي ردّ قديم
+            parts.append(L10n.t("الأرقام مخفية جزئياً", "Numbers partly hidden"))
         }
         if result.items.count >= SmsLoginAttempts.itemCap {
             parts.append(L10n.t("يظهر أحدث \(SmsLoginAttempts.itemCap) رقم", "Latest \(SmsLoginAttempts.itemCap) numbers shown"))
@@ -341,7 +341,8 @@ private struct SmsAttemptRow: View {
 }
 
 /// صفّ رقم: الاسم (أو «رقم غير مسجّل»)، الرقم وآخر وقت، ثم الشارات.
-/// المالك (الرقم كاملاً): الضغط يفتح «تفاصيل الرقم» والضغطة المطوّلة نسخ/اتصال. المدير: العضو يفتح ملفه فقط
+/// الرقم كاملاً (المالك، ومن يملك «رسائل رمز الدخول» `team.sms` — المنتقد ٢): الضغط يفتح «تفاصيل الرقم» (وفيها «فك القفل»
+/// ومسح الطلبات) والضغطة المطوّلة نسخ/اتصال. بلا رقم كامل (ردّ قديم مخفي): العضو يفتح ملفه فقط
 private struct SmsAttemptRowMain: View {
     let item: SmsLoginAttempts.Item
     let days: Int

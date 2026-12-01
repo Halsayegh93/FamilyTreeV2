@@ -4,7 +4,6 @@ struct RootView: View {
     @EnvironmentObject var authVM: AuthViewModel
     @EnvironmentObject var appSettingsVM: AppSettingsViewModel
     @EnvironmentObject var notificationVM: NotificationViewModel
-    @ObservedObject private var network = NetworkMonitor.shared
     /// حالة التحديث من السيرفر («فرض التحديث»)
     @ObservedObject private var updateStore = AppUpdateStore.shared
     /// شاشة «جاري التحقق» تبقى ١٫٢ ث على الأقل عند الفتح (طلب المالك ٢٠٢٦-١٠-٢٥ «وين راحت؟») — نسخة الإصدار
@@ -71,19 +70,8 @@ struct RootView: View {
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             splashMinDone = true
         }
-        // Alert مركزي لأي عملية كتابة بدون اتصال — ViewModels تستدعي
-        // NetworkMonitor.shared.requireOnline() اللي يضبط هذا الفلاج.
-        .dsAlert(
-            L10n.t("لا يوجد اتصال بالإنترنت", "No Internet Connection"),
-            isPresented: $network.showOfflineAlert
-        ) {
-            Button(L10n.t("حسناً", "OK")) {}
-        } message: {
-            Text(L10n.t(
-                "لا يمكن تنفيذ هذا الإجراء بدون اتصال بالإنترنت. تأكّد من الاتصال ثم حاول مجدّداً.",
-                "This action requires an internet connection. Please check your connection and try again."
-            ))
-        }
+        // أي عملية كتابة بلا اتصال: `NetworkMonitor.shared.requireOnline()` يعرض الرسالة العلوية `DSTopNotice` بنفسه
+        // (طلب المالك ٢٠٢٦-١٢-٠١ «خلها رسالة علوية») — الأزرار لا تُعطَّل بلا اتصال
     }
 }
 

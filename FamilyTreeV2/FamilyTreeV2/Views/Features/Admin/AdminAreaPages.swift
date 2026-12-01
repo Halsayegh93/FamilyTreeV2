@@ -153,14 +153,20 @@ enum AdminToolCatalog {
         }
 
         // ٦ التطبيق والنظام (كان «التطبيق») — جذر القسم هو الإعدادات نفسها (`AdminAppAreaPage`)؛ القوائم وفرض التحديث
-        // والأخطاء صفحاتها، و«النظام»: رسائل رمز الدخول والأجهزة والإشعارات (انتقلتا من «الفريق والأمان» ٢٠٢٦-١١-٢٨ — للمالك
-        // وحده كما كانتا: `team.sms`/`team.devices` تحت سقف المالك) ثم الأخطاء
+        // والأخطاء صفحاتها، و«النظام»: رسائل رمز الدخول والأجهزة والإشعارات (انتقلتا من «الفريق والأمان» ٢٠٢٦-١١-٢٨) ثم الأخطاء —
+        // كلٌّ بخانته (المالك، ومن سمح له المالك منذ ٢٠٢٦-١١-٣٠)
         if authVM.adminSees(.appSettings) {
             let app = AdminArea.app.title
             add(.appSections, group: app, title: L10n.t("إعدادات التطبيق", "App settings"),
-                subtitle: L10n.t("الأقسام الظاهرة · وضع الصيانة · حدّ التعديلات · النظام",
-                                 "Visible sections · Maintenance · Self-edit limit · System"),
+                subtitle: L10n.t("حالة التطبيق · وضع الصيانة · النظام", "App status · Maintenance · System"),
                 icon: "switch.2", tint: DS.Color.primary)
+            add(.appVisible, group: app, title: AdminAppTile.visible.title,
+                subtitle: L10n.t("ما يظهر للأعضاء · اعتماد الأخبار قبل نشرها · القوائم",
+                                 "What members see · Approve news before publishing · Lists"),
+                icon: AdminAppTile.visible.icon, tint: DS.Color.primary)
+            add(.appRules, group: app, title: AdminAppTile.rules.title,
+                subtitle: L10n.t("حدّ التعديلات · لقطة الشاشة · تنبيه الصورة", "Edit limit · Screenshots · Photo reminder"),
+                icon: AdminAppTile.rules.icon, tint: DS.Color.slate)
             add(.appCategories, group: app, title: L10n.t("تصنيفات الأخبار والمكتبة", "News & library categories"),
                 subtitle: L10n.t("الاسم والأيقونة واللون، والإخفاء والترتيب", "Name, icon, colour, hide and order"),
                 icon: "tag.fill", tint: DS.Color.accent)
@@ -183,14 +189,16 @@ enum AdminToolCatalog {
                                  "Notification reach, linked devices, test notification, devices per member"),
                 icon: "iphone", tint: DS.Color.sea)
         }
-        if authVM.adminSees(.appSettings) {
+        // «الأخطاء» (Sentry) لمن يرى قسم «النظام» (`app` — `sentry-issues` يسأل `staff_allows('app', …)`)
+        if AdminArea.app.isVisible(for: authVM) {
             add(.appErrors, group: AdminArea.app.title, title: AdminErrorsText.pageTitle,
                 subtitle: L10n.t("ما يصل Sentry من الآيفون والأندرويد والموقع، ووين صار",
                                  "What reaches Sentry from iPhone, Android and web, and where"),
                 icon: "exclamationmark.triangle.fill", tint: DS.Color.error)
         }
         // قسم لا يظهر لدورك (جدول «مين يشوف وش» من السيرفر) لا تظهر أدواته في البحث أيضاً
-        return t.filter { $0.area.isVisible(for: authVM) }
+        // (رسائل رمز الدخول والأجهزة بخانتيهما — أُضيفتا أعلاه لمن يراهما، وقسمهما على السيرفر «الفريق»)
+        return t.filter { $0.area.isVisible(for: authVM) || (AdminCatalogTool(rawValue: $0.id)?.itemGated ?? false) }
     }
 
     /// بيت الأداة — الصفحة التي تفتحها (spec B.7). المكان الواحد من المعرّف إلى الصفحة؛ يُبنى عند الفتح فقط
@@ -213,6 +221,8 @@ enum AdminToolCatalog {
         case .usage:            return AnyView(AdminActiveMembersView())
         case .devices:          return AnyView(AdminPushHealthView())
         case .appRoot:          return AnyView(AdminTeamAreaView())
+        case .visibleLists:     return AnyView(AdminAppGroupHost(tile: .visible))
+        case .memberRules:      return AnyView(AdminAppGroupHost(tile: .rules))
         case .categories:       return AnyView(CategoriesManagerView())
         case .familyNames:      return AnyView(AdminFamilyNamesView())
         case .forceUpdate:      return AnyView(AdminForceUpdateView())

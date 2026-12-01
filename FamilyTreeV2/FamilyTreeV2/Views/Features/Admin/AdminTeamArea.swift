@@ -380,12 +380,17 @@ struct AdminTeamAreaView: View {
     @EnvironmentObject var memberVM: MemberViewModel
     @EnvironmentObject var appSettingsVM: AppSettingsViewModel
     @ObservedObject private var config = AppConfigValues.shared
+    /// أرقام الرأس (المالك — عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠، الجزء ٧): رصيد الرسائل · التسجيل · وصول الإشعارات
+    @ObservedObject private var sms = SmsBalanceStore.shared
+    @ObservedObject private var devices = AdminDeviceReachStore.shared
     /// سحب الصفحة يعيد جلب مجموعة «النظام»
     @State private var refreshToken = 0
 
     private var seesTeam: Bool { authVM.adminSees(.teamMembers) }
-    /// مجموعة «النظام» (كانت «التطبيق والنظام») — للمالك (`app` في جدول الأدوار)
-    private var seesSystem: Bool { AdminArea.app.isVisible(for: authVM) }
+    /// مجموعة «النظام» (كانت «التطبيق والنظام») — قسم `app`، أو رسائل رمز الدخول/الأجهزة (خانتاهما تتبعان «الفريق» على السيرفر)
+    private var seesSystem: Bool {
+        AdminArea.app.isVisible(for: authVM) || authVM.adminSees(.teamSms) || authVM.adminSees(.teamDevices)
+    }
     private var seesRegistration: Bool { authVM.adminSees(.teamRegistration) }
 
     var body: some View {
@@ -393,11 +398,12 @@ struct AdminTeamAreaView: View {
                                                    seesRegistration: seesRegistration)
         let groups = AdminAreaLayout.mergedGroups(seesTeam: !tiles.isEmpty, seesApp: seesSystem)
         AdminHubPage {
-            AdminBandHeader(title: AdminArea.team.title, subtitle: AdminArea.team.subtitle,
+            // ثلاث إشارات الرأس مربّعات أعداد (عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠، الجزء ٧) — للمالك، كلٌّ بخانته في الجدول
+            AdminBandHeader(title: AdminArea.team.title,
                             badge: authVM.adminCanEdit(.team) ? nil : AdminPageHeader.readOnlyText,
-                            isAreaRoot: true)
+                            isAreaRoot: true, items: headerTiles)
         } content: {
-            // «الفريق والنظام» (دمج المالك ٢٠٢٦-١١-٢٨): «الفريق» ثم «النظام» — كل مجموعة مربّعاتها كما كانت في قسمها
+            // «الفريق والنظام» (دمج المالك ٢٠٢٦-١١-٢٨): «الفريق والصلاحيات» ثم «التطبيق والنظام»
             if groups.isEmpty {
                 // الجدول أخفى كل ما في القسم عن هذا الدور — حالة فارغة لا صفحة بيضاء
                 AnyView(AdminPageStateCard(.empty(L10n.t("لا شيء هنا لدورك", "Nothing here for your role"),
@@ -405,7 +411,7 @@ struct AdminTeamAreaView: View {
                                                                   "Your permissions are under “My scope” on Today"))))
             } else {
                 if groups.contains(.team) {
-                    AnyView(AdminGroupTilesSection(title: AdminAreaGroup.team.title, items: tiles.map(item)))
+                    AnyView(AdminGroupTilesSection(title: AdminTeamAreaText.teamGroup, items: tiles.map(item)))
                 }
                 if groups.contains(.system) {
                     AnyView(AdminAppSystemTiles(refreshToken: refreshToken))
@@ -422,6 +428,49 @@ struct AdminTeamAreaView: View {
         .debugStackProbe("AdminTeamAreaView", limitKB: DebugStackLimit.page)
     }
 
+    // MARK: أرقام الرأس
+
+    private var seesSms: Bool { authVM.adminSees(.teamSms) }
+    private var seesDevices: Bool { authVM.adminSees(.teamDevices) }
+
+    /// رصيد الرسائل («1,240») · التسجيل («مسموح»/«متوقف») · وصول الإشعارات («93٪») — كلٌّ يفتح بيته وبحال مخزنه
+    private var headerTiles: [AdminHeaderItem] {
+        var items: [AdminHeaderItem] = []
+        if seesSms {
+            let balance = (sms.status?.balance).map { AdminNumberText.grouped(Int($0.rounded(.down))) }
+            items.append(AdminHeaderItem(id: "sms", value: nil, text: balance, label: L10n.t("رصيد الرسائل", "Message balance"),
+                                         health: sms.adminHealth,
+                                         tap: .page { AnyView(AdminSmsView().adminArea(.app)) },
+                                         retry: { Task { await sms.refresh(force: true) } },
+                                         spoken: balance.map { L10n.t("رصيد الرسائل \($0) نقطة", "Message balance \($0) points") },
+                                         icon: "creditcard"))
+        }
+        if seesRegistration {
+            let loaded = appSettingsVM.settings.updatedAt != nil
+            let word = AdminTeamLogic.registrationWord(open: appSettingsVM.settings.allowNewRegistrations).text
+            items.append(AdminHeaderItem(id: "registration", value: nil, text: loaded ? word : nil,
+                                         label: L10n.t("التسجيل", "Sign-up"),
+                                         health: loaded ? .loaded(at: Date()) : .loading,
+                                         tap: .page { AnyView(AdminRegistrationBansView().adminArea(.team)) },
+                                         spoken: loaded ? L10n.t("التسجيل \(word)", "Sign-up \(word)") : nil,
+                                         icon: "person.badge.plus"))
+        }
+        if seesDevices {
+            var f = AdminTeamLogic.Facts()
+            f.devicesTotal = devices.stats?.total ?? 0
+            f.devicesReach = devices.stats?.reach ?? 0
+            let percent = devices.stats.map { _ in AdminTeamLogic.devicesWord(f).text }
+            items.append(AdminHeaderItem(id: "devices", value: nil, text: percent,
+                                         label: L10n.t("وصول الإشعارات", "Notification reach"),
+                                         health: devices.adminHealth,
+                                         tap: .page { AnyView(AdminPushHealthView().adminArea(.app)) },
+                                         retry: { Task { await devices.refresh(force: true) } },
+                                         spoken: percent.map { L10n.t("وصول الإشعارات \($0)", "Notification reach \($0)") },
+                                         icon: "bell"))
+        }
+        return items
+    }
+
     /// الأعضاء (عدد الفريق) — هنا فقط إن لم يصلوا بعد (لا جلب ثقيل لكل الشجرة مع كل ظهور)، والتسجيل والمنع لسطر مربّعه
     private func load(force: Bool) async {
         await withTaskGroup(of: Void.self) { group in
@@ -432,71 +481,49 @@ struct AdminTeamAreaView: View {
                 group.addTask { @MainActor in await appSettingsVM.fetchSettings() }
                 group.addTask { @MainActor in await authVM.fetchBannedPhones() }
             }
-            if authVM.isOwner { group.addTask { @MainActor in await AppConfigValues.shared.refresh(force: force) } }
+            if authVM.isOwner || authVM.adminSees(.appSettings) {
+                group.addTask { @MainActor in await AppConfigValues.shared.refresh(force: force) }
+            }
+            if force { group.addTask { @MainActor in await AdminMyPermissions.shared.refresh(for: authVM.currentUser) } }
         }
     }
 
+    /// المربّع رمز واسم (العيّنة)، وسطر حال تحته فقط حين يحتاج انتباهاً (التسجيل متوقف) — الهادئ بلا سطر (القرار ٧)
     private func item(_ tile: AdminTeamTile) -> AdminGroupTileItem {
-        var number: String?
         var status: String?
         var tone = AdminGroupStatusTone.plain
-        let fill: Color
-        let ink: Color
         let page: () -> AnyView
         switch tile {
         case .team:
-            fill = DS.Color.navyFill
-            ink = DS.Color.primary
-            if !memberVM.allMembers.isEmpty {
-                let staff = memberVM.allMembers.filter {
-                    $0.isDeceased != true && [.owner, .admin, .monitor, .supervisor].contains($0.role)
-                }
-                number = AdminNumberText.grouped(staff.count)
-            } else if memberVM.membersLoadFailed {
-                number = AdminStoreHealthText.placeholder
-            }
-            status = L10n.t("الأدوار وصلاحياتها", "Roles and their permissions")
+            // صفحة واحدة: فريق الإدارة ← صلاحيات الأدوار ← قواعد الأعضاء (`AdminModeratorsView`)
             page = { AnyView(AdminModeratorsView()) }
-        case .memberAccess:
-            fill = DS.Color.palmFill
-            ink = DS.Color.palm
-            let matrix = MemberAccessStore.shared.matrix
-            let custom = MemberCategory.allCases.filter { MemberAccess.isCustom(category: $0, matrix: matrix) }.count
-            // بلا رقم كبير (عدد الفئات ثابت لا حيّ): «5 فئات» أو «2 مخصّص»
-            let categories = MemberCategory.allCases.count
-            status = custom > 0
-                ? L10n.t("\(custom) مخصّص", "\(custom) custom")
-                : (L10n.isArabic ? AdminTodayLogic.counted(categories, one: "فئة واحدة", two: "فئتان", few: "فئات",
-                                                           many: "فئة", single: "فئة")
-                                 : "\(categories) categories")
-            tone = custom > 0 ? .warn : .plain
-            page = { AnyView(AdminTeamGroupPage(tile: .memberAccess)) }
         case .registration:
-            fill = DS.Color.slateFill
-            ink = DS.Color.slate
             if appSettingsVM.settings.updatedAt != nil {
                 let word = AdminTeamLogic.registrationWord(open: appSettingsVM.settings.allowNewRegistrations)
-                let banned = authVM.bannedPhones.count
-                // قصير ليبقى سطراً واحداً: «مسموح» أو «مسموح · 3 ممنوع» (التفصيل في صفحتها)
-                status = banned == 0 ? word.text
-                    : word.text + " · " + L10n.t("\(AdminNumberText.grouped(banned)) ممنوع",
-                                                 "\(AdminNumberText.grouped(banned)) blocked")
-                tone = word.tone == .ok ? .plain : .warn
+                if word.tone != .ok {
+                    status = word.text
+                    tone = .warn
+                }
             }
             page = { AnyView(AdminRegistrationBansView()) }
         }
-        return AdminGroupTileItem(id: "team." + tile.rawValue, title: tile.title, icon: tile.icon, fill: fill, ink: ink,
-                                  number: number, status: status, tone: tone, backTitle: AdminArea.team.title,
-                                  area: .team, page: page)
+        return AdminGroupTileItem(id: "team." + tile.rawValue, title: tile.title, icon: tile.icon, fill: DS.Color.navyFill,
+                                  status: status, tone: tone, backTitle: AdminArea.team.title, area: .team, page: page)
     }
 }
 
-/// صفحة مجموعة من «الفريق والصلاحيات» — «صلاحيات الأعضاء حسب الفئة» (المالك وحده — `MemberAccessAdminPage.swift`)
-struct AdminTeamGroupPage: View {
-    let tile: AdminTeamTile
+/// عناوين مجموعتي «الفريق والنظام» (عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠، الجزء ٧)
+enum AdminTeamAreaText {
+    static var teamGroup: String { L10n.t("الفريق والصلاحيات", "Team and permissions") }
+    static var systemGroup: String { L10n.t("التطبيق والنظام", "App and system") }
+}
 
+/// «ما تراه كل فئة من الأعضاء» — «صلاحيات الأعضاء حسب الفئة» (المالك وحده — `MemberAccessAdminPage.swift`)، تُفتح من
+/// «قواعد الأعضاء» في صفحة «الفريق والصلاحيات»
+struct AdminTeamGroupPage: View {
     var body: some View {
-        AdminGroupPage(title: tile.title, subtitle: L10n.t("ما تراه كل فئة من الأعضاء", "What each member category sees")) {
+        AdminGroupPage(title: L10n.t("صلاحيات الأعضاء", "Member permissions"),
+                       subtitle: L10n.t("ما تراه كل فئة من الأعضاء", "What each member category sees")) {
             AnyView(MemberAccessCategoriesCard())
         }
         .debugStackProbe("AdminTeamGroupPage", limitKB: DebugStackLimit.page)

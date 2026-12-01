@@ -1176,7 +1176,7 @@ struct NotificationsCenterView: View {
         }
 
         // «رصيد رسائل الدخول منخفض» ← صفحة رسائل الدخول في «الدخول والأمان» (إعادة تصميم اللوحة ٢٠٢٦-١٠-٢٠)
-        if notification.kind == "sms_balance_low" && authVM.canViewSystemSettings {
+        if notification.kind == "sms_balance_low" && authVM.canOpenSystemNotice(kind: notification.kind) {
             DSButton(L10n.t("فتح رسائل الدخول", "Open sign-in messages"), icon: "ellipsis.message.fill") {
                 selectedNotification = nil
                 NotificationCenter.default.post(name: .openAdminRequests, object: nil)

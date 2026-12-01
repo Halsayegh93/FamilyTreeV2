@@ -80,7 +80,8 @@ func group(_ s: F, _ id: String, in fs: AdminFilterSet<F>? = nil) -> AdminFilter
 check(set.groups(F()).map(\.id), ["review", "people", "life", "account", "branch", "order"], "list sheet: the six groups in order")
 check(set.listStyle, true, "«العائلة» uses the list sheet")
 check(group(F(), "review")?.tone, .review, "«يحتاج مراجعة» is amber")
-check(group(F(), "review")?.rows.map(\.title), ["بيانات ناقصة", "لم يفتحوا التطبيق", "غائبون 21 يوماً"], "review options")
+check(group(F(), "review")?.rows.map(\.title), ["بيانات ناقصة", "لم يفتحوا التطبيق", "غائبون 21 يوماً", "مخفيون"],
+      "review options (+ «مخفيون» 2026-11-30)")
 check(group(F(), "people")?.title, "الأعضاء", "«الأعضاء» title")
 check(group(F(), "people")?.rows.map(\.title), ["رجال", "نساء", "خارج العائلة"], "«الأعضاء» options in order")
 check(group(F(), "people")?.selection == .multiple, true, "«الأعضاء» is multi-select")
@@ -139,22 +140,24 @@ check(rows(F(people: [], branch: a1)).first(where: { $0.population == .women })?
 
 // MARK: - المجموعات المخفية حين لا تنطبق
 
-check(set.groups(F(people: [.outside])).map(\.id), ["people", "account", "branch", "order"],
+check(set.groups(F(people: [.outside])).map(\.id), ["review", "people", "account", "branch", "order"],
       "{خارج العائلة} alone: «الحالة» hidden (living-only)")
 check(set.groups(F(people: [.men, .outside])).map(\.id), ["review", "people", "life", "account", "branch", "order"],
       "men with outside: «الحالة» shown")
 check(set.groups(F(people: [.men], sub: "noPush")).map(\.id), ["review", "people", "life", "account", "branch", "order", "list"],
       "«القائمة» (old men link) shows while men are picked")
-check(set.groups(F(people: [.women], sub: "noPush")).map(\.id), ["people", "life", "account", "branch", "order"],
-      "«القائمة» hidden when men aren't picked")
-// «يحتاج مراجعة» (٢٠٢٦-١١-٢٩): بيانات ناقصة · لم يفتحوا · غائبون — للرجال وحدهم
-check(set.groups(F(people: [.women])).map(\.id).contains("review"), false, "«يحتاج مراجعة» hidden without men")
+check(set.groups(F(people: [.women], sub: "noPhone")).map(\.id), ["review", "people", "life", "account", "branch", "order"],
+      "men-only «القائمة» (no phone) hidden when men aren't picked")
+check(set.groups(F(people: [.women], sub: "noPush")).map(\.id), ["review", "people", "life", "account", "branch", "order", "list"],
+      "shared «القائمة» (no notifications) stays for women (2026-11-30)")
+// «يحتاج مراجعة» (٢٠٢٦-١١-٣٠): لكل فئة — يبقى بلا رجال
+check(set.groups(F(people: [.women])).map(\.id).contains("review"), true, "«يحتاج مراجعة» shown for women alone")
 var reviewWomen = F(people: [.men, .women], reviews: [.gaps])
 P.normalize(&reviewWomen, seesOthers: true)
 check(reviewWomen.reviews, [.gaps], "review filter kept while men are picked")
 var reviewNoMen = F(people: [.women], reviews: [.gaps, .inactive])
 P.normalize(&reviewNoMen, seesOthers: true)
-check(reviewNoMen.reviews, [], "review filter cleared when men aren't picked (no chip left without its group)")
+check(reviewNoMen.reviews, [.gaps, .inactive], "review filter kept for women (2026-11-30: every option is men + women)")
 check(F(reviews: [.gaps, .living]).reviews, [.gaps], "only the three filter lists are accepted")
 var outsideOnly = F(people: [.men, .outside], lives: [.deceased])
 if let menRow = group(outsideOnly, "people")?.rows.first {
@@ -163,12 +166,15 @@ if let menRow = group(outsideOnly, "people")?.rows.first {
 check(outsideOnly.people, [.outside], "dropping «رجال» leaves {خارج العائلة}")
 check(outsideOnly.lives, [], "a hidden group's picks are cleared — no chip left that can't be removed")
 check(set.snapshot(outsideOnly).items.map(\.title), ["خارج العائلة"], "only the outside chip remains")
-var noMen = F(people: [.men], sub: "noPush")
+var noMen = F(people: [.men], sub: "noPhone")
 P.normalize(&noMen, seesOthers: true)
-check(noMen.sub, "noPush", "men picked → the old list filter stays")
+check(noMen.sub, "noPhone", "men picked → the old list filter stays")
 noMen.people = [.women]
 P.normalize(&noMen, seesOthers: true)
-check(noMen.sub, nil, "no men → the men-only list filter is dropped")
+check(noMen.sub, nil, "no men → the men-only list filter («بلا رقم هاتف») is dropped")
+var sharedList = F(people: [.women], sub: "noPush")
+P.normalize(&sharedList, seesOthers: true)
+check(sharedList.sub, "noPush", "a shared list («لا تصله الإشعارات») stays without men")
 
 // MARK: - ترتيب الأقسام
 
@@ -293,6 +299,194 @@ check(count(F(people: [.women]), ready: [.men]), nil, "women not loaded yet → 
 check(count(F(people: [.men]), ready: [.men]), 4, "men count needs no women data")
 check(count(F(accounts: [.with]), accountsReady: false), nil, "men by account wait for the account lists")
 check(count(F(people: [.women], accounts: [.with]), accountsReady: false), 1, "women by account need no men account lists")
+
+// MARK: - كل خيار للرجال والنساء (طلب المالك ٢٠٢٦-١١-٣٠ «كل شي بالعائلة يكون على هذا الطريقة»)
+
+let tagged: [P.Person] = [
+    P.Person(population: .men, deceased: false, hasAccount: false, anchor: a1, reviews: [.gaps, .notOpened]),   // 0
+    P.Person(population: .men, deceased: false, hasAccount: true, anchor: a2, reviews: [.inactive], lists: ["noPush"]), // 1
+    P.Person(population: .men, deceased: true, hasAccount: false, anchor: b1, lists: ["deathComplete"]),         // 2
+    P.Person(population: .women, deceased: false, hasAccount: false, anchor: a1, reviews: [.gaps], lists: ["newThisWeek"]), // 3
+    P.Person(population: .women, deceased: false, hasAccount: true, anchor: b1, reviews: [.inactive], lists: ["noPush"]), // 4
+    P.Person(population: .women, deceased: true, hasAccount: false, anchor: b2, lists: ["deathComplete"]),       // 5
+    P.Person(population: .outside, deceased: false, hasAccount: true, anchor: a2, reviews: [.gaps]),             // 6
+    // «مخفيون»: صفوف `hidden_members_report()` بجنسها — لا تختلط بالأعضاء
+    P.Person(population: .men, deceased: false, hasAccount: true, anchor: a1, reviews: [.hidden]),               // 7
+    P.Person(population: .men, deceased: true, hasAccount: false, anchor: nil, reviews: [.hidden]),              // 8 ابن بنت في شجرة النساء
+    P.Person(population: .women, deceased: false, hasAccount: false, anchor: b1, reviews: [.hidden]),            // 9
+]
+func tScope(_ s: F) -> P.Scope {
+    P.scope(tagged, candidates: Array(tagged.indices), branch: s.branch.map { $0 == a1 ? branchA : branchB },
+            reviews: s.reviews, sub: s.sub)
+}
+func tCount(_ s: F, sees: Bool = true, accountsReady: Bool = true) -> Int? {
+    P.count(tScope(s), s, seesOthers: sees, ready: loaded, accountsReady: accountsReady)
+}
+func tRows(_ s: F, sees: Bool = true, accountsReady: Bool = true) -> [P.Section] {
+    P.sections(tScope(s), persons: tagged, s, seesOthers: sees, accountsReady: accountsReady)
+}
+func tListed(_ s: F, sees: Bool = true) -> Int { tRows(s, sees: sees).reduce(0) { $0 + $1.rows.count } }
+func normalized(_ s: F, sees: Bool = true) -> F { var n = s; P.normalize(&n, seesOthers: sees); return n }
+
+check(tRows(F()).map(\.rows), [[0, 1, 2], [3, 4, 5]], "no review → members only, hidden-report rows never mix in")
+check(tRows(F(reviews: [.gaps])).map(\.rows), [[0], [3]], "«بيانات ناقصة» → «الرجال» and «النساء» sections")
+check(tRows(F(reviews: [.gaps])).map(\.population), [.men, .women], "missing data: men then women")
+check(tRows(F(people: [], reviews: [.gaps])).map(\.rows), [[0], [3], [6]], "with «خارج العائلة» picked: its section too")
+check(tRows(F(reviews: [.inactive])).map(\.rows), [[1], [4]], "«غائبون 21 يوماً» → men + women")
+check(tRows(F(reviews: [.gaps, .inactive])).map(\.rows), [[0, 1], [3, 4]], "two review options = either (OR) per population")
+check(tRows(F(reviews: [.notOpened])).map(\.rows), [[0], []], "«لم يفتحوا التطبيق»: a women section even when empty")
+check(tCount(F(reviews: [.notOpened]), accountsReady: false), nil, "«لم يفتحوا» waits for the account lists («—»)")
+check(tRows(F(reviews: [.notOpened]), accountsReady: false).map(\.rows), [[], []], "…and lists nothing before them")
+check(tCount(F(reviews: [.gaps]), accountsReady: false), 2, "«بيانات ناقصة» counts with what arrived (as before)")
+check(tRows(F(sub: "deathComplete")).map(\.rows), [[2], [5]], "old «تاريخ الوفاة مكتمل» list → men + women")
+check(tRows(F(sub: "newThisWeek")).map(\.rows), [[], [3]], "old «انضافوا هذا الأسبوع» list → women added this week too")
+check(tRows(F(sub: "noPush")).map(\.rows), [[1], [4]], "old «لا تصله الإشعارات» list → men + women")
+check(tCount(F(sub: "noPush"), accountsReady: false), nil, "account lists wait for the account lists")
+check(P.effective(F(sub: "noPhone"), seesOthers: true), [.men], "«بلا رقم هاتف» stays men-only (the women's tree has no phones)")
+check(P.waitsForAccounts(F(reviews: [.gaps]), .men), false, "missing data: no wait")
+check(P.waitsForAccounts(F(reviews: [.notOpened]), .women), true, "women «لم يفتحوا» need the account lists")
+check(P.waitsForAccounts(F(people: [.women], accounts: [.with]), .women), false, "women «لهم حساب» = linked node, no wait")
+
+// «مخفيون»: «الرجال» كل ذكر مخفي · «النساء» كل أنثى مخفية
+let hidden = normalized(F(reviews: [.hidden]))
+check(P.hiddenMode(hidden), true, "«مخفيون» = the hidden list mode")
+check(tRows(hidden).map(\.population), [.men, .women], "«مخفيون»: «الرجال» then «النساء»")
+check(tRows(hidden).map(\.rows), [[7, 8], [9]], "every hidden male / female, members never mixed in")
+check(tCount(hidden), 3, "hidden count = rows")
+check(tListed(hidden), 3, "T2: hidden count = rows listed")
+check(P.effective(normalized(F(people: [], reviews: [.hidden])), seesOthers: true), [.men, .women],
+      "«مخفيون» with all three picked: no «خارج العائلة» section (each hidden person sits with his/her gender)")
+let outsideHidden = normalized(F(people: [.outside], reviews: [.hidden]))
+check(outsideHidden.people, [], "«مخفيون» drops the «خارج العائلة» pick (no chip without an option)")
+check(tCount(outsideHidden), 3, "…and shows both genders")
+check(tRows(normalized(F(lives: [.alive], reviews: [.hidden]))).map(\.rows), [[7], [9]], "«مخفيون» + «أحياء»")
+check(tRows(normalized(F(branch: a1, reviews: [.hidden]))).map(\.rows), [[7], []], "«مخفيون» + branch (unknown branch leaves)")
+check(tCount(normalized(F(accounts: [.with], reviews: [.hidden])), accountsReady: false), nil, "hidden men by account wait")
+check(tCount(hidden, sees: false), 2, "monitor: hidden men only (no women in «العائلة» for the monitor)")
+check(normalized(F(reviews: [.gaps, .hidden])).reviews, [.hidden], "«مخفيون» never combines with other review picks")
+check(normalized(F(sub: "noPush", reviews: [.hidden])).sub, nil, "«مخفيون» drops an old list filter")
+check(P.order(normalized(F(reviews: [.hidden])), seesOthers: true, searching: false), .alphabetical, "hidden: A–Z")
+var hiddenByBranch = hidden
+hiddenByBranch.sort = .branches
+check(P.order(hiddenByBranch, seesOthers: true, searching: false), .alphabetical, "hidden has no branch sections → A–Z")
+var hiddenNewest = hidden
+hiddenNewest.sort = .newest
+check(P.order(hiddenNewest, seesOthers: true, searching: false), .newest, "hidden «الأحدث» = newest hidden first")
+check(AdminMembersLogic.opening(review: .hidden), AdminMembersLogic.Opening(reviews: [.hidden]),
+      "hidden landing → page default population, «مخفيون»")
+
+// الورقة: «مخفيون» وحده في مجموعته، وعدده = ما يُرى
+let tSet = P.filterSet(seesOthers: true, result: { tCount($0) }, branchTitle: { _ in "" }, subTitle: { $0 },
+                       branchPicker: { _, _ in "picker" })
+let reviewRows = tSet.groups(F(reviews: [.gaps])).first { $0.id == "review" }!.rows
+check(reviewRows.map(\.title), ["بيانات ناقصة", "لم يفتحوا التطبيق", "غائبون 21 يوماً", "مخفيون"], "review rows")
+check(reviewRows.map(\.count), [2, 1, 2, 3], "each option's count = its men + women rows")
+let pickedHidden = tSet.applying(reviewRows[3].select, to: F(reviews: [.gaps]))
+check(pickedHidden.reviews, [.hidden], "picking «مخفيون» clears the other review picks")
+let backToGaps = tSet.applying(tSet.groups(pickedHidden).first { $0.id == "review" }!.rows[0].select, to: pickedHidden)
+check(backToGaps.reviews, [.gaps], "picking another option clears «مخفيون»")
+let both = tSet.applying(tSet.groups(backToGaps).first { $0.id == "review" }!.rows[2].select, to: backToGaps)
+check(both.reviews, [.gaps, .inactive], "the other three still combine (either)")
+check(tSet.groups(hidden).first { $0.id == "people" }?.rows.map(\.title), ["رجال", "نساء"],
+      "«الأعضاء» under «مخفيون»: men and women only")
+check(tSet.groups(F(people: [.outside])).first { $0.id == "review" }?.rows.last?.count, 3,
+      "«مخفيون» count from an outside-only state = what is shown after picking it")
+check(tSet.snapshot(hidden).items.map(\.title), ["مخفيون", "رجال", "نساء"], "chips: «مخفيون» + the two populations")
+check(tSet.snapshot(hidden).result, 3, "result line = hidden rows")
+let noHiddenSet = P.filterSet(seesOthers: true, showsHidden: false, result: { tCount($0) }, branchTitle: { _ in "" },
+                              subTitle: { $0 }, branchPicker: { _, _ in "picker" })
+check(noHiddenSet.groups(F()).first { $0.id == "review" }?.rows.count, 3, "no access to the report → no «مخفيون» option")
+
+// T2 على كل حالة
+let taggedStates: [F] = [
+    F(reviews: [.gaps]), F(people: [], reviews: [.gaps]), F(lives: [.alive], reviews: [.inactive]),
+    F(people: [.women], reviews: [.gaps, .inactive]), F(sub: "deathComplete"), F(sub: "newThisWeek"),
+    hidden, normalized(F(lives: [.deceased], reviews: [.hidden])), normalized(F(people: [.women], reviews: [.hidden])),
+    F(people: [.men, .women], accounts: [.with], reviews: [.inactive]),
+]
+for (n, s) in taggedStates.enumerated() {
+    check(tCount(s), tListed(s), "tagged state \(n): result count = rows in the list")
+}
+
+// قوائم الصفّ من خارج فهرس الرجال: الفكرة نفسها
+check(P.reviews(deceased: true, missingData: true, account: .idle), [], "deceased: no review list (as for men)")
+check(P.reviews(deceased: false, missingData: true, account: .none), [.gaps], "living, no birth date → «بيانات ناقصة»")
+check(P.reviews(deceased: false, missingData: false, account: .neverOpened), [.notOpened],
+      "linked account with a number, never signed in → «لم يفتحوا التطبيق»")
+check(P.reviews(deceased: false, missingData: false, account: .idle), [.inactive], "linked account idle 21+ days → «غائبون»")
+check(P.reviews(deceased: false, missingData: false, account: .active), [], "active account → nothing")
+check(P.lists(deceased: false, addedThisWeek: true, account: .noDevice, frozen: false, deathComplete: false),
+      ["newThisWeek", "noPush"], "lists: added this week + no notifications")
+check(P.lists(deceased: false, addedThisWeek: false, account: .active, frozen: true, deathComplete: false),
+      ["usingApp", "frozen"], "lists: using the app + suspended")
+check(P.lists(deceased: true, addedThisWeek: true, account: .active, frozen: false, deathComplete: true),
+      ["deathComplete"], "lists: deceased → only the death-date list")
+
+// MARK: - «رجال» = قاعدة الشجرة (إصلاحات المنتقد ٢٠٢٦-١١-٣٠، البند ١): الموقوف والمخفي خارج «رجال»
+
+// ٤ رجال في الشجرة + موقوف + مخفي (كلاهما من فهرس الرجال لكن `inTree` = false)، وامرأتان
+let treeRule: [P.Person] = [
+    P.Person(population: .men, deceased: false, hasAccount: true, anchor: a1),                                  // 0
+    P.Person(population: .men, deceased: false, hasAccount: false, anchor: a2),                                 // 1
+    P.Person(population: .men, deceased: true, hasAccount: false, anchor: b1, lists: ["deathComplete"]),       // 2
+    P.Person(population: .men, deceased: false, hasAccount: true, anchor: b2, reviews: [.gaps]),                // 3
+    P.Person(population: .men, deceased: false, hasAccount: true, anchor: a1, reviews: [.gaps],
+             lists: ["frozen"], inTree: false),                                                                  // 4 موقوف
+    P.Person(population: .men, deceased: false, hasAccount: false, anchor: b1, reviews: [.gaps], inTree: false), // 5 مخفي
+    P.Person(population: .women, deceased: false, hasAccount: true, anchor: a1, lists: ["frozen"]),             // 6
+    P.Person(population: .women, deceased: false, hasAccount: false, anchor: b1),                               // 7
+]
+func trScope(_ s: F) -> P.Scope {
+    P.scope(treeRule, candidates: Array(treeRule.indices), branch: s.branch.map { $0 == a1 ? branchA : branchB },
+            reviews: s.reviews, sub: s.sub)
+}
+func trCount(_ s: F) -> Int? { P.count(trScope(s), s, seesOthers: true, ready: loaded, accountsReady: true) }
+func trRows(_ s: F) -> [[Int]] { P.sections(trScope(s), persons: treeRule, s, seesOthers: true, accountsReady: true).map(\.rows) }
+
+check(trCount(F(people: [.men])), 4, "{رجال} = tree rule: frozen and hidden men left out")
+// T2 مع «اليوم»: حلقة الرجال = `AdminMenCount` على الأعضاء نفسهم (٤ هنا)
+let ring = AdminCensusFigures(men: 4, menAlive: 3, women: 2, womenAlive: 2, outsideLiving: 0)
+check(trCount(F(people: [.men])), ring.value(of: .men), "T2: «رجال» in the list = the «اليوم» men ring")
+check(trRows(F(people: [.men])), [[0, 1, 2, 3]], "frozen/hidden men are not rows of «رجال»")
+check(trCount(F(people: [.men], reviews: [.gaps])), 1, "review lists also use the tree rule (frozen/hidden out)")
+check(trCount(F(people: [.men], lives: [.alive])), 3, "living men: tree rule")
+let frozenMen = F(people: [.men], sub: P.frozenList)
+check(trRows(frozenMen), [[4]], "«القائمة ← حساب موقوف» reads all members: the frozen man is reachable")
+check(trCount(frozenMen), 1, "T2: frozen list count = its rows")
+check(trRows(F(sub: P.frozenList)), [[4], [6]], "frozen list: men + women")
+check(trCount(F(sub: "deathComplete")), 1, "other old lists keep the tree rule")
+for (n, s) in [F(people: [.men]), frozenMen, F(sub: P.frozenList), F(people: [.men], reviews: [.gaps]), F()].enumerated() {
+    check(trCount(s), trRows(s).reduce(0) { $0 + $1.count }, "tree-rule state \(n): count = rows")
+}
+check(P.Person(population: .men, deceased: false, hasAccount: false, anchor: nil).inTree, true,
+      "default: in the tree (women, outside, the hidden report)")
+
+// MARK: - صفوف النساء في نتائج «يحتاج مراجعة» بشكل صفّ الرجل (البند ٦)
+
+var kw = Calendar(identifier: .gregorian)
+kw.timeZone = TimeZone(identifier: "Asia/Kuwait")!
+let today = kw.date(from: DateComponents(year: 2026, month: 11, day: 30, hour: 12))!
+let julySeen = kw.date(from: DateComponents(year: 2026, month: 7, day: 21, hour: 9))!
+let recentSeen = kw.date(byAdding: .day, value: -25, to: today)!
+let fmt: (Date) -> String = { d in
+    let c = kw.dateComponents([.year, .month, .day], from: d)
+    return String(format: "%02d/%02d/%04d", c.day!, c.month!, c.year!)
+}
+typealias ML = AdminMembersLogic
+check(ML.reviewLine(picked: [.inactive], rowReviews: [.inactive], seen: julySeen, female: true, now: today, date: fmt),
+      "آخر دخول 21/07/2026", "«غائبون 21 يوماً»: «آخر دخول 21/07/2026» (like the men rows)")
+check(ML.reviewLine(picked: [.inactive], rowReviews: [.inactive], seen: recentSeen, female: true, now: today, date: fmt),
+      "آخر دخول قبل 25 يوماً", "within 30 days: relative, like the men rows")
+check(ML.reviewLine(picked: [.notOpened], rowReviews: [.notOpened], seen: nil, female: true, now: today, date: fmt),
+      "لم تدخل بعد", "«لم يفتحوا التطبيق»: «لم تدخل بعد»")
+check(ML.reviewLine(picked: [.notOpened], rowReviews: [.notOpened], seen: nil, female: false, now: today, date: fmt),
+      "لم يدخل بعد", "male row (outside the family): «لم يدخل بعد»")
+check(ML.reviewLine(picked: [.gaps], rowReviews: [.gaps], seen: julySeen, female: true, now: today, date: fmt), nil,
+      "«بيانات ناقصة» alone: the usual second line")
+check(ML.reviewLine(picked: [.gaps, .inactive], rowReviews: [.gaps], seen: julySeen, female: true, now: today, date: fmt),
+      nil, "row not in «غائبون» → its usual line")
+check(ML.reviewLine(picked: [], rowReviews: [.inactive], seen: julySeen, female: true, now: today, date: fmt), nil,
+      "no review filter → no review line")
 
 print(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

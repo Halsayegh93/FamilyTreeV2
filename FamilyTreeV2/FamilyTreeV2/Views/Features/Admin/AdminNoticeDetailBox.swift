@@ -30,6 +30,28 @@ enum AdminNoticeText {
         }
     }
 
+    /// عنوان صفّ «تغييرات الأعضاء» في القائمة (إصلاحات المنتقد ٢٠٢٦-١١-٣٠): جملة الإشعار كصفّ الطلب — «تغيّر: تاريخ الميلاد»،
+    /// «فهد أضاف ابنه علي»، «أخفى فلان ابنته فلانة من شجرة النساء.» — والإضافة/الحذف (نصّها اسم أو «الأب: …») نوع الحدث،
+    /// ومعه «الأب: …» إن وُجد. الاسم بعده في سطر «تعديل عضو · الاسم» فلا يُكرَّر هنا
+    static func rowSentence(_ n: AppNotification, person: String) -> String {
+        let body = shortenQuotedNames(n.body).trimmingCharacters(in: .whitespacesAndNewlines)
+        let event = eventTitle(n)
+        if n.details?.selfChild == true { return body.isEmpty ? event : body }
+        switch n.details?.action {
+        case "edit":
+            return body.isEmpty ? event : body
+        case "add":
+            let relative = body.hasPrefix("الأب:") || body.hasPrefix("الزوج:")
+            return relative ? "\(event) — \(body)" : event
+        case "delete":
+            return event
+        default:
+            // الإشعار القديم بلا `details.action`: نصّه، وإلا عنوانه
+            if !body.isEmpty, body != person { return body }
+            return shortenQuotedNames(n.title).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
     /// اسم الشخص المعني (مرة واحدة) — ثلاثة أسماء متتالية «علي محمدحسين عبدالله» (طلب المالك ٢٠٢٦-١١-٠٧)
     static func subjectName(_ n: AppNotification, member: (UUID) -> FamilyMember?) -> String {
         let m = NotificationDetailParts.subjectMember(n, member: member)

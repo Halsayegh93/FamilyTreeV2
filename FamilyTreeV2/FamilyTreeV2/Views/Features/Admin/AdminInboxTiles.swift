@@ -215,6 +215,8 @@ struct AdminInboxFilterStatus<S: Equatable>: View {
     let set: AdminFilterSet<S>
     @Binding var selection: S
     var note: String? = nil
+    /// سطر العدد — «الرسائل» بلا سطر عدد ثانٍ تحت «● 7 رسائل جديدة» (إصلاحات المنتقد ٢٠٢٦-١١-٣٠: سطر عدد واحد)
+    var showsCaption: Bool = true
 
     var body: some View {
         let snapshot = set.snapshot(selection)
@@ -222,7 +224,9 @@ struct AdminInboxFilterStatus<S: Equatable>: View {
             if !snapshot.items.isEmpty {
                 AdminActiveFilterChips(set: set, selection: $selection, snapshot: snapshot)
             }
-            AdminFilterCaption(set: set, note: note, snapshot: snapshot)
+            if showsCaption {
+                AdminFilterCaption(set: set, note: note, snapshot: snapshot)
+            }
         }
     }
 }

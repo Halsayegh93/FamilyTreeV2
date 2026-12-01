@@ -109,7 +109,8 @@ struct FamilyTreeV2App: App {
                     KeyboardDismisser.shared.install()
                     // لمسة إصبع من قرصة الشجرة على صورة شخص لا تُحسب ضغطة (طلب المالك ٢٠٢٦-١٠-٠٩)
                     TreeTapGuard.install()
-                    // بلا اتصال: شاشة البداية فوق التطبيق حتى يرجع (طلب المالك ٢٠٢٦-١٠-٠٨)
+                    // بلا اتصال: التطبيق يعمل على آخر بيانات محفوظة وسطر «بدون اتصال» تحت عنوان رأس التبويب؛ الغطاء على
+                    // شاشة الدخول والتسجيل وحدها (`OfflineHold`، قرار المالك ٢٠٢٦-١٢-٠١)
                     OfflineHold.shared.install(authVM: appState.authVM)
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .networkRestoredAfterHold)) { _ in
@@ -131,7 +132,9 @@ struct FamilyTreeV2App: App {
                         async let d: () = self.appState.notificationVM.verifyDeviceAuthorization()
                         async let p: () = self.appState.authVM.checkUserProfile()
                         async let t: () = self.appState.notificationVM.reRegisterPushTokenIfNeeded()
-                        _ = await (d, p, t)
+                        // صلاحياتي في الإدارة (عضو الفريق) — يصله تغيير المالك عند الرجوع للتطبيق (المنتقد ٢)
+                        async let perms: () = AdminMyPermissions.shared.refresh(for: self.appState.authVM.currentUser)
+                        _ = await (d, p, t, perms)
                     }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .didReceiveAPNSToken)) { note in

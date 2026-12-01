@@ -41,8 +41,12 @@ struct SmsSendingSettingsCard: View {
     var body: some View {
         let value = draft ?? saved
         // لا تعديل قبل معرفة القيم الحالية (النظرة) ولا على سيرفر أقدم بلا الأعمدة
-        let canEdit = SmsPageLogic.settingsEditable(canManageSettings: authVM.canManageSettings,
+        let canEdit = SmsPageLogic.settingsEditable(canManageSettings: authVM.canWriteAppSettings(
+                                                        ["sms_wait_seconds", "sms_per_number_hour", "sms_all_hour",
+                                                         "login_attempts_retention_days"]),
                                                     limitsEditable: overview?.limitsEditable)
+        // الحدود الأربعة للمالك وحده (حارس السيرفر — المنتقد ٢): لغيره القيم و«للمالك فقط»
+        let ownerOnly = AdminPermissionsLogic.isOwnerOnlyColumn("sms_wait_seconds", isOwner: authVM.isOwner)
         SmsSection(title: L10n.t("إعدادات الإرسال", "Sending settings")) {
             VStack(alignment: .leading, spacing: 0) {
                 AdminRowsCardBody(dividerInset: AdminRowDivider.iconInset) {
@@ -69,13 +73,13 @@ struct SmsSendingSettingsCard: View {
                         }
                     } else {
                         SmsValueRow(icon: "hourglass", title: L10n.t("الانتظار بين رمزين", "Wait between two codes"),
-                                    value: L10n.t("\(value.waitSeconds) ثانية", "\(value.waitSeconds) s"))
+                                    value: L10n.t("\(value.waitSeconds) ثانية", "\(value.waitSeconds) s"), ownerOnly: ownerOnly)
                         SmsValueRow(icon: "phone.fill", title: L10n.t("رموز للرقم نفسه في الساعة", "Codes per number per hour"),
-                                    value: L10n.t("حتى \(value.perNumberHour)", "Up to \(value.perNumberHour)"))
+                                    value: L10n.t("حتى \(value.perNumberHour)", "Up to \(value.perNumberHour)"), ownerOnly: ownerOnly)
                         SmsValueRow(icon: "person.3.fill", title: L10n.t("رموز للجميع بالساعة", "Codes for everyone per hour"),
-                                    value: L10n.t("حتى \(value.allHour)", "Up to \(value.allHour)"))
+                                    value: L10n.t("حتى \(value.allHour)", "Up to \(value.allHour)"), ownerOnly: ownerOnly)
                         SmsValueRow(icon: "archivebox.fill", title: L10n.t("حفظ «طلبات رمز الدخول»", "Keep “Sign-in code requests”"),
-                                    value: SmsText.days(value.retentionDays))
+                                    value: SmsText.days(value.retentionDays), ownerOnly: ownerOnly)
                     }
                     SmsSenderRow(sender: sender, canChange: authVM.isOwner) {
                         actions.box = authVM.isOwner ? .sender : .senders
@@ -91,7 +95,7 @@ struct SmsSendingSettingsCard: View {
                                                               "Shows the countries enabled on the KWT SMS account"))))
                     SmsMessagePreviewRow()
                 }
-                Text(footnote(canEdit: canEdit))
+                Text(footnote(canEdit: canEdit, ownerOnly: ownerOnly))
                     .dsFont(.subtitle)
                     .foregroundColor(saveFailed ? DS.Color.error : DS.Color.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -112,15 +116,17 @@ struct SmsSendingSettingsCard: View {
     /// المرسل: من النظرة، وإلا الافتراضي
     private var sender: SmsOverview.Sender { overview?.sender ?? SmsOverview.Sender() }
 
-    private func footnote(canEdit: Bool) -> String {
+    private func footnote(canEdit: Bool, ownerOnly: Bool) -> String {
         if saveFailed {
             return L10n.t("تعذّر الحفظ، وأُعيدت القيم المحفوظة. يرجى التحقق من الاتصال والمحاولة مرة أخرى.",
                           "Couldn't save — the saved values are back. Check the connection and retry.")
         }
         let perSecond = overview?.limits.allPerSecond ?? SmsOverview.Limits().allPerSecond
         let fact = L10n.t("حدّ الثانية ثابت في السيرفر: حتى \(perSecond).", "The per-second limit is fixed on the server: up to \(perSecond).")
-        return canEdit ? L10n.t("تُحفظ تلقائياً وتسري على الطلب التالي. ", "Saved automatically; applies to the next request. ") + fact
-                       : AdminPageHeader.readOnlyText + ". " + fact
+        if canEdit {
+            return L10n.t("تُحفظ تلقائياً وتسري على الطلب التالي. ", "Saved automatically; applies to the next request. ") + fact
+        }
+        return (ownerOnly ? AdminAppLogic.ownerOnlyNote : AdminPageHeader.readOnlyText) + ". " + fact
     }
 
     private func stepperRow(_ icon: String, _ label: String, note: String? = nil, _ value: Int,

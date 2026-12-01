@@ -35,15 +35,39 @@ let facts: [L.Fact] = [
 let c = L.counts(facts)
 check(c[.all], 8, "all = every row")
 check(c[.action], 4, "needs action = derived + pending + review child")
-check(c[.changes], 2, "member changes")
-check(c[.team], 1, "team activity")
+// القرار ٥ (٢٠٢٦-١١-٣٠) + إصلاحات المنتقد (البند ١٠): «النشاط» = تغيير عضو (0) + نشاط الفريق (4) + طلب عولج (7)؛ الابن المضاف
+// «راجعه» (6) في «يحتاج إجراء» وحده — كل إشعار في مربّع واحد
+check(c[.activity], 3, "activity = member change + team activity + handled request")
+check((c[.action] ?? 0) + (c[.activity] ?? 0) + (c[.system] ?? 0), c[.all] ?? -1,
+      "the three tiles account for every listed notice (sum = all)")
+for (i, fact) in facts.enumerated() {
+    check(L.tiles.filter { L.matches(fact, $0) }.count, 1, "notice \(i) sits in exactly one tile")
+}
+check(L.matches(L.Fact(category: .action, needsAction: false, date: today), .activity), true,
+      "handled request notice → «النشاط»")
+check(L.matches(L.Fact(category: .action, needsAction: false, date: today), .action), false,
+      "handled request is not «يحتاج إجراء»")
+check(L.matches(L.Fact(category: .changes, needsAction: true, date: today), .activity), false,
+      "a member change that needs action is counted once — under «يحتاج إجراء»")
+check(F.allCases, [.all, .action, .activity, .system], "four filters: all (no tile) + three tiles")
+check(L.tiles, [.action, .activity, .system], "header tiles: needs action · activity · system")
+check(L.tileCount(.activity, counts: c, ready: true), 3, "activity tile counts both kinds")
+check(L.tileCount(.system, counts: [:], ready: true), 0, "tile shows a dim zero once data arrived")
+check(L.tileCount(.action, counts: c, ready: false), nil, "tile «—» before data")
+check(L.toggled(.all, tapped: .activity), .activity, "tap a tile selects it")
+check(L.toggled(.activity, tapped: .activity), .all, "tap the selected tile = all (no selection)")
+check(L.toggled(.activity, tapped: .system), .system, "tap another tile moves the selection")
+check(L.matches(L.Fact(category: .changes, needsAction: false, date: today), .activity), true, "member change ∈ activity")
+check(L.matches(L.Fact(category: .team, needsAction: false, date: today), .activity), true, "team activity ∈ activity")
+check(L.matches(L.Fact(category: .system, needsAction: false, date: today), .activity), false, "system ∉ activity")
+check(L.Filter.activity.title, "النشاط", "activity title")
 check(c[.system], 1, "system")
 check(L.chipCount(.all, counts: c, ready: true), nil, "no count on «الكل»")
 check(L.chipCount(.action, counts: c, ready: true), 4, "count on «يحتاج إجراء»")
 check(L.chipCount(.action, counts: c, ready: false), nil, "no count before data")
 check(L.chipCount(.action, counts: [.action: 0], ready: true), nil, "no zero count")
 check(L.chipCount(.system, counts: c, ready: true), nil, "only «يحتاج إجراء» carries a count (mock 11)")
-check(L.chipCount(.changes, counts: c, ready: true), nil, "no count on «تغييرات الأعضاء»")
+check(L.chipCount(.activity, counts: c, ready: true), nil, "no chip count on «النشاط»")
 
 // MARK: الأقسام
 let s = L.sections(facts, calendar: cal)

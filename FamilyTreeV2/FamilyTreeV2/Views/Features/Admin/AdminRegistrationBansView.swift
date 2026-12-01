@@ -36,7 +36,7 @@ struct AdminRegistrationBansView: View {
     /// منع رقم ورفعه: صلاحية الدور × «يعدّل» في الجدول
     private var canBan: Bool { authVM.canManageBannedPhones && authVM.adminCanEdit(.teamRegistration) }
     /// مفتاح «السماح بالتسجيل»
-    private var canEditRules: Bool { authVM.canManageSettings && authVM.adminCanEdit(.teamRegistration) }
+    private var canEditRules: Bool { authVM.canWriteAppSettings(["allow_new_registrations"]) }
 
     private func loadBans() async {
         bansHealth = AdminTeamLogic.seeded(bansHealth, hasData: !authVM.bannedPhones.isEmpty).beginning()
@@ -412,15 +412,13 @@ struct AddBanSheet: View {
             dismiss()
             return
         }
-        let success = await authVM.banPhone(cleanPhone, reason: trimmedReason.isEmpty ? nil : trimmedReason)
+        let outcome = await authVM.banPhoneOutcome(cleanPhone, reason: trimmedReason.isEmpty ? nil : trimmedReason)
 
-        if success {
+        if outcome == .banned {
             dismiss()
         } else {
-            errorMessage = t(
-                "تعذّر منع الرقم. قد يكون ممنوعاً بالفعل.",
-                "Couldn't block the number. It may already be blocked."
-            )
+            // الرقم المحمي (المالك أو أحد الفريق): «لا يمكن منع رقم المالك أو أحد فريق الإدارة» (`protected_phone`)
+            errorMessage = outcome.failureMessage
         }
         isLoading = false
     }

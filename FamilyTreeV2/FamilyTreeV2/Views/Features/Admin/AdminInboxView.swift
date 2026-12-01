@@ -114,6 +114,19 @@ nonisolated enum AdminInboxMessageLogic {
         return fixed + extras
     }
 
+    /// الأنواع التي يجمعها مربّع نوع في الرأس: نوعه وحده، و«أخرى» (آخر المربّعات) كل نوع بلا مربّع — «أخرى» و«اعتراض» وأي نوع
+    /// قديم (إصلاحات المنتقد ٢٠٢٦-١١-٣٠) — فمجموع المربّعات = كل الرسائل، وضغطه يعرض ما عدّه (T2)
+    static func tileKinds(_ tile: String, fixed: [String], present: [String]) -> Set<String> {
+        guard tile == fixed.last else { return [tile] }
+        let boxed = Set(fixed.dropLast())
+        return Set(present.filter { !boxed.contains($0) }).union([tile])
+    }
+
+    /// رقم مربّع النوع: رسائل كل أنواعه (`tileKinds`)
+    static func tileCount(_ tile: String, fixed: [String], kinds: [String: Int]) -> Int {
+        tileKinds(tile, fixed: fixed, present: Array(kinds.keys)).reduce(0) { $0 + (kinds[$1] ?? 0) }
+    }
+
     /// المعدود بعد الرقم («12 رسالة»): ١ رسالة، ٢ رسالتان، ٣–١٠ رسائل، ١١–٩٩ رسالة، وغيرها مفرد
     static func noun(_ n: Int) -> String {
         L10n.t(arabicNoun(n, one: "رسالة", two: "رسالتان", few: "رسائل", many: "رسالة"), n == 1 ? "message" : "messages")
@@ -210,8 +223,11 @@ struct AdminInboxView: View {
         AdminPage(header: header(m), lead: inboxBand == nil ? lead(m) : embeddedLead(m), layout: .list,
                   content: AnyView(rows(m)), updatedAt: health.lastGood,
                   bandAccessory: inboxBand == nil || !showsFilterBar(m) ? nil
-                    : AnyView(AdminMembersFilterBar(query: $search, activeCount: m.set.activeCount(filters)) {
-                        showsFilters = true
+                    : AnyView(VStack(alignment: .leading, spacing: DS.Spacing.md) {
+                        AdminHeaderTiles(items: kindTiles(m))
+                        AdminMembersFilterBar(query: $search, activeCount: m.set.activeCount(filters)) {
+                            showsFilters = true
+                        }
                     }))
             .refreshable { await reload(force: true) }
             // شريط التحديد السفلي — مثبّت، وآخر رسالة تبقى فوقه
@@ -299,6 +315,8 @@ struct AdminInboxView: View {
         let ready: Bool
         let unread: Int
         let awaiting: Int
+        /// عدد كل نوع في كل الرسائل — أرقام مربّعات الأنواع (عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠، الجزء ٦)
+        let kinds: [String: Int]
     }
 
     private func makeModel() -> Model {
@@ -325,7 +343,8 @@ struct AdminInboxView: View {
                      set: Self.filterSet(facts: searched.map(\.fact), ready: ready),
                      ready: ready,
                      unread: all.reduce(0) { $0 + ($1.fact.unread ? 1 : 0) },
-                     awaiting: all.reduce(0) { $0 + ($1.fact.pending ? 1 : 0) })
+                     awaiting: all.reduce(0) { $0 + ($1.fact.pending ? 1 : 0) },
+                     kinds: all.reduce(into: [:]) { $0[$1.fact.kind, default: 0] += 1 })
     }
 
     /// نفس مطابقة بحث الطلبات (`NameSearch`): كل كلمة بداية كلمة بالترتيب في الاسم أو النص، أو الرقم (أرقاماً فقط)
@@ -344,8 +363,7 @@ struct AdminInboxView: View {
     private static func filterSet(facts: [AdminInboxMessageLogic.Fact],
                                   ready: Bool) -> AdminFilterSet<AdminInboxMessageLogic.Filters> {
         typealias L = AdminInboxMessageLogic
-        let fixed = ["استفسار", "اقتراح", "شكوى", "أخرى"].map { ContactCategoryInfo.from(raw: $0).title }
-        let kinds = L.kindOrder(fixed: fixed, facts: facts)
+        let kinds = L.kindOrder(fixed: fixedKinds.map(\.title), facts: facts)
         let count: (L.Filters) -> Int? = { ready ? L.count(facts, $0) : nil }
         return AdminFilterSet(noun: L.noun, resultCount: count) { s in
             let statuses = L.Status.allCases.filter { $0 != .all }.map { status -> AdminFilterOption<L.Status> in
@@ -394,7 +412,41 @@ struct AdminInboxView: View {
                             label: L10n.t("بانتظار الرد", "awaiting reply"),
                             health: itemHealth, tap: .action { land(.awaiting) }, retry: retry),
         ]
-        return AdminPageHeader(back: backTitle, title: Self.title, readOnly: !canEdit, items: items, actions: actions)
+        return AdminPageHeader(back: backTitle, title: Self.title, readOnly: !canEdit, items: items, actions: actions,
+                               accessory: showsFilterBar(m) ? AnyView(AdminHeaderTiles(items: kindTiles(m))) : nil)
+    }
+
+    // MARK: مربّعات الأنواع (عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠، الجزء ٦)
+
+    /// الأنواع الأربعة الثابتة (الصفّ والمربّع والورقة من مصدر واحد — `ContactCategoryInfo`)
+    private static let fixedKinds = ["استفسار", "اقتراح", "شكوى", "أخرى"].map { ContactCategoryInfo.from(raw: $0) }
+
+    /// استفسار · اقتراح · شكوى · أخرى — مربّعات أعداد على الكحلي بدل شرائح الأنواع، و«كل الأنواع» = بلا تحديد. الرقم =
+    /// كل رسائل النوع («أخرى» = كل نوع بلا مربّع، ومنه «اعتراض»)، والضغط يعرضها وحدها (فأول رقم تحت الرأس هو نفسه — T2)،
+    /// والضغط على المختار يرجع الكل. البحث يبقى كما هو (إصلاحات المنتقد ٢٠٢٦-١١-٣٠)
+    private func kindTiles(_ m: Model) -> [AdminHeaderItem] {
+        let fixed = Self.fixedKinds.map(\.title)
+        return Self.fixedKinds.map { info in
+            let n = m.ready ? Logic.tileCount(info.title, fixed: fixed, kinds: m.kinds) : nil
+            let kinds = Logic.tileKinds(info.title, fixed: fixed, present: Array(m.kinds.keys))
+            var item = AdminHeaderItem(id: "kind." + info.title, value: n, label: info.title,
+                                       tap: .action { selectKind(kinds) },
+                                       spoken: n.map { L10n.t("\(info.title)، \($0)", "\(info.title), \($0)") },
+                                       icon: info.tileIcon)
+            item.selected = !filters.kinds.isEmpty && filters.kinds == kinds
+            return item
+        }
+    }
+
+    private func selectKind(_ kinds: Set<String>) {
+        withAnimation(reduceMotion ? nil : DS.Anim.snappy) {
+            if filters.kinds == kinds {
+                filters = Logic.Filters(statuses: filters.statuses)
+            } else {
+                // البحث لا يُمسح — المربّع يضيّق ما يُرى
+                filters = Logic.Filters(statuses: [], kinds: kinds)
+            }
+        }
     }
 
     /// رقم الرأس يفتح قائمته: «الحالة» وحدها وبلا بحث — فأول رقم تحت الشريط = الرقم المضغوط (T2)
@@ -426,14 +478,17 @@ struct AdminInboxView: View {
         })
     }
 
-    /// تحت رأس «الوارد»: الشرائح المفعّلة وسطر العدد (شكل «العائلة») ← «● 7 رسائل جديدة … تحديد الكل كمقروء»
+    /// تحت رأس «الوارد»: الشرائح المفعّلة ← سطر عدد واحد (العيّنة الجزء ٦، إصلاحات المنتقد ٢٠٢٦-١١-٣٠): «● 7 رسائل جديدة …
+    /// تحديد الكل كمقروء» — وسطر «12 رسالة · الأحدث أولاً» حين لا جديد فقط
     private func embeddedLead(_ m: Model) -> AnyView? {
-        let status = showsFilterBar(m) && m.ready
         let unreadLine = m.ready && m.unread > 0 && !isSelectMode
+        let status = showsFilterBar(m) && m.ready
+            && (!unreadLine || !m.set.snapshot(filters).items.isEmpty)
         guard status || unreadLine else { return nil }
         return AnyView(VStack(alignment: .leading, spacing: DS.Spacing.xs) {
             if status {
-                AdminInboxFilterStatus(set: m.set, selection: $filters, note: L10n.t("الأحدث أولاً", "Newest first"))
+                AdminInboxFilterStatus(set: m.set, selection: $filters, note: L10n.t("الأحدث أولاً", "Newest first"),
+                                       showsCaption: !unreadLine)
             }
             if unreadLine {
                 unreadRow(m.unread)
@@ -658,52 +713,35 @@ struct AdminInboxView: View {
     /// الاسم (سطران) وفي طرفه الوقت ونقطة «جديد» · المقتطف سطران · النوع بلونه («تمّت المعالجة» إن عولجت) ثم رقم
     /// الرد وزرّ «واتساب» (طلب المالك ٢٠٢٦-١١-١١ «حط رقمه وزر رسالة للواتساب»)
     private func messageRow(_ entry: Entry, picked: Bool, position: DSGroupPosition) -> some View {
-        let preview = ContactParser.message(from: entry.msg)
-        return DSNoticeRow(title: entry.msg.member?.displayFullName ?? L10n.t("عضو", "Member"),
-                           time: entry.date.map { Self.relativeShort($0) } ?? "",
-                           unread: entry.fact.unread, tint: AppSection.admin.ink) {
-            HStack(spacing: DSNoticeMetrics.selectGap) {
-                if isSelectMode {
-                    DSNoticeSelectCircle(picked: picked, tint: AppSection.admin.ink)
-                }
-                avatar(for: entry.msg.member, kind: entry.info)
-            }
-        } detail: {
-            if !preview.isEmpty {
-                DSNoticeText(text: preview, unread: entry.fact.unread, lines: 2, role: .subtitle)
-            }
-            metaLine(entry)
+        // صفّ الطلبات المعتمد (عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠، الجزء ٦): مربّع النوع بلونه وحرف المرسل على ركنه ←
+        // الاسم والوقت ونقطة «جديد» ← «النوع · المقتطف» ← «تمّت المعالجة» ← الرقم و«واتساب»
+        let member = entry.msg.member
+        let model = AdminInboxRowModel(
+            name: member?.displayFullName ?? L10n.t("عضو", "Member"),
+            avatarName: member?.firstName ?? "؟",
+            avatarURL: member?.avatarUrl,
+            avatarTint: member?.roleColor ?? DS.Color.primary,
+            typeIcon: entry.info.icon,
+            typeFill: Self.kindFill(entry.info),
+            typeWord: entry.info.title,
+            typeInk: entry.info.color,
+            time: entry.date.map { Self.relativeShort($0) } ?? "",
+            ask: ContactParser.message(from: entry.msg),
+            pills: entry.fact.handled ? [.init(title: Logic.Status.handled.title, tone: .ok)] : [],
+            isNew: entry.fact.unread)
+        let reply = isSelectMode ? nil : Self.replyPhone(entry.msg).flatMap { phone in
+            KuwaitPhone.whatsappURL(phone).map { (phone, $0) }
         }
-        .dsGroupedRow(position, radius: DS.Hub.cardRadius,
-                      dividerInset: DSNoticeMetrics.dividerInset(icon: DS.Icon.avatarRow, selecting: isSelectMode),
-                      highlight: isSelectMode && picked ? AppSection.admin.ink.opacity(DS.Opacity.tintFill) : nil)
+        return AdminInboxRow(model: model, position: position, selecting: isSelectMode, picked: picked,
+                             footer: reply.map { AnyView(replyLine(phone: $0.0, whatsapp: $0.1)) })
     }
 
-    /// النوع (+ «تمّت المعالجة») ثم الرقم وزرّ «واتساب» في السطر نفسه — تحته إن ضاق (الخط الأكبر)
-    @ViewBuilder
-    private func metaLine(_ entry: Entry) -> some View {
-        let tags = HStack(spacing: DS.Spacing.sm) {
-            kindLabel(entry.info)
-            if entry.fact.handled { handledLabel }
-        }
-        if !isSelectMode, let phone = Self.replyPhone(entry.msg), let whatsapp = KuwaitPhone.whatsappURL(phone) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: DS.Spacing.sm) {
-                    tags
-                    Spacer(minLength: DS.Spacing.xs)
-                    phoneText(phone)
-                    whatsappChip(whatsapp)
-                }
-                VStack(alignment: .leading, spacing: DS.Spacing.xs) {
-                    tags
-                    HStack(spacing: DS.Spacing.sm) {
-                        phoneText(phone)
-                        whatsappChip(whatsapp)
-                    }
-                }
-            }
-        } else {
-            tags
+    /// رقم الرد وزرّ «واتساب» (طلب المالك ٢٠٢٦-١١-١١ «حط رقمه وزر رسالة للواتساب»)
+    private func replyLine(phone: String, whatsapp: URL) -> some View {
+        HStack(spacing: DS.Spacing.sm) {
+            phoneText(phone)
+            whatsappChip(whatsapp)
+            Spacer(minLength: 0)
         }
     }
 
@@ -731,50 +769,10 @@ struct AdminInboxView: View {
         return phone.isEmpty ? nil : phone
     }
 
-    /// نوع الرسالة بلونه تحت المقتطف (أيقونة صغيرة + الاسم، ١٣)
-    private func kindLabel(_ info: ContactCategoryInfo) -> some View {
-        Label {
-            Text(info.title).dsFont(.chip).lineLimit(1)
-        } icon: {
-            Image(dsSymbol: info.icon).dsGlyph(DS.Glyph.xs)
-        }
-        .labelStyle(DSNoticeMetaLabelStyle())
-        .foregroundColor(info.color.dsReadableGlyph)
-    }
-
-    /// «✓ تمّت المعالجة» — كلمة لا لون وحده (القائمة تجمع المعالَج وغيره حين «الحالة» = الكل)
-    private var handledLabel: some View {
-        Label {
-            Text(Logic.Status.handled.title).dsFont(.chip).lineLimit(1)
-        } icon: {
-            Image(systemName: "checkmark").dsGlyph(DS.Glyph.xs, weight: .semibold)
-        }
-        .labelStyle(DSNoticeMetaLabelStyle())
-        .foregroundColor(DS.Color.success)
-    }
-
-    /// صورة المرسل — وعلى ركنها أيقونة نوع الرسالة بتعبئته (رمز أبيض بحلقة بلون السطح)
-    private func avatar(for member: FamilyMember?, kind info: ContactCategoryInfo) -> some View {
-        DSMemberAvatar(
-            name: member?.firstName ?? "?",
-            avatarUrl: member?.avatarUrl,
-            size: DS.Icon.avatarRow,
-            roleColor: member?.roleColor ?? DS.Color.primary
-        )
-        .overlay(alignment: .bottomTrailing) {
-            Image(dsSymbol: info.icon)
-                .dsGlyph(DSNoticeMetrics.kindBadgeGlyph, weight: .bold)
-                .foregroundColor(DS.Color.textOnPrimary)
-                .frame(width: DSNoticeMetrics.kindBadge, height: DSNoticeMetrics.kindBadge)
-                .background(Circle().fill(Self.kindFill(info)))
-                .overlay(Circle().strokeBorder(DS.Color.surface, lineWidth: DS.Border.widthBold))
-                .offset(x: L10n.isArabic ? -DS.Spacing.xs : DS.Spacing.xs, y: DS.Spacing.xs)
-        }
-        .accessibilityHidden(true)
-    }
-
     /// تعبئة ثابتة تحت الرمز الأبيض لكل نوع (لا تفتح في الداكن)
     private static func kindFill(_ info: ContactCategoryInfo) -> Color {
+        if info.color == DS.Color.inboxReportInk { return DS.Color.inboxReportFill }
+        if info.color == DS.Color.slate { return DS.Color.slateFill }
         if info.color == DS.Color.sadu { return DS.Color.saduFill }
         if info.color == DS.Color.palm { return DS.Color.palmFill }
         if info.color == DS.Color.accent { return DS.Color.goldFill }
@@ -1259,20 +1257,27 @@ struct ContactCategoryInfo {
     let title: String
     let icon: String
     let color: Color
+    /// رمز مربّع العدد على الكحلي (خطّي صغير)
+    var tileIcon: String = "envelope"
 
+    /// ألوان العيّنة (تنظيم الإدارة ٢٠٢٦-١١-٣٠، الجزء ٦): استفسار بترولي · اقتراح ذهبي · شكوى بنفسجي داكن (القرار ٦ — الأحمر
+    /// لـ«عاجل» وحده) · أخرى رصاصي
     static func from(raw: String) -> ContactCategoryInfo {
         let trimmed = raw.trimmingCharacters(in: .whitespaces)
         switch trimmed {
         case "شكوى", "complaint", "Complaint":
-            return .init(title: L10n.t("شكوى", "Complaint"), icon: "exclamationmark.bubble.fill", color: DS.Color.sadu)
+            return .init(title: L10n.t("شكوى", "Complaint"), icon: "flag.fill", color: DS.Color.inboxReportInk,
+                         tileIcon: "flag")
         case "اقتراح", "suggestion", "Suggestion":
-            return .init(title: L10n.t("اقتراح", "Suggestion"), icon: "lightbulb.fill", color: DS.Color.palm)
+            return .init(title: L10n.t("اقتراح", "Suggestion"), icon: "star.fill", color: DS.Color.accent, tileIcon: "star")
         case "استفسار", "inquiry", "Inquiry":
-            return .init(title: L10n.t("استفسار", "Inquiry"), icon: "questionmark.bubble.fill", color: AppSection.admin.ink)
+            return .init(title: L10n.t("استفسار", "Inquiry"), icon: "bubble.left.fill", color: DS.Color.sea,
+                         tileIcon: "bubble.left")
         case "اعتراض", "appeal", "Appeal":
-            return .init(title: L10n.t("اعتراض", "Appeal"), icon: "hand.raised.fill", color: DS.Color.sea)
+            return .init(title: L10n.t("اعتراض", "Appeal"), icon: "hand.raised.fill", color: AppSection.admin.ink,
+                         tileIcon: "hand.raised")
         case "أخرى", "other", "Other":
-            return .init(title: L10n.t("أخرى", "Other"), icon: "ellipsis.message.fill", color: DS.Color.accent)
+            return .init(title: L10n.t("أخرى", "Other"), icon: "ellipsis", color: DS.Color.slate, tileIcon: "ellipsis")
         default:
             return .init(title: trimmed.isEmpty ? "—" : trimmed, icon: "envelope.fill", color: DS.Color.textSecondary)
         }

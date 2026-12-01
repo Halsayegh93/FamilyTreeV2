@@ -1,12 +1,13 @@
-// «الأخطاء» في لوحة الإدارة (طلب المالك ٢٠٢٦-١١-٢٦): يقرأ ما وصل Sentry من الآيفون والأندرويد والموقع — للمالك وحده.
+// «الأخطاء» في لوحة الإدارة (طلب المالك ٢٠٢٦-١١-٢٦): يقرأ ما وصل Sentry من الآيفون والأندرويد والموقع — للمالك، ولمن
+// سمح له المالك بقسم «التطبيق» (staff_allows('app', 'read') على السيرفر بجلسته؛ ٢٠٢٦-١١-٣٠، الترحيل 20261130210000).
 //
 // النداء: POST بجلسة المستخدم، الجسم {action:"list", days:1|7|30} أو {action:"detail", id:"<رقم الخطأ>"}.
 // السرّ: SENTRY_READ_TOKEN في Edge Secrets (مفتاح قراءة فقط) — لا يخرج من السيرفر ولا يدخل التطبيق.
 // بلا سرّ: {ok:true, configured:false} — الصفحة تقول «لم يُربط بعد».
-// الأخطاء: {ok:false, error:{code}} — owner_only · bad_request · sentry_error · not_found.
+// الأخطاء: {ok:false, error:{code}} — forbidden · auth_unavailable · bad_request · sentry_error · not_found.
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { handleCors, validatePost, json } from "../_shared/cors.ts";
-import { authenticateRequest, parseBody } from "../_shared/auth.ts";
+import { authenticateRequest, parseBody, staffAllows } from "../_shared/auth.ts";
 import { buildDetail, buildList, periodFor, PERIODS, type DiscoverRow, type RawEvent, type SentryIssue } from "./shape.ts";
 
 const ORG = Deno.env.get("SENTRY_ORG") ?? "almohaliapp";
@@ -54,9 +55,14 @@ async function detail(token: string, id: string) {
 serve(async (req) => {
   const cors = handleCors(req); if (cors) return cors;
   const method = validatePost(req); if (method) return method;
-  const auth = await authenticateRequest(req, ["owner"]);
+  const auth = await authenticateRequest(req, ["owner", "admin", "monitor", "supervisor"]);
   if (auth instanceof Response) {
-    return auth.status === 403 ? json(403, { ok: false, error: { code: "owner_only" } }) : auth;
+    return auth.status === 403 ? json(403, { ok: false, error: { code: "forbidden" } }) : auth;
+  }
+  if (auth.role !== "owner") {
+    const allowed = await staffAllows(req, "app", "read");
+    if (allowed === null) return json(503, { ok: false, error: { code: "auth_unavailable" } });
+    if (!allowed) return json(403, { ok: false, error: { code: "forbidden" } });
   }
   const body = await parseBody<{ action?: string; days?: number; id?: string }>(req);
   if (body instanceof Response) return json(400, { ok: false, error: { code: "bad_request" } });

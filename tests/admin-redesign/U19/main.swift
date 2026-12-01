@@ -26,8 +26,10 @@ let oldIds = ["inbox.requests", "inbox.messages", "inbox.settings",
 for id in oldIds {
     check(Tool(rawValue: id) != nil, true, "old id kept: \(id)")
 }
-check(Tool.allCases.count, oldIds.count + 1, "only one id added (access.devices)")
+check(Tool.allCases.count, oldIds.count + 3, "ids added: access.devices, app.visible, app.rules")
 check(Tool(rawValue: "access.devices")?.home, .devices, "new id access.devices opens «الأجهزة والإشعارات»")
+check(Tool(rawValue: "app.visible")?.home, .visibleLists, "new id app.visible opens «الأقسام والقوائم»")
+check(Tool(rawValue: "app.rules")?.home, .memberRules, "new id app.rules opens «قواعد الأعضاء»")
 
 // MARK: القسم والبيت
 
@@ -78,6 +80,17 @@ check(homes("طلبات رمز الدخول"), [.sms], "«طلبات رمز ال
 check(homes("يحتاج انتباهك"), [.inboxRoot], "old «يحتاج انتباهك» finds the inbox root")
 check(homes("kwt"), [.sms], "«kwt» finds the SMS page")
 check(homes("سنتري"), [.errors], "«سنتري» finds the errors page")
+// إصلاحات المنتقد ٢٠٢٦-١١-٣٠: «اعتماد الأخبار» بيته «الأقسام والقوائم»، و«حدّ التعديلات»/«قواعد الأعضاء» بيتهما صفحة القواعد
+check(homes("اعتماد الأخبار"), [.visibleLists], "«اعتماد الأخبار» finds «الأقسام والقوائم»")
+check(homes("اعتماد").contains(.visibleLists), true, "«اعتماد» finds «الأقسام والقوائم»")
+check(homes("اعتماد").contains(.memberRules), false, "«اعتماد» no longer finds the rules page")
+check(homes("اعتماد").contains(.appRoot), false, "«اعتماد» no longer lands on the system root")
+check(homes("قواعد الأعضاء"), [.memberRules], "«قواعد الأعضاء» finds the rules page")
+check(homes("حدّ التعديلات"), [.memberRules], "«حدّ التعديلات» finds the rules page")
+check(homes("حد التعديلات"), [.memberRules], "«حد التعديلات» (no shadda) finds the rules page")
+check(homes("الأقسام والقوائم"), [.visibleLists], "«الأقسام والقوائم» finds its page")
+check(Tool.appVisible.areaKey, "app", "app.visible is in «التطبيق والنظام» (owner)")
+check(Tool.appRules.areaKey, "app", "app.rules is in «التطبيق والنظام» (owner)")
 check(found("   ").isEmpty, true, "blank query finds nothing")
 // النصوص الظاهرة تُطابق أيضاً (العنوان، الوصف، المكان)
 check(AdminCatalogLogic.tools(matching: "إحصاءات العائلة", among: [.metricsFamily],

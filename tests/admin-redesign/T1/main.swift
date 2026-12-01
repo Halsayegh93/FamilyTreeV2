@@ -67,5 +67,27 @@ check(TreeHeaderCount.arabic(2), "فردان", "فردان")
 check(TreeHeaderCount.arabic(1100), "1,100 فرد", "1,100 فرد")
 check(TreeHeaderCount.english(2728), "2,728 members", "English")
 
+// «موقعك» (المالك ٢٠٢٦-١١-٣٠ «ابى الشجرة كاملة بالمنتصف»): صفوف الإخوة كلها بمنتصف الشاشة، وإن لم تتّسع فالعضو نفسه
+do {
+    let avail = CGRect(x: 0, y: 100, width: 400, height: 600)   // منتصفها العمودي ٤٠٠
+    let s: CGFloat = 1
+    // ١٢ أخاً ٣ في الصف: الكتلة ٣٠٠×٤٨٠ تتّسع — مركزها بالمنتصف والعضو (آخر صف، طرفه) في مكانه منها
+    let family = CGRect(x: 1000, y: 500, width: 300, height: 480)
+    let faris = CGRect(x: 1000, y: 920, width: 90, height: 60)
+    let o = TreeFocusCamera.familyCentered(member: faris, family: family, avail: avail, bandMidX: 200, scale: s)
+    check(family.midX * s + o.width, 200, "العائلة أفقياً بمنتصف الشاشة")
+    check(family.midY * s + o.height, 400, "العائلة عمودياً بمنتصف المساحة")
+    // عائلة أعرض من الشاشة: العضو نفسه بالمنتصف أفقياً، والعمودي للعائلة ما اتّسعت
+    let wide = CGRect(x: 0, y: 500, width: 1200, height: 200)
+    let me = CGRect(x: 1100, y: 600, width: 90, height: 60)
+    let w = TreeFocusCamera.familyCentered(member: me, family: wide, avail: avail, bandMidX: 200, scale: s)
+    check(me.midX * s + w.width, 200, "عائلة أعرض من الشاشة → العضو بالمنتصف أفقياً")
+    check(wide.midY * s + w.height, 400, "…والعائلة بالمنتصف عمودياً")
+    // بلا أب ظاهر: العضو وحده بالمنتصف
+    let solo = TreeFocusCamera.familyCentered(member: me, family: nil, avail: avail, bandMidX: 200, scale: s)
+    check(me.midX * s + solo.width, 200, "بلا عائلة → العضو أفقياً")
+    check(me.midY * s + solo.height, 400, "بلا عائلة → العضو عمودياً")
+}
+
 print(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

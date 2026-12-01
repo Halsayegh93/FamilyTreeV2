@@ -74,8 +74,9 @@ nonisolated struct AdminMembersLanding: Hashable {
     /// نفس قيم `AdminLifeFilter` (all · alive · deceased)
     nonisolated enum Life: String, CaseIterable, Hashable { case all, alive, deceased }
     /// قائمة مراجعة تُدفع فوق الجذر (الرجوع يعود للجذر) — نفس قيم `AdminMemberReview`
-    /// («4 مشكلات في الشجرة» في «اليوم» ← «العائلة» ثم «مشكلات» فوقها)
-    nonisolated enum Review: String, CaseIterable, Hashable { case living, death, gaps, problems, notOpened, inactive }
+    /// («4 مشكلات في الشجرة» في «اليوم» ← «العائلة» ثم «مشكلات» فوقها). `hidden` = «مخفيون» في «تصفية» العائلة
+    /// (طلب المالك ٢٠٢٦-١١-٣٠) — قائمة `hidden_members_report()` بالرجال والنساء، لا صفحة ولا قائمة `AdminMemberReview`
+    nonisolated enum Review: String, CaseIterable, Hashable { case living, death, gaps, problems, notOpened, inactive, hidden }
     /// «مَن» في «تصفية» العائلة (F5): رجال الشجرة · نساء العائلة (شجرة النساء) · خارج العائلة الأحياء — بترتيب الأقسام
     nonisolated enum Population: String, CaseIterable, Hashable { case men, women, outside }
 
@@ -577,6 +578,9 @@ struct AdminHeaderItem: Identifiable {
     var emphasis: Bool = false
     /// رمز SF صغير يرسم الرقم مربّع أعداد (`AdminHeaderTiles`) — nil = سطر أرقام عادي (`AdminHeaderLine`)
     var icon: String? = nil
+    /// مربّع فلتر مختار (حلقة ذهبية — «إشعارات الإدارة» و«الرسائل»، عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠): يبقى قابلاً للضغط
+    /// ولو صار صفراً، فالضغط عليه يرجع «الكل»
+    var selected: Bool = false
 
     init(id: String? = nil, value: Int?, text: String? = nil, label: String, health: AdminStoreHealth? = nil,
          tap: AdminPageTap = .none, retry: (() -> Void)? = nil, spoken: String? = nil, emphasis: Bool = false,

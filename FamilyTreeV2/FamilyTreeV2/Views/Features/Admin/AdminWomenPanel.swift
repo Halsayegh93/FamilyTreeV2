@@ -724,6 +724,11 @@ struct AdminWomenRow: View {
     let entry: AdminWomenEntry
     /// ترتيب «الأحدث»: «أُضيفت 12 نوفمبر» مكان سطر الزوج
     var showsDate: Bool = false
+    /// نتائج «يحتاج مراجعة» في «العائلة» (إصلاحات المنتقد ٢٠٢٦-١١-٣٠): الصفّ بشكل صفّ الرجل — كلمة الحال رمادية (لا «مسجّلة»
+    /// خضراء)، و«آخر دخول …»/«لم تدخل بعد» مكان السطر الثاني (`reviewLine`)
+    var reviewing: Bool = false
+    var reviewLine: String? = nil
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var member: FamilyMember {
         switch entry.kind { case .woman(let m), .outsideHusband(let m), .son(let m): return m }
@@ -737,7 +742,7 @@ struct AdminWomenRow: View {
     }
 
     private var subtitle: String? {
-        (showsDate ? entry.dateLine : nil) ?? entry.subtitle
+        reviewLine ?? (showsDate ? entry.dateLine : nil) ?? entry.subtitle
     }
 
     var body: some View {
@@ -750,6 +755,8 @@ struct AdminWomenRow: View {
                     DSMemberAvatar(name: entry.title, avatarUrl: member.avatarUrl, size: DS.Icon.avatar, roleColor: tint)
                 }
             }
+            // الدائرة ٤٠ ثابتة — حرفها لا يخرج منها بالخط الكبير
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 // الاسم كاملاً بحجمه — سطران إن طال (طلب المالك ٢٠٢٦-١١-٠٨ «ليش الاسم صغر»)
@@ -760,16 +767,19 @@ struct AdminWomenRow: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let sub = subtitle {
                     Text(verbatim: sub)
-                        .dsFont(.footnote)
-                        .foregroundColor(DS.Color.textTertiary)
-                        .lineLimit(1)
+                        .dsFont(reviewLine == nil ? .footnote : .subtitle)
+                        .monospacedDigit()
+                        .foregroundColor(reviewLine == nil ? DS.Color.textTertiary : DS.Color.textSecondary)
+                        // «آخر دخول …» يلتفّ بالخط الكبير كسطر صفّ الرجل (لا يُقصّ)
+                        .lineLimit(reviewLine != nil && typeSize > .large ? 3 : 1)
+                        .fixedSize(horizontal: false, vertical: reviewLine != nil && typeSize > .large)
                 }
             }
             Spacer(minLength: DS.Spacing.xs)
             if let s = entry.status {
                 Text(verbatim: s.text)
                     .dsFont(.chip)
-                    .foregroundColor(s.tint.dsReadableGlyph)
+                    .foregroundColor(reviewing ? DS.Color.textTertiary : s.tint.dsReadableGlyph)
                     .fixedSize()
             }
             DSChevron()

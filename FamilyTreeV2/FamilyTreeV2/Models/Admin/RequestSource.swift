@@ -160,15 +160,36 @@ enum AdminRequestSource {
     }
 
     /// يجرّب الإدراج بالمسار؛ إن رفضه سيرفر بلا العمود (قبل 20261111150000) يُعاد بلا المسار —
-    /// إرسال الطلب لا يتعطّل أبداً بسبب المسار
+    /// إرسال الطلب لا يتعطّل أبداً بسبب المسار. كل إرسال طلب مباشر يمرّ من هنا، فالرفض المعروف يُسجَّل هنا (`failureText`)
     @MainActor @discardableResult
     static func send<T>(_ source: RequestSource?, _ operation: (RequestSource?) async throws -> T) async throws -> T {
-        guard let source, !source.isEmpty else { return try await operation(nil) }
+        lastFailure = nil
         do {
-            return try await operation(source)
-        } catch where ErrorHelper.isMissingColumn(error, column: "sent_from") {
-            Log.warning("[RequestSource] السيرفر بلا sent_from — يُعاد الإدراج بلا المسار")
-            return try await operation(nil)
+            guard let source, !source.isEmpty else { return try await operation(nil) }
+            do {
+                return try await operation(source)
+            } catch where ErrorHelper.isMissingColumn(error, column: "sent_from") {
+                Log.warning("[RequestSource] السيرفر بلا sent_from — يُعاد الإدراج بلا المسار")
+                return try await operation(nil)
+            }
+        } catch {
+            if let text = ErrorHelper.requestMessage(error) { lastFailure = (text, Date()) }
+            throw error
         }
     }
+
+    /// رفض معروف لآخر إرسال طلب (٢٠٢٦-١٢-٠١): «لا يوجد اتصال بالإنترنت. حاول مرة أخرى.» أو نصّ حدّ الطلبات من السيرفر
+    /// (`rate_limited`، «أرسلت طلبات كثيرة…») — الشاشة تعرضه مكان رسالتها العامة: `AdminRequestSource.failureText ?? «تعذّر …»`.
+    /// يصلح لثوانٍ بعد الرفض فقط، فلا تظهر رسالة طلب قديم مع فشل آخر
+    @MainActor static var failureText: String? {
+        guard let lastFailure, Date().timeIntervalSince(lastFailure.at) < failureLifetime else { return nil }
+        return lastFailure.text
+    }
+    @MainActor private static var lastFailure: (text: String, at: Date)?
+
+    /// رسالة فشل البلاغ (الشاشات الستّ): الرفض المعروف، وإلا «تعذّر الإبلاغ. حاول مرة أخرى.»
+    @MainActor static var reportFailureText: String {
+        failureText ?? L10n.t("تعذّر الإبلاغ. حاول مرة أخرى.", "Couldn't send the report. Please try again.")
+    }
+    private static let failureLifetime: TimeInterval = 10
 }

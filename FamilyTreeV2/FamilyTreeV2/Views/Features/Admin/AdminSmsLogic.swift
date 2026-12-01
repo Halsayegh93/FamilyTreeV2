@@ -217,7 +217,7 @@ nonisolated enum SmsSuspiciousLogic {
         var seen: SeenState
     }
 
-    /// - phoneE164: الرقم كاملاً (المالك) — بلا رقم لا اتصال ولا منع
+    /// - phoneE164: الرقم كاملاً (المالك ومن يملك `team.sms`) — بلا رقم لا اتصال ولا منع
     /// - canCall: للرقم رابط اتصال
     /// - canBan: `canManageBannedPhones` × «يعدّل» في الجدول
     static func actions(phoneE164: String?, canCall: Bool, canBan: Bool, isBanned: Bool, ownersNumber: Bool,

@@ -14,18 +14,26 @@ typealias L = AdminGroupTilesLogic
 check(L.columns, 3, "three per row")
 
 // MARK: «التطبيق والنظام» — الترتيب المعتمد
+// عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠ (الجزء ٧): «القوائم» في «الأقسام والقوائم»، و«قواعد الأعضاء» في «الفريق والصلاحيات»
 check(L.appTiles(seesSms: true, seesDevices: true),
-      [.visible, .rules, .lists, .operations, .whatsNew, .sms, .devices, .errors, .system], "owner: nine tiles in the approved order (whatsNew 2026-11-30)")
+      [.visible, .operations, .whatsNew, .sms, .devices, .errors, .system], "owner: seven tiles in the approved order (org sample part 7)")
 check(L.appTiles(seesSms: false, seesDevices: true).contains(.sms), false, "no team.sms → no sign-in messages tile")
 check(L.appTiles(seesSms: true, seesDevices: false).contains(.devices), false, "no team.devices → no devices tile")
-check(L.appTiles(seesSms: false, seesDevices: false).count, 7, "without both: seven tiles")
+check(L.appTiles(seesSms: false, seesDevices: false).count, 5, "without both: five tiles")
+// قرار المالك ٢٠٢٦-١١-٣٠: عضو فريق سُمح له برسائل الدخول أو الأجهزة بلا قسم «النظام» — مربّعاهما وحدهما
+check(L.appTiles(seesSms: true, seesDevices: true, seesApp: false), [.sms, .devices], "staff without «app»: sms + devices only")
+check(L.appTiles(seesSms: true, seesDevices: false, seesApp: false), [.sms], "staff with sms only")
+check(L.appTiles(seesSms: false, seesDevices: false, seesApp: false), [], "nothing → no tiles")
+check(AdminAppTile.visible.title, "الأقسام والقوائم", "decision 3 name")
+check(AdminAppTile.operations.title, "حالة التطبيق", "decision 1 name")
 check(AdminAppTile.allCases.filter(\.isGroupPage), [.visible, .rules, .lists, .operations, .system],
       "group pages (switches inside); sms/devices/errors open their existing page")
 
 // MARK: «الفريق والصلاحيات»
-check(L.teamTiles(seesTeam: true, isOwner: true, seesRegistration: true), [.team, .memberAccess, .registration],
-      "owner: three tiles")
-check(L.teamTiles(seesTeam: true, isOwner: false, seesRegistration: false), [.team], "admin (read): admin team only")
+check(L.teamTiles(seesTeam: true, isOwner: true, seesRegistration: true), [.team, .registration],
+      "owner: «الفريق والصلاحيات» (team + member access + member rules) · sign-up")
+check(AdminTeamTile.team.title, "الفريق والصلاحيات", "decision 2 name")
+check(L.teamTiles(seesTeam: true, isOwner: false, seesRegistration: false), [.team], "admin (read): the merged page only")
 check(L.teamTiles(seesTeam: false, isOwner: false, seesRegistration: false), [], "monitor: nothing (empty state)")
 
 // MARK: القارئ الصوتي «الاسم، الحال»

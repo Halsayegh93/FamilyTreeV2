@@ -191,7 +191,8 @@ struct AdminAllRequestsView: View {
             case .all: return AppSection.admin.ink
             case .joinRequests: return DS.Color.info
             case .news: return DS.Color.accent
-            case .reports: return DS.Color.error
+            // البلاغ والإخفاء بنفسجي داكن (القرار ٦، ٢٠٢٦-١١-٣٠) — الأحمر لـ«عاجل» وحده
+            case .reports: return DS.Color.inboxReportInk
             case .phone: return AppSection.admin.ink
             case .nameChange: return DS.Color.palm
             case .diwaniya: return DS.Color.gridDiwaniya
@@ -205,7 +206,7 @@ struct AdminAllRequestsView: View {
             case .treeDeceased: return DS.Color.slate
             case .treeAddDeathDate: return DS.Color.slate
             case .treeAddPhoto: return AppSection.admin.ink
-            case .treeDelete: return DS.Color.error
+            case .treeDelete: return DS.Color.inboxReportInk
             case .treeOther: return DS.Color.accent
             case .photos: return DS.Color.sadu
             case .projects: return DS.Color.accent

@@ -128,7 +128,8 @@ enum TreeGroupFit {
 }
 
 /// نوع آخر حركة كاميرا تلقائية — تُعاد إن تغيّر ارتفاع بطاقة الأدوات بعدها والمستخدم لم يحرّك شيئاً
-enum TreeAutoCamera { case group, home, member }
+/// `me` = «موقعك»: العقدة نفسها بمنتصف الشاشة تماماً (طلب المالك ٢٠٢٦-١١-٣٠)
+enum TreeAutoCamera { case group, home, member, me }
 
 /// عمود الأزرار العائمة في الشجرتين: «تكبير» · «تصغير» · ↻ «تحديث الشجرة» — نفس الشكل والمكان والتسميات،
 /// ويُقاس إطاره (`onFrame`) لتبتعد عنه الملاءمة
@@ -992,7 +993,8 @@ struct TreeView: View {
         moveCamera { focusMember(member.id, in: rebuildLayout()) }
     }
 
-    private func centerOnMember(_ member: FamilyMember, highlight: Bool = true, includeFocusedMemberInPath: Bool = true) {
+    private func centerOnMember(_ member: FamilyMember, highlight: Bool = true, includeFocusedMemberInPath: Bool = true,
+                                exactCenter: Bool = false) {
         var ancestors = Set<UUID>()
         var currentParentId = member.fatherId
         var visited = Set<UUID>()
@@ -1005,7 +1007,7 @@ struct TreeView: View {
         if includeFocusedMemberInPath { ancestors.insert(member.id) }
         activePath = ancestors
         if highlight { markSearched(member.id) } else { highlightTask?.cancel(); searchedMemberID = nil }
-        moveCamera { focusMember(member.id, in: rebuildLayout()) }
+        moveCamera { focusMember(member.id, in: rebuildLayout(), exactCenter: exactCenter) }
     }
 
     /// علامة الشخص المبحوث عنه (حلقة ذهبية) — تتلاشى بعد `TreeConst.highlightDuration` (كانت تبقى بلا نهاية بعد البحث)
@@ -1024,9 +1026,30 @@ struct TreeView: View {
     /// «حسابك غير مربوط بالشجرة بعد». القرار في `TreeMyPlace.resolve` (مفحوص: tests/admin-redesign/T1)
     /// - allowFetch: شجرة النساء لم تُحمَّل بعد على هذا الجهاز (فتح الشجرة على تبويب الرجال) فتُجلب مرة قبل الحكم بأن
     ///   الحساب «غير مربوط» — وإلا كانت ربة البيت التي قُبل انضمامها للتو تأخذ الرسالة وهي في شجرة النساء (٢٠٢٦-١١-٣٠)
+    /// صاحب «موقعك»: الحساب الحالي — وفي نسخة التطوير وحدها `-tmpLocateAs <معرّف>` يجرّب الزرّ على عضو آخر
+    /// (عيّنة «موقعي» للمالك ٢٠٢٦-١١-٣٠؛ حساب التجربة في المحاكي مخفي من الشجرة)
+    private var myPlaceUserId: UUID? {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-tmpLocateAs"), i + 1 < args.count, let id = UUID(uuidString: args[i + 1]) {
+            return id
+        }
+        #endif
+        return authVM.currentUser?.id
+    }
+
+    /// نسخة التطوير وحدها: `-tmpLocateOld` يعيد تأطير «موقعك» القديم (الأب والأبناء) للمقارنة قبل/بعد
+    private static var debugLocateOld: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("-tmpLocateOld")
+        #else
+        return false
+        #endif
+    }
+
     private func goToMyPlace(allowFetch: Bool = true) {
         let byId = cachedMemberById
-        let place = TreeMyPlace.resolve(userId: authVM.currentUser?.id, rootId: primaryRootMember?.id,
+        let place = TreeMyPlace.resolve(userId: myPlaceUserId, rootId: primaryRootMember?.id,
                                         isInTree: { byId[$0] != nil },
                                         fatherOf: { id in byId[id]?.fatherId.flatMap { byId[$0] != nil ? $0 : nil } },
                                         inWomenTree: Self.placeIsInWomenTree(authVM.currentUser),
@@ -1036,7 +1059,9 @@ struct TreeView: View {
             guard let me = byId[id] else { return }
             currentLocationMemberID = id
             // حلقة «أنت هنا» الدائمة تكفي — بلا حلقة البحث فوقها (كانت ثلاث حلقات على عقدتك)
-            centerOnMember(me, highlight: false, includeFocusedMemberInPath: false)
+            // «موقعك»: العقدة نفسها بمنتصف الشاشة أفقياً وعمودياً أينما كانت (طلب المالك ٢٠٢٦-١١-٣٠ «خل العقدة
+            // بالمنتصف كلها حتى لو كانت العقدة على يسار او تحت»)
+            centerOnMember(me, highlight: false, includeFocusedMemberInPath: false, exactCenter: !Self.debugLocateOld)
             locatePulseTask?.cancel()
             locatePulseId = id
             locatePulseTask = Task {
@@ -1495,7 +1520,7 @@ struct TreeView: View {
     /// الانتقال لعضو — مكان واحد لكل المسارات («موقعك»، نتيجة البحث، فتحه من إشعار أو ملف، صلة القرابة،
     /// مسار الأسماء): موضع طبيعي بالتكبير الافتراضي، العضو بمنتصف الشاشة أفقياً وفوق المنتصف قليلاً
     /// (`TreeGroupFit.memberAnchorY`) فيظهر أبوه فوقه وأبناؤه تحته
-    private func focusMember(_ id: UUID, in L: FamilyLayout) {
+    private func focusMember(_ id: UUID, in L: FamilyLayout, exactCenter: Bool = false) {
         guard let p = L.positions[id], viewport.width > 0, viewport.height > 0 else { return }
         let s = TreeGroupFit.defaultScale / L.m.k
         func frame(_ id: UUID) -> CGRect? {
@@ -1510,13 +1535,20 @@ struct TreeView: View {
         scale = s; baseScale = s
         userInteracted = true
         looseClamp = true
-        offset = TreeGroupFit.looseClamp(TreeFocusCamera.offset(member: node, father: father, kids: kids.isNull ? nil : kids,
-                                                                avail: area.avail, bandMidX: area.band.midX, scale: s,
-                                                                fallbackAnchorY: TreeGroupFit.memberAnchorY),
-                                         content: CGSize(width: L.size.width * s, height: L.size.height * s),
+        // «موقعك»: صفوف الإخوة كلها (أبناء أبيه الظاهرون ومعهم هو) بمنتصف الشاشة
+        let fatherId = cachedMemberById[id]?.fatherId
+        let siblings = fatherId.flatMap { L.childRows[$0] }?.flatMap { $0 }.compactMap(frame)
+            .reduce(CGRect.null) { $0.union($1) }
+        let target = exactCenter
+            ? TreeFocusCamera.familyCentered(member: node, family: (siblings?.isNull ?? true) ? nil : siblings,
+                                             avail: area.avail, bandMidX: area.band.midX, scale: s)
+            : TreeFocusCamera.offset(member: node, father: father, kids: kids.isNull ? nil : kids,
+                                     avail: area.avail, bandMidX: area.band.midX, scale: s,
+                                     fallbackAnchorY: TreeGroupFit.memberAnchorY)
+        offset = TreeGroupFit.looseClamp(target, content: CGSize(width: L.size.width * s, height: L.size.height * s),
                                          viewport: viewport)
         baseOffset = offset
-        autoFit = (id, .member, scale, offset)
+        autoFit = (id, exactCenter ? .me : .member, scale, offset)
     }
 
     /// حركة الكاميرا بسلاسة — ومباشرة مع «تقليل الحركة»
@@ -1532,7 +1564,11 @@ struct TreeView: View {
         guard let f = autoFit, grew || f.mode != .group,
               f.scale == scale, f.offset == offset, layout.positions[f.id] != nil else { return }
         moveCamera {
-            if f.mode == .member { focusMember(f.id, in: layout) } else { fitGroup(f.id, in: layout, home: f.mode == .home) }
+            switch f.mode {
+            case .member: focusMember(f.id, in: layout)
+            case .me:     focusMember(f.id, in: layout, exactCenter: true)
+            case .group, .home: fitGroup(f.id, in: layout, home: f.mode == .home)
+            }
         }
     }
 
@@ -2171,13 +2207,13 @@ struct TreeMemberNode: View, Equatable {
                     // علامة "أنت هنا" — overlay لا يأثر على الـ layout
                     if isCurrentLocationMember {
                         Text(L10n.t("أنت هنا", "You"))
-                            .dsTreeFont(.badge, k)
+                            .dsTreeFont(.treeYouHere, k)
                             .foregroundColor(DS.Color.onTint)
                             .padding(.horizontal, DS.Spacing.sm * k)
-                            .padding(.vertical, DS.Spacing.xxs * k)
+                            .padding(.vertical, DS.Spacing.xs * k)
                             .background(DS.Color.currentLocation)
                             .clipShape(Capsule())
-                            .offset(y: -16 * k)
+                            .offset(y: -20 * k)
                     }
                 }
                 .task {
@@ -2248,11 +2284,11 @@ struct TreeMemberNode: View, Equatable {
 
     func getLifeSpan() -> String {
         let birth = member.birthDate?.prefix(4); let death = member.deathDate?.prefix(4)
-        if (birth == nil || birth == "") && (death == nil || death == "") {
-            return L10n.t(member.isFemale ? "متوفية" : "متوفى", "Deceased")
-        }
-        // الميلاد يميناً والوفاة يساراً و«م» بعد كل سنة «1920م - 2000م» (قرار المالك ٢٠٢٦-١١-٢٨)
-        return TreeLifeSpanText.span(birthYear: birth.map(String.init), deathYear: death.map(String.init))
+        // الميلاد يميناً والوفاة يساراً و«م» بعد كل سنة «1920م - 2000م» (قرار المالك ٢٠٢٦-١١-٢٨)؛ المجهولة لا تُكتب
+        // «0000» — «توفي 1940م» / «مواليد 1920م» (توحيد ٢٠٢٦-١١-٣٠)، ولا سنة = «متوفى/متوفية» كما كان
+        return TreeLifeSpanText.span(birthYear: birth.map(String.init), deathYear: death.map(String.init),
+                                     female: member.isFemale)
+            ?? L10n.t(member.isFemale ? "متوفية" : "متوفى", "Deceased")
     }
 
     private var displayName: String {

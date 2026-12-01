@@ -137,7 +137,7 @@ struct AdminOccasionsPage: View {
                      announceKind: kinds.contains(.announcement) && authVM.adminCanEdit(.occasionsAnnounce),
                      seesPublished: authVM.adminSees(.occasionsPublished), areaEdit: authVM.adminCanEdit(.occasions),
                      canEditMembers: authVM.canEditMembers, familyEdit: authVM.adminCanEdit(.family),
-                     ownerSystem: authVM.canViewSystemSettings)
+                     ownerSystem: authVM.adminSees(.teamDevices))
     }
 
     /// أنواع «＋ إنشاء»: أنواع المنشئ لدورك (`AdminCreateKind.allowed`)، و«إرسال إشعار» بخانة `occasions.announce` كما كان
@@ -316,7 +316,7 @@ struct AdminOccasionsPage: View {
                     publishedReady = true
                 }
                 // نفس مخزن «الأجهزة ووصول الإشعارات» (الفريق والأمان — للمالك فقط) — رقم واحد بتعريف واحد في المكانين
-                if authVM.canViewSystemSettings {
+                if authVM.adminSees(.teamDevices) {
                     group.addTask { @MainActor in await AdminDeviceReachStore.shared.refresh(force: force) }
                 }
             }

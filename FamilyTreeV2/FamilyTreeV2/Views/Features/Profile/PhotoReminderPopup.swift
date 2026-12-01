@@ -42,7 +42,8 @@ enum ProfileAvatarChange {
         return ok
             ? Result(outcome: .sentForApproval,
                      message: L10n.t("تجاوزت ٣ تغييرات — أُرسلت الصورة للإدارة للموافقة", "Over 3 changes — sent to the admins for approval"))
-            : Result(outcome: .failed, message: L10n.t("تعذّر إرسال الطلب. يرجى المحاولة مرة أخرى.", "Couldn't send the request. Try again."))
+            : Result(outcome: .failed, message: adminRequestVM.lastTreeEditError
+                        ?? L10n.t("تعذّر إرسال الطلب. يرجى المحاولة مرة أخرى.", "Couldn't send the request. Try again."))
     }
 }
 
