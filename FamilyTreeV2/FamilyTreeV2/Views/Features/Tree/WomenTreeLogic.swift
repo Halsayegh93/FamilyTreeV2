@@ -33,7 +33,8 @@ nonisolated enum WomenNodeFrame: Equatable {
     /// إطار مزدوج بلونه
     case daughterChild
 
-    /// - fatherInTree: أبوه سجلّ في شجرة النساء
+    /// - fatherInTree: له أب مسجَّل (`father_id` موجود) — لا يتبع ظهور الأب: الأب المخفي أو المعلّق أو الموقوف
+    ///   لا يجعل بنت العائلة «من خارج العائلة» (مراجعة المنتقد ٢٠٢٦-١٢-٠١)
     /// - hasHusband: لها زوج (`husband_id`)
     /// - outside: سجلّات «من خارج العائلة» (`WomenStore.outsideFamilyIds`؛ فارغة إن غاب العمود)
     static func resolve(id: UUID, isFemale: Bool, fatherId: UUID?, motherId: UUID?,
@@ -112,8 +113,12 @@ nonisolated enum WomenNodeSpeech {
         return parts.filter { !$0.isEmpty }.joined(separator: "، ")
     }
 
-    static func hint(children: Int, collapsed: Bool) -> String {
-        guard children > 0 else { return "تُفتح التفاصيل" }
+    /// - hasHusband: بنت يُرسم زوجها جنبها — بلا أبناء يُظهره الضغط ويُخفيه (`WomenNodeTap`)
+    static func hint(children: Int, collapsed: Bool, hasHusband: Bool = false) -> String {
+        guard children > 0 else {
+            guard hasHusband else { return "تُفتح التفاصيل" }
+            return collapsed ? "يُظهر زوجها" : "يُخفي زوجها"
+        }
         return collapsed ? "تُفتح فيظهر الأبناء (\(children))" : "تُطوى فيختفي الأبناء"
     }
 }
@@ -130,11 +135,39 @@ nonisolated enum WomenFocusTarget {
     }
 }
 
-/// زوج البنت جنبها (من خارج العائلة، أو من العائلة باختيارها `spouse_shown`) — يظهر متى فُتحت أو ما لها أبناء،
-/// ويختفي معها وهي مطويّة ولها أبناء مثل الزوجات (طلب المالك ٢٠٢٦-١١-٢٨ «مابي الزوج يكون ظاهر حتى انطوت عقدة البنت»)
+/// زوج البنت جنبها (من خارج العائلة، أو من العائلة باختيارها `spouse_shown`) — يظهر متى فُتحت عقدتها فقط، لها
+/// أبناء أو لا (طلب المالك ٢٠٢٦-١١-٢٨ «مابي الزوج يكون ظاهر حتى انطوت عقدة البنت»، و٢٠٢٦-١٢-٠١: البنت بلا أبناء
+/// أيضاً — زوجها مخفي حتى تُفتح). البنت التي لها زوج مطويّة أول الفتح
 nonisolated enum WomenSpouseRule {
-    static func showsHusband(hasHusband: Bool, collapsed: Bool, hasKids: Bool) -> Bool {
-        hasHusband && (!collapsed || !hasKids)
+    static func showsHusband(hasHusband: Bool, collapsed: Bool) -> Bool {
+        hasHusband && !collapsed
+    }
+}
+
+/// ماذا يفعل الضغط على صورة العقدة (قرار المالك ٢٠٢٦-١٢-٠١، مفحوص: tests/admin-redesign/W4): لها أبناء أو زوج يُرسم
+/// جنبها ← فتح/طيّ (الأبناء والزوج يظهرون ويختفون معها)؛ غير ذلك ← التفاصيل كما كانت. الضغط على الاسم = التفاصيل دائماً
+nonisolated enum WomenNodeTap: Equatable {
+    case toggle
+    case details
+
+    static func resolve(hasKids: Bool, hasShownHusband: Bool) -> WomenNodeTap {
+        hasKids || hasShownHusband ? .toggle : .details
+    }
+}
+
+/// شارة الزاوية على العقدة (مفحوص: tests/admin-redesign/W4): لها أبناء ← «N ⌄/⌃» كما كانت؛ بلا أبناء ولها زوج يُرسم
+/// جنبها ← السهم وحده بلا رقم (طلب المالك ٢٠٢٦-١٢-٠١ «حط على البنت سهم بدون رقم لاظهار الزوج»)؛ غير ذلك لا شارة.
+/// السهم لأسفل وهي مطويّة، ولأعلى وهي مفتوحة — الضغط عليها = الضغط على الصورة
+nonisolated struct WomenNodeBadge: Equatable {
+    /// الرقم على الشارة — nil = السهم وحده
+    let count: Int?
+    /// مفتوحة: السهم لأعلى
+    let expanded: Bool
+
+    static func resolve(kids: Int, hasShownHusband: Bool, collapsed: Bool) -> WomenNodeBadge? {
+        if kids > 0 { return WomenNodeBadge(count: kids, expanded: !collapsed) }
+        if hasShownHusband { return WomenNodeBadge(count: nil, expanded: !collapsed) }
+        return nil
     }
 }
 
@@ -156,12 +189,15 @@ nonisolated struct WomenSpouseGeometry: Equatable {
     /// الخط الذهبي إلى الحافة القريبة من دائرة الزوج بمقاسها الفعلي
     func husbandLineTo(outside: Bool) -> CGFloat { husbandCellX - husbandSquare(outside: outside) / 2 }
 
-    /// إطار العقدة حسب نوع العضو (`WomenNodeFrame`) — كلها × k عند الرسم: سماكة الخط، والتقطيع (خطّ / فراغ)،
-    /// وبعد الحلقة الأولى والثانية (المزدوج) عن حافة الشكل — الحلقة الأولى هي إطار اليوم نفسه
+    /// إطار العقدة حسب نوع العضو (`WomenNodeFrame`) — كلها × k عند الرسم. «البعد» = بعد الحافة الخارجية للحلقة عن
+    /// حافة الشكل. المتّصل والمزدوج: سماكة ٢، الحلقة الأولى على بعد ٢٫٥ (إطار اليوم نفسه) والثانية على بعد ٩.
+    /// المتقطّع الذهبي (من خارج العائلة، مراجعة المنتقد ٢٠٢٦-١٢-٠١ «أخفّ بكثير من العيّنة»): سماكة ٤، خطّ ٩ / فراغ ٦، على بعد ٤
     static let frameLine: CGFloat = 2
-    static let frameDash: [CGFloat] = [5, 3.5]
     static let frameInner: CGFloat = 2.5
-    static let frameOuter: CGFloat = 6.5
+    static let frameOuter: CGFloat = 9
+    static let frameDashLine: CGFloat = 4
+    static let frameDash: [CGFloat] = [9, 6]
+    static let frameDashInner: CGFloat = 4
     /// عرض خليته وكبسولة اسمه
     var husbandCellW: CGFloat { 150 * k }
     var wifeCellW: CGFloat { husbandCellW }

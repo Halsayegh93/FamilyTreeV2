@@ -218,6 +218,20 @@ struct WomenClassicTreeView: View {
         }
         return map
     }
+    /// البنت ← زوجها المرسوم جنبها: من خارج العائلة، أو من العائلة متى ما اختارت إظهاره (`spouse_shown`،
+    /// ٢٠٢٦-١١-٠٩) — نفس مربّع الزوج. مصدر واحد للكاش (`cOutsideHusband`) ولطيّ هؤلاء البنات أول الفتح وفي «موقعك»
+    private var shownHusbandOf: [UUID: FamilyMember] {
+        let ids = Dictionary(members.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var husbands: [UUID: FamilyMember] = outsideWifeOf.reduce(into: [:]) { out, e in if let h = ids[e.key] { out[e.value] = h } }
+        let shownSpouse = WomenStore.spouseShownIds
+        if !shownSpouse.isEmpty {
+            for m in members where m.isFemale && shownSpouse.contains(m.id) && husbands[m.id] == nil {
+                if let hid = m.husbandId, let h = ids[hid] { husbands[m.id] = h }
+            }
+        }
+        return husbands
+    }
+
     /// أب العقدة في الرسم: أبوها، أو زوجته البنت للزوج من خارج العائلة
     private func treeParentId(_ id: UUID) -> UUID? {
         let wifeOf = outsideWifeOf
@@ -295,10 +309,9 @@ struct WomenClassicTreeView: View {
         let GENDER_GAP: CGFloat = (viewport.width > viewport.height ? 30 : 12) * k
         let cOf = childrenOf
         let husbandOf = cOutsideHusband
-        /// مربّع الزوج يظهر جنب البنت متى فُتحت (أو ما لها عيال) — مثل مربّعات الزوجات
+        /// مربّع الزوج يظهر جنب البنت متى فُتحت، لها عيال أو لا (٢٠٢٦-١٢-٠١) — مثل مربّعات الزوجات
         func showsHusband(_ id: UUID) -> Bool {
-            WomenSpouseRule.showsHusband(hasHusband: husbandOf[id] != nil, collapsed: collapsed.contains(id),
-                                         hasKids: !(cOf[id]?.isEmpty ?? true))
+            WomenSpouseRule.showsHusband(hasHusband: husbandOf[id] != nil, collapsed: collapsed.contains(id))
         }
         /// عرض العقدة مع مربّع الزوج (يمتدّ على جنبها — نوسّع بالتساوي فيبقى التمركز)
         let HUSBAND_W = NODE_W + 2 * M.husbandOverhang
@@ -800,7 +813,11 @@ struct WomenClassicTreeView: View {
             path.append(c)
             cur = treeParentId(c)
         }
-        collapsed = Set(members.compactMap { $0.fatherId }).union(outsideWifeOf.values).subtracting(path)
+        // البنات اللواتي يُرسم أزواجهن جنبهن مطويّات (٢٠٢٦-١٢-٠١) — إلا إن كان الشخص هو الزوج: تُفتح زوجته فيظهر
+        let husbands = shownHusbandOf
+        let wifeOfPerson = husbands.first { $0.value.id == f.personId }?.key
+        collapsed = Set(members.compactMap { $0.fatherId }).union(outsideWifeOf.values).union(husbands.keys)
+            .subtracting(path).subtracting([wifeOfPerson].compactMap { $0 })
         let L = rebuild()
         let kids = f.fatherId.flatMap { cChildrenOf[$0] } ?? []
         previewLit = Set(path).union(kids.map(\.id)).union([f.personId])
@@ -896,16 +913,7 @@ struct WomenClassicTreeView: View {
     private func rebuild() -> Layout {
         cChildrenOf = childrenOf
         cWives = wivesByHusband
-        let ids = Dictionary(members.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        var husbands: [UUID: FamilyMember] = outsideWifeOf.reduce(into: [:]) { out, e in if let h = ids[e.key] { out[e.value] = h } }
-        // زوجها من العائلة جنبها متى ما اختارت إظهاره (`spouse_shown`، ٢٠٢٦-١١-٠٩) — نفس مربّع الزوج
-        let shownSpouse = WomenStore.spouseShownIds
-        if !shownSpouse.isEmpty {
-            for m in members where m.isFemale && shownSpouse.contains(m.id) && husbands[m.id] == nil {
-                if let hid = m.husbandId, let h = ids[hid] { husbands[m.id] = h }
-            }
-        }
-        cOutsideHusband = husbands
+        cOutsideHusband = shownHusbandOf
         let L = computeLayout()
         layout = L
         return L
@@ -1098,8 +1106,10 @@ struct WomenClassicTreeView: View {
             cur = treeParentId(c)
         }
         // نفس «موقعي» في شجرة العائلة (طلب المالك ٢٠٢٦-١٠-٢٥): خط الأجداد وحده مفتوح وباقي الفروع مطويّة،
-        // الزوم كما هو، والعقدة مميّزة بـ «أنت هنا» وإطار ٥ ثوانٍ
-        collapsed = Set(members.compactMap { $0.fatherId }).union(outsideWifeOf.values).subtracting(path)
+        // الزوم كما هو، والعقدة مميّزة بـ «أنت هنا» وإطار ٥ ثوانٍ. البنات اللواتي يُرسم أزواجهن جنبهن مطويّات أيضاً
+        // (٢٠٢٦-١٢-٠١)؛ الهدف في المسار فيُفتح — «موقعك» للزوج من خارج العائلة هدفه زوجته فيظهر جنبها
+        collapsed = Set(members.compactMap { $0.fatherId }).union(outsideWifeOf.values)
+            .union(shownHusbandOf.keys).subtracting(path)
         let L = rebuild()
         // «موقعك»: العقدة نفسها بمنتصف الشاشة تماماً (طلب المالك ٢٠٢٦-١١-٣٠)
         moveCamera { focusMember(target, in: L, exactCenter: true) }
@@ -1114,15 +1124,11 @@ struct WomenClassicTreeView: View {
 
     // ─── العقدة ───
     /// إطار الشخص حسب نوعه (اختيار المالك «ج» ٢٠٢٦-١٢-٠١) — القرار في `WomenNodeFrame` (مفحوص: tests/admin-redesign/W4).
-    /// «أبوه في الشجرة» لا يغيّر القرار إلا لأنثى لها زوج، فلا يُبحث عنه لغيرها (العقد تُرسم مع كل إطار سحب)
+    /// «له أب» = `father_id` مسجَّل، لا ظهور الأب في القائمة: الأب المخفي أو المعلّق لا يجعل بنت العائلة «من خارجها»
     private func nodeFrame(_ p: FamilyMember) -> WomenNodeFrame {
-        let married = p.husbandId != nil
-        let fatherInTree = p.isFemale && married
-            ? p.fatherId.map { fid in members.contains { $0.id == fid } } ?? false
-            : true
-        return WomenNodeFrame.resolve(id: p.id, isFemale: p.isFemale, fatherId: p.fatherId, motherId: p.motherId,
-                                      fatherInTree: fatherInTree, hasHusband: married,
-                                      outside: WomenStore.outsideFamilyIds)
+        WomenNodeFrame.resolve(id: p.id, isFemale: p.isFemale, fatherId: p.fatherId, motherId: p.motherId,
+                               fatherInTree: p.fatherId != nil, hasHusband: p.husbandId != nil,
+                               outside: WomenStore.outsideFamilyIds)
     }
 
     @ViewBuilder
@@ -1147,6 +1153,9 @@ struct WomenClassicTreeView: View {
         let frame = nodeFrame(m)
         let frameLine = WomenSpouseGeometry.frameLine * k
         let frameInner = WomenSpouseGeometry.frameInner * k, frameOuter = WomenSpouseGeometry.frameOuter * k
+        let dashLine = WomenSpouseGeometry.frameDashLine * k, dashInner = WomenSpouseGeometry.frameDashInner * k
+        // المزدوج: شارات الزوايا (الوفاة، العدد، الإخفاء) تخرج إلى الحلقة الثانية بدل أن تقطع الحلقتين
+        let badgeShift = frame == .daughterChild ? frameOuter - frameInner : 0
         let kids = cChildrenOf[m.id] ?? []
         let isCollapsed = collapsed.contains(m.id)
         let showWives = !isCollapsed && !kids.isEmpty
@@ -1242,11 +1251,11 @@ struct WomenClassicTreeView: View {
                                 .strokeBorder(border, lineWidth: frameLine)
                                 .padding(-frameInner)
                         case .outside:
-                            TreeNodeShape(leaf: leafNode, sharp: leafSharp + frameInner)
+                            TreeNodeShape(leaf: leafNode, sharp: leafSharp + dashInner)
                                 .strokeBorder(DS.Color.accentLight,
-                                              style: StrokeStyle(lineWidth: frameLine,
+                                              style: StrokeStyle(lineWidth: dashLine,
                                                                  dash: WomenSpouseGeometry.frameDash.map { $0 * k }))
-                                .padding(-frameInner)
+                                .padding(-dashInner)
                         case .daughterChild:
                             ZStack {
                                 TreeNodeShape(leaf: leafNode, sharp: leafSharp + frameInner)
@@ -1268,7 +1277,7 @@ struct WomenClassicTreeView: View {
                                         .dsTreeGlyph(DS.Glyph.microCompact, k)
                                         .foregroundColor(DS.Color.textSecondary)
                                 )
-                                .offset(x: 4 * k, y: 4 * k)
+                                .offset(x: 4 * k + badgeShift, y: 4 * k + badgeShift)
                         }
                     }
                     // شارة الإخفاء: عين مشطوبة — لا يراها إلا الإداري، لأن
@@ -1283,7 +1292,7 @@ struct WomenClassicTreeView: View {
                                         .dsTreeGlyph(DS.Glyph.microCompact, k)
                                         .foregroundColor(DS.Color.slate)
                                 )
-                                .offset(x: 4 * k, y: -4 * k)
+                                .offset(x: 4 * k + badgeShift, y: -4 * k - badgeShift)
                         }
                     }
                     // «من خارج العائلة» / «ابن بنت» (أبناء البنات، ٢٠٢٦-١١-٠٧) — كبسولة صغيرة على حافة الصورة السفلى
@@ -1303,15 +1312,20 @@ struct WomenClassicTreeView: View {
                     }
                     // المخفيّ باهت — إشارة ثانية تُقرأ من بعيد دون تمييز الشارة
                     .opacity(m.isHiddenFromTree ? DS.Opacity.disabled : 1)
-                    // شارة عدد الأبناء + سهم — فوق يسار الصورة (طلب المالك)
+                    // شارة عدد الأبناء + سهم — فوق يسار الصورة (طلب المالك)؛ والبنت بلا أبناء ولها زوج يُرسم جنبها:
+                    // السهم وحده بلا رقم لإظهار زوجها (طلب المالك ٢٠٢٦-١٢-٠١، `WomenNodeBadge`، مفحوص: W4).
+                    // الضغط عليها = الضغط على الصورة، والقارئ الصوتي يقرأ تلميح العقدة («يُظهر زوجها»/«يُخفي زوجها»)
                     .overlay(alignment: .topLeading) {
-                        if !kids.isEmpty {
+                        if let badge = WomenNodeBadge.resolve(kids: kids.count, hasShownHusband: cOutsideHusband[m.id] != nil,
+                                                              collapsed: isCollapsed) {
                             HStack(spacing: DS.Spacing.xxs * k) {
-                                Text("\(kids.count)")
-                                    .dsTreeFont(.nodeCount, k)   // نفس شارة شجرة العائلة
+                                if let count = badge.count {
+                                    Text("\(count)")
+                                        .dsTreeFont(.nodeCount, k)   // نفس شارة شجرة العائلة
+                                }
                                 Image(systemName: "chevron.down")
                                     .dsTreeGlyph(DS.Glyph.xs, k, weight: .heavy)
-                                    .rotationEffect(.degrees(isCollapsed ? 0 : 180))
+                                    .rotationEffect(.degrees(badge.expanded ? 180 : 0))
                             }
                             .foregroundColor(DS.Color.textOnPrimary)
                             .padding(.horizontal, DS.Spacing.sm * k)
@@ -1319,7 +1333,7 @@ struct WomenClassicTreeView: View {
                             // غامق قسم الشجرة (كان كحلياً ثابتاً) — أغمق من لون العضو بلا صورة (طلب المالك)
                             .background(Capsule().fill(AppSection.tree.deep))
                             .overlay(Capsule().stroke(DS.Color.textOnPrimary, lineWidth: 1.2 * k))
-                            .offset(x: -7 * k, y: -7 * k)
+                            .offset(x: -7 * k - badgeShift, y: -7 * k - badgeShift)
                         }
                     }
             }
@@ -1333,7 +1347,8 @@ struct WomenClassicTreeView: View {
             .accessibilityLabel(WomenNodeSpeech.label(name: PersonName.displayFirst(firstName: m.firstName, fullName: m.fullName),
                                                       isFemale: female, deceased: deceased,
                                                       relation: outsideTag(m)?.text))
-            .accessibilityHint(WomenNodeSpeech.hint(children: kids.count, collapsed: isCollapsed))
+            .accessibilityHint(WomenNodeSpeech.hint(children: kids.count, collapsed: isCollapsed,
+                                                    hasHusband: cOutsideHusband[m.id] != nil))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { tapNode(m, hasKids: !kids.isEmpty) }
             .accessibilityAction(named: Text(L10n.t("التفاصيل", "Details"))) { onSelect?(m) }
@@ -1489,6 +1504,10 @@ struct WomenClassicTreeView: View {
         let shape = TreeNodeShape(leaf: female, sharp: 5 * k)
         let photo = WomenTreePhoto.url(isFemale: female, own: p.avatarUrl, linked: linkedAvatars[p.id])
             .flatMap { URL(string: $0) }
+        // زوج البنت من خارج العائلة بلا صورة = شكل بقية رجال العائلة بلا صورة (قرار المالك ٢٠٢٦-١٢-٠١ «نفس بقية اعضاء
+        // العائلة الذكور الا اذا في طلب اضافة صورة»): أرضية فاتحة بلونه ومجسّم الشخص كعقدة الذكر في `nodeView`،
+        // بالمقاس الكبير والحلقة البيضاء والذهبي المتقطّع. الزوج من العائلة (٩٢) يبقى بالحرف كما هو
+        let outsideArt = !female && outsideFrame && photo == nil
         // اللون المليء: الزوجة دائماً، والزوج بلا صورة (لون الذكور، والمتوفى رمادي)
         let solid = female || photo == nil
         let fill: Color = female ? tint : (deceased ? DS.Color.textTertiary : DS.Color.maleFill)
@@ -1498,12 +1517,23 @@ struct WomenClassicTreeView: View {
         return VStack(spacing: max(DS.Spacing.xs * k, nameGap)) {
             shape
                 .fill(DS.Color.background)
-                .overlay(shape.fill(solid ? fill : tint.opacity(DS.Opacity.tintFill)))
+                .overlay {
+                    if outsideArt {
+                        // أرضية عقدة الذكر بلا صورة نفسها (`nodeView`): لونه بشفافية خفيفة، والمتوفى رمادي باهت
+                        shape.fill(deceased ? DS.Color.textTertiary.opacity(DS.Opacity.disabled) : tint)
+                            .opacity(DS.Opacity.tintFillStrong)
+                    } else {
+                        shape.fill(solid ? fill : tint.opacity(DS.Opacity.tintFill))
+                    }
+                }
                 .overlay {
                     if let u = photo {
                         CachedAsyncImage(url: u) { img in img.resizable().scaledToFill() } placeholder: { Color.clear }
                             .clipShape(shape)
                             .saturation(deceased ? 0 : 1)
+                    } else if outsideArt {
+                        TreeAvatarArt(tint: tint, size: side - 6 * k)
+                            .equatable()
                     } else if female {
                         Text(L10n.t("زوجة", "Wife"))
                             .dsTreeFont(.headline, k)
@@ -1521,10 +1551,10 @@ struct WomenClassicTreeView: View {
                 // من خارج العائلة: إطار ذهبي متقطّع حول الشكل بنفس بعد إطار العقدة — شارة الإخفاء فوقه
                 .overlay {
                     if outsideFrame {
-                        let inner = WomenSpouseGeometry.frameInner * k
+                        let inner = WomenSpouseGeometry.frameDashInner * k
                         TreeNodeShape(leaf: female, sharp: 5 * k + inner)
                             .strokeBorder(DS.Color.accentLight,
-                                          style: StrokeStyle(lineWidth: WomenSpouseGeometry.frameLine * k,
+                                          style: StrokeStyle(lineWidth: WomenSpouseGeometry.frameDashLine * k,
                                                              dash: WomenSpouseGeometry.frameDash.map { $0 * k }))
                             .padding(-inner)
                     }
@@ -1566,6 +1596,9 @@ struct WomenClassicTreeView: View {
                         .background(DS.Color.deceasedStrip)
                 }
             }
+            // الكبسولة تطول بسطرَي الاسم: الخلية فوق شكل العقدة (طبقة لا تكبّرها) فيصلها اقتراح ارتفاع صغير، وكان
+            // `frame(minHeight:)` يقصّ السطر الثاني على ارتفاع الكبسولة («علي المحمدعلي»، مراجعة المنتقد ٢٠٢٦-١٢-٠١)
+            .fixedSize(horizontal: false, vertical: true)
             .clipShape(RoundedRectangle(cornerRadius: layout.m.pillH / 2, style: .continuous))
             .modifier(DSClaySkin(radius: layout.m.pillH / 2, compact: true, section: .tree))
             .overlay(RoundedRectangle(cornerRadius: layout.m.pillH / 2, style: .continuous)
@@ -1619,9 +1652,21 @@ struct WomenClassicTreeView: View {
         return String(s[r])
     }
 
-    /// ضغط الصورة: توسيع/طي الأبناء — وبلا أبناء تفتح التفاصيل (طلب المالك). نفسه للقارئ الصوتي
+    /// ضغط الصورة: توسيع/طي الأبناء والزوج — وبلا أبناء ولا زوج يُرسم جنبها تفتح التفاصيل (طلب المالك؛ القرار في
+    /// `WomenNodeTap`، مفحوص: W4). الاسم يفتح التفاصيل دائماً. نفسه للقارئ الصوتي
     private func tapNode(_ m: FamilyMember, hasKids: Bool) {
-        if !hasKids { onSelect?(m); return }
+        switch WomenNodeTap.resolve(hasKids: hasKids, hasShownHusband: cOutsideHusband[m.id] != nil) {
+        case .details:
+            onSelect?(m)
+            return
+        case .toggle:
+            break
+        }
+        // بلا أبناء: الضغط يُظهر زوجها جنبها أو يُخفيه فقط (قرار المالك ٢٠٢٦-١٢-٠١) — لا نزول لأبناء ولا ذوبان خطوط
+        guard hasKids else {
+            if reduceMotion { toggle(m.id) } else { withAnimation(DS.Anim.snappy) { toggle(m.id) } }
+            return
+        }
         if collapsed.contains(m.id) {
             pendingExpandScroll = m.id    // توسّع → انزل للأبناء
             lastExpandedId = m.id         // أبناؤه يدخلون بتدرّج
@@ -1651,11 +1696,14 @@ struct WomenClassicTreeView: View {
         guard let root = activeRoot, initedRoot != root else { return }
         var next = Set<UUID>()
         let cOf = childrenOf
+        // البنت التي يُرسم زوجها جنبها مطويّة أيضاً ولو بلا أبناء — زوجها مخفي حتى تُفتح (قرار المالك ٢٠٢٦-١٢-٠١)
+        // (الكاش `cOutsideHusband` لم يُبنَ بعد في أول ظهور — من المصدر نفسه)
+        let withHusband = Set(shownHusbandOf.keys)
         func walk(_ id: UUID, _ d: Int) {
             let kids = cOf[id] ?? []
             if !kids.isEmpty && d >= 0 { if d >= 0 { } }
             // اطوِ كل ما بعد الجيل الأول (الجذر وأبناؤه ظاهرون)
-            if !kids.isEmpty && d >= 1 { next.insert(id) }
+            if (!kids.isEmpty || withHusband.contains(id)) && d >= 1 { next.insert(id) }
             for k in kids { walk(k.id, d + 1) }
         }
         walk(root, 0)

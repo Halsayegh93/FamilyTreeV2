@@ -23,11 +23,11 @@ check(target(husbandOut, fatherInTree: false), daughter, "الزوج من خار
 check(target(wifeIn, fatherInTree: false, husband: man, husbandInTree: false), wifeIn, "زوجة وزوجها غير ظاهر: عقدتها")
 check(target(wifeIn, fatherInTree: true, husband: man, husbandInTree: true), wifeIn, "بنت متزوجة من العائلة: عقدتها تحت أبيها")
 
-// MARK: - زوج البنت يختفي معها وهي مطويّة (طلب المالك ٢٠٢٦-١١-٢٨)
-check(WomenSpouseRule.showsHusband(hasHusband: true, collapsed: true, hasKids: true), false, "مطويّة ولها أبناء: الزوج يختفي معها")
-check(WomenSpouseRule.showsHusband(hasHusband: true, collapsed: false, hasKids: true), true, "مفتوحة: الزوج جنبها")
-check(WomenSpouseRule.showsHusband(hasHusband: true, collapsed: true, hasKids: false), true, "بلا أبناء: الزوج جنبها")
-check(WomenSpouseRule.showsHusband(hasHusband: false, collapsed: false, hasKids: true), false, "بلا زوج ظاهر: لا شيء")
+// MARK: - زوج البنت يختفي معها وهي مطويّة (طلب المالك ٢٠٢٦-١١-٢٨، و٢٠٢٦-١٢-٠١: لها أبناء أو لا)
+// الأبناء لم يعودوا مدخلاً: البنت بلا أبناء مثل التي لها أبناء — مطويّة = الزوج مخفي، مفتوحة = جنبها
+check(WomenSpouseRule.showsHusband(hasHusband: true, collapsed: true), false, "مطويّة (لها أبناء أو لا): الزوج يختفي معها")
+check(WomenSpouseRule.showsHusband(hasHusband: true, collapsed: false), true, "مفتوحة (لها أبناء أو لا): الزوج جنبها")
+check(WomenSpouseRule.showsHusband(hasHusband: false, collapsed: false), false, "بلا زوج ظاهر: لا شيء")
 
 // MARK: - شكل واحد للزوج والزوجة
 let g = WomenSpouseGeometry(k: 1, circle: 105, nodeW: 124)

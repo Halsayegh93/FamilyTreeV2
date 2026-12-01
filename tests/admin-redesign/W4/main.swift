@@ -40,6 +40,13 @@ check(frame(outsideHusband, female: false, outside: []), .family,
       "`outside` فارغة (العمود غير موجود): الزوج بلا علامة ← family بلا انهيار")
 check(frame(familyMan, female: false, fatherInTree: false, husband: false), .family,
       "رجل بلا أب في الشجرة (الجذر) ← family")
+// «له أب» = father_id مسجَّل، كما تمرّره الشجرة (`fatherInTree: fatherId != nil`) — الأب المخفي أو المعلّق أو الموقوف
+// غائب عن قائمة الشجرة، والبنت تبقى من العائلة (مراجعة المنتقد ٢٠٢٦-١٢-٠١)
+let hiddenFather = UUID()
+let visibleIds: Set<UUID> = [daughter, familyMan, grandpa]   // الأب المخفي ليس فيها
+check(visibleIds.contains(hiddenFather), false, "الأب غير ظاهر في قائمة الشجرة")
+check(frame(marriedDaughter, female: true, father: hiddenFather, fatherInTree: hiddenFather as UUID? != nil, husband: true),
+      .family, "بنت من العائلة متزوجة وأبوها مسجَّل لكنه غير ظاهر ← family (لا ذهبي)")
 
 // MARK: - مقاس دائرة الزوج من خارج العائلة والخط الذهبي
 let g = WomenSpouseGeometry(k: 1, circle: 105, nodeW: 124)
@@ -55,11 +62,43 @@ check(g.husbandLineTo(outside: false), g.lineTo(1), "الزوج من العائ�
 check(abs(g12.husbandLineTo(outside: true) - (g12.husbandCellX - 63)) < 0.001, true, "الخط × معامل «حجم النص»")
 
 // MARK: - مقاسات الإطار (× k عند الرسم)
-check(WomenSpouseGeometry.frameLine, 2, "سماكة الإطار ٢")
-check(WomenSpouseGeometry.frameDash, [5, 3.5], "التقطيع ٥ / ٣٫٥")
+check(WomenSpouseGeometry.frameLine, 2, "سماكة الإطار المتّصل والمزدوج ٢")
 check(WomenSpouseGeometry.frameInner, 2.5, "الحلقة الأولى على بعد ٢٫٥")
-check(WomenSpouseGeometry.frameOuter, 6.5, "الحلقة الثانية على بعد ٦٫٥")
+check(WomenSpouseGeometry.frameOuter, 9, "الحلقة الثانية (المزدوج) على بعد ٩")
 check(WomenSpouseGeometry.frameOuter - WomenSpouseGeometry.frameLine > WomenSpouseGeometry.frameInner, true,
       "حلقتا الإطار المزدوج لا تتلامسان")
+check(WomenSpouseGeometry.frameOuter - WomenSpouseGeometry.frameInner, 6.5,
+      "شارات الزوايا على المزدوج تخرج ٦٫٥ إلى الحلقة الثانية")
+check(WomenSpouseGeometry.frameDashLine, 4, "سماكة المتقطّع الذهبي ٤")
+check(WomenSpouseGeometry.frameDash, [9, 6], "التقطيع ٩ / ٦")
+check(WomenSpouseGeometry.frameDashInner, 4, "المتقطّع على بعد ٤")
+
+// MARK: - الضغط على صورة العقدة، وزوج البنت بلا أبناء (قرار المالك ٢٠٢٦-١٢-٠١)
+check(WomenNodeTap.resolve(hasKids: true, hasShownHusband: false), .toggle, "لها أبناء ← فتح/طيّ")
+check(WomenNodeTap.resolve(hasKids: true, hasShownHusband: true), .toggle, "لها أبناء وزوج ← فتح/طيّ")
+check(WomenNodeTap.resolve(hasKids: false, hasShownHusband: true), .toggle, "بلا أبناء ولها زوج جنبها ← فتح/طيّ (يُظهر زوجها)")
+check(WomenNodeTap.resolve(hasKids: false, hasShownHusband: false), .details, "بلا أبناء ولا زوج ← التفاصيل كما كانت")
+// بلا أبناء: الزوج مخفي وهي مطويّة، ويظهر متى فُتحت
+check(WomenSpouseRule.showsHusband(hasHusband: true, collapsed: true), false, "بلا أبناء، مطويّة ← الزوج مخفي")
+check(WomenSpouseRule.showsHusband(hasHusband: true, collapsed: false), true, "بلا أبناء، مفتوحة ← الزوج جنبها")
+// القارئ الصوتي للعقدة بلا شارة عدد
+check(WomenNodeSpeech.hint(children: 0, collapsed: true, hasHusband: true), "يُظهر زوجها", "بلا أبناء، مطويّة: يُظهر زوجها")
+check(WomenNodeSpeech.hint(children: 0, collapsed: false, hasHusband: true), "يُخفي زوجها", "بلا أبناء، مفتوحة: يُخفي زوجها")
+check(WomenNodeSpeech.hint(children: 0, collapsed: true), "تُفتح التفاصيل", "بلا أبناء ولا زوج: التفاصيل")
+check(WomenNodeSpeech.hint(children: 2, collapsed: true, hasHusband: true), "تُفتح فيظهر الأبناء (2)", "لها أبناء وزوج: جملة الأبناء")
+
+// MARK: - شارة الزاوية: الرقم والسهم، أو السهم وحده لإظهار الزوج (طلب المالك ٢٠٢٦-١٢-٠١)
+check(WomenNodeBadge.resolve(kids: 2, hasShownHusband: false, collapsed: true),
+      WomenNodeBadge(count: 2, expanded: false), "لها أبناء، مطويّة ← «2 ⌄» كما كانت")
+check(WomenNodeBadge.resolve(kids: 2, hasShownHusband: false, collapsed: false),
+      WomenNodeBadge(count: 2, expanded: true), "لها أبناء، مفتوحة ← «2 ⌃» كما كانت")
+check(WomenNodeBadge.resolve(kids: 3, hasShownHusband: true, collapsed: true),
+      WomenNodeBadge(count: 3, expanded: false), "لها أبناء وزوج ← الرقم كما هو")
+check(WomenNodeBadge.resolve(kids: 0, hasShownHusband: true, collapsed: true),
+      WomenNodeBadge(count: nil, expanded: false), "بلا أبناء ولها زوج، مطويّة ← السهم لأسفل وحده")
+check(WomenNodeBadge.resolve(kids: 0, hasShownHusband: true, collapsed: false),
+      WomenNodeBadge(count: nil, expanded: true), "بلا أبناء ولها زوج، مفتوحة ← السهم لأعلى وحده")
+check(WomenNodeBadge.resolve(kids: 0, hasShownHusband: false, collapsed: true) == nil, true,
+      "بلا أبناء ولا زوج ← لا شارة")
 
 print(failures == 0 ? "ALL PASS" : "FAILURES: \(failures)")
