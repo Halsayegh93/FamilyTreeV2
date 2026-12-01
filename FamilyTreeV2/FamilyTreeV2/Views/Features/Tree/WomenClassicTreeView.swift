@@ -283,14 +283,18 @@ struct WomenClassicTreeView: View {
         var m = WomenTreeMetrics(k: 1)
     }
 
-    /// الأبناء الظاهرون تحت عقدة. عند فتح أحد الأبناء (وله أبناء) نُخفي
-    /// إخوته وأخواته للتركيز على المتفرّع فقط — مثل التفرّع في شجرة العائلة.
-    private func visibleChildren(_ id: UUID, _ cOf: [UUID: [FamilyMember]]) -> [FamilyMember] {
+    /// الأبناء الظاهرون تحت عقدة. عند فتح أحد الأبناء (وله أبناء، أو بنت بلا أبناء فُتحت لإظهار زوجها) نُخفي
+    /// إخوته وأخواته للتركيز على المتفرّع فقط — مثل التفرّع في شجرة العائلة (`WomenSiblingFocus`).
+    /// - husbands: الأزواج الذين يُرسمون جنب البنات (`shownHusbandOf` المخزّنة)
+    private func visibleChildren(_ id: UUID, _ cOf: [UUID: [FamilyMember]],
+                                 _ husbands: [UUID: FamilyMember]) -> [FamilyMember] {
         if collapsed.contains(id) { return [] }
         let all = cOf[id] ?? []
-        // عند فتح أحد الأبناء (وله أبناء) نُخفي بقية الإخوة والأخوات
-        // للتركيز على الفرع المتفرّع فقط (السلوك الأصلي — طلب المالك)
-        let expanded = all.filter { !collapsed.contains($0.id) && !(cOf[$0.id]?.isEmpty ?? true) }
+        let expanded = all.filter {
+            WomenSiblingFocus.hidesSiblings(collapsed: collapsed.contains($0.id),
+                                            hasKids: !(cOf[$0.id]?.isEmpty ?? true),
+                                            hasShownHusband: husbands[$0.id] != nil)
+        }
         return expanded.isEmpty ? all : expanded
     }
 
@@ -381,7 +385,7 @@ struct WomenClassicTreeView: View {
             L.heights[id] = bh
             if seen.contains(id) { return CGSize(width: NODE_W, height: bh) }
             seen.insert(id)
-            let kids = visibleChildren(id, cOf)
+            let kids = visibleChildren(id, cOf, husbandOf)
             // الزوجات جنب العقدة (تظهر متى فُتحت ولها أبناء): الأولى يمين والباقي يسار — نوسّع بالتساوي فيبقى التمركز
             let wivesN = (!collapsed.contains(id) && !(cOf[id]?.isEmpty ?? true)) ? min(3, cWives[id]?.count ?? 0) : 0
             let wivesW = wivesN > 0
@@ -443,7 +447,7 @@ struct WomenClassicTreeView: View {
             L.depth[id] = d
             L.heights[id] = boxH(id)
             if showsHusband(id) { L.husbandCells.insert(id) }
-            let kids = visibleChildren(id, cOf)
+            let kids = visibleChildren(id, cOf, husbandOf)
             if kids.isEmpty { return }
             let rowTop = top + boxH(id) + V_GAP
             let males = kids.filter { !$0.isFemale }

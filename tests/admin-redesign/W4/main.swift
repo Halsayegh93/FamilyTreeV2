@@ -101,4 +101,16 @@ check(WomenNodeBadge.resolve(kids: 0, hasShownHusband: true, collapsed: false),
 check(WomenNodeBadge.resolve(kids: 0, hasShownHusband: false, collapsed: true) == nil, true,
       "بلا أبناء ولا زوج ← لا شارة")
 
+// MARK: - فتح بنت بلا أبناء لإظهار زوجها يُخفي أخواتها مثل أي فرع (ملاحظة المالك ٢٠٢٦-١٢-٠١)
+check(WomenSiblingFocus.hidesSiblings(collapsed: false, hasKids: true, hasShownHusband: false), true,
+      "مفتوحة ولها أبناء ← تُخفي إخوتها كما كانت")
+check(WomenSiblingFocus.hidesSiblings(collapsed: false, hasKids: false, hasShownHusband: true), true,
+      "بلا أبناء فُتحت لإظهار زوجها ← تُخفي أخواتها")
+check(WomenSiblingFocus.hidesSiblings(collapsed: true, hasKids: false, hasShownHusband: true), false,
+      "بلا أبناء ولها زوج لكنها مطويّة ← الإخوة ظاهرون")
+check(WomenSiblingFocus.hidesSiblings(collapsed: false, hasKids: false, hasShownHusband: false), false,
+      "بلا أبناء ولا زوج ← لا تُخفي أحداً")
+check(WomenSiblingFocus.hidesSiblings(collapsed: true, hasKids: true, hasShownHusband: false), false,
+      "لها أبناء لكنها مطويّة ← الإخوة ظاهرون")
+
 print(failures == 0 ? "ALL PASS" : "FAILURES: \(failures)")
