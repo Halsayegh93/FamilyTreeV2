@@ -1,3 +1,5 @@
+import { normalizeSMSPhone as normalizePhone } from "../_shared/sms-phone.ts";
+export { normalizePhone };
 // kwtsms-admin — إجراءات صفحة «رسائل الدخول · KWT SMS»: المالك، ومن سمح له المالك بـ«رسائل رمز الدخول» (team.sms)
 // من «صلاحيات الأدوار» أو صلاحية فردية (٢٠٢٦-١١-٣٠، الترحيل 20261130210000). السيرفر يقرر: public.staff_allows
 // بجلسة المستخدم نفسه (JWT)، لا دور التطبيق. الصلاحية ثنائية: مسموح = القراءة والإجراءات معاً.
@@ -5,7 +7,7 @@
 // مهلة لكل طلب، بلا إعادة محاولة (الإرسال الغامض قد يكون خُصم). الأرقام لا تُسجَّل ولا تُرجع.
 //   balance  — الرصيد الحي (+ يُحفظ في السجل اليومي)       senderid — المرسلون المعتمدون في الحساب
 //   coverage — الدول المفعّلة                               status   — حالة رسالة برقمها (+ تُحفظ على الإرسال)
-//   validate — فحص رقم كويتي واحد                           test_send — المالك وحده دائماً، لرقم ملفه، مرة كل ١٠ دقائق
+//   validate — فحص رقم كويتي أو سعودي واحد                           test_send — المالك وحده دائماً، لرقم ملفه، مرة كل ١٠ دقائق
 //   set_sender — المالك وحده (خطؤه يوقف الدخول): اسم المرسل من قائمة KWT المعتمدة حرفياً (null = الافتراضي) ← app_settings.sms_sender
 //   unlock — team.sms: يفك قفل «الطلبات المتكررة» عن رقم ويمسح سجل طلباته (20261023120000)
 //   (20261020170000). المرسل «المستخدم» في balance/senderid/test_send = المحفوظ، وإلا الافتراضي — نفس قاعدة send-sms-kwtsms.
@@ -64,12 +66,8 @@ const reply = (status: number, body: Record<string, unknown>) =>
 const fail = (status: number, code: string, extra: Record<string, unknown> = {}) =>
   reply(status, { ok: false, error: { code, ...extra } });
 
-// نفس قاعدة send-sms-kwtsms (الكويت فقط: 965 + ٨ أرقام تبدأ بـ 4/5/6/9) — handler_test يتأكد أنهما متطابقتان
-export function normalizePhone(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const phone = value.replace(/^\+|^00/, "");
-  return /^965[4569][0-9]{7}$/.test(phone) ? phone : null;
-}
+// التحقق مشترك مع send-sms-kwtsms: جوال كويتي أو سعودي بالصيغة الدولية.
+
 // نفس بصمة send-sms-kwtsms (HMAC بمفتاح KWTSMS_HASH_KEY) حتى تنطبق مهلة الرقم بين الدالتين
 export async function digest(key: string, text: string): Promise<string> {
   const encoder = new TextEncoder();
@@ -309,7 +307,7 @@ export function createHandler(
       }
       if (action === "validate") {
         const phone = normalizePhone(body?.phone);
-        if (!phone) return fail(400, "kuwait_only");
+        if (!phone) return fail(400, "unsupported_phone");
         const r = await kwt("validate", { mobile: phone });
         if (!r.ok) return providerFail(providerCode(r.data));
         const has = (k: string) => Array.isArray(r.data?.mobile?.[k]) && r.data.mobile[k].includes(phone);
@@ -356,7 +354,7 @@ export function createHandler(
       if (action === "unlock") {
         // team.sms (فُحص أعلاه) — البصمة نفسها التي يقفل بها send-sms-kwtsms (HMAC «phone:<الرقم>»)
         const target = normalizePhone(body?.phone);
-        if (!target) return fail(400, "kuwait_only");
+        if (!target) return fail(400, "unsupported_phone");
         if (c.hashKey.length < 32) return fail(503, "not_configured");
         try {
           const result = await rpc("kwtsms_unlock_number", { p_phone_hash: await digest(c.hashKey, `phone:${target}`) });

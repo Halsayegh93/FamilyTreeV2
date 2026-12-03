@@ -1,6 +1,6 @@
 // فحص بوابة kwtsms-admin بعد الترحيل 20261130210000 — fetch مزيّف، بلا شبكة ولا KWT حقيقي.
 // deno test supabase/functions/kwtsms-admin/gate_test.ts
-import { createHandler } from "./handler.ts";
+import { createHandler, normalizePhone } from "./handler.ts";
 
 const URL_ = "https://abcdefgh.supabase.co";
 const JWT = "aaa.bbb.ccc";
@@ -95,4 +95,11 @@ Deno.test("missing anon key: 503 not_configured", async () => {
     method: "POST", headers: { Authorization: `Bearer ${JWT}` }, body: JSON.stringify({ action: "balance" }),
   }));
   expect(res.status === 503, String(res.status));
+});
+
+Deno.test("admin phone validation shares Kuwait and Saudi mobile destinations", () => {
+  expect(normalizePhone("+966500000000")==="966500000000","Saudi mobile accepted");
+  expect(normalizePhone("00966500000000")==="966500000000","international prefix accepted");
+  expect(normalizePhone("+96550000000")==="96550000000","Kuwait preserved");
+  for(const phone of ["+9660500000000","+966100000000","+971500000000","966500000000junk"])expect(normalizePhone(phone)===null,"invalid or unsupported number rejected");
 });

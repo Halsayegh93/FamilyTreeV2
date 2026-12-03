@@ -1,3 +1,5 @@
+import { normalizeSMSPhone as normalizePhone } from "../_shared/sms-phone.ts";
+export { normalizePhone };
 import { Webhook } from "https://esm.sh/standardwebhooks@1.0.0";
 
 type Config = {
@@ -26,12 +28,8 @@ export const SENDER = /^[A-Za-z0-9 -]{1,11}$/;
 export const waitMessage = (seconds: number) =>
   `Please wait ${seconds} seconds before requesting another code`;
 
-// Kuwait-only by design: international routes must be separately enabled and reviewed.
-export function normalizePhone(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const phone = value.replace(/^\+|^00/, "");
-  return /^965[4569][0-9]{7}$/.test(phone) ? phone : null;
-}
+// Kuwait and Saudi mobile destinations share the same validation used by administration.
+
 // نص المالك (٢٠٢٦-١٠-١٩): ٥٣ حرفاً — رسالة عربية وحدة (≤ ٧٠ حرف = نقطة وحدة)، وفيها اسم التطبيق كما تشترط KWT SMS
 export function messageFor(otp: string, language: "ar" | "en"): string {
   return language === "ar"

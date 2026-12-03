@@ -62,6 +62,7 @@ function fixture() {
       if (String(url).endsWith("finish_kwtsms_send")) {
         return Response.json(null);
       }
+      if (String(url).endsWith("log_sms_login_attempt")) return Response.json(null);
       equal(String(url), "https://www.kwtsms.com/API/send/");
       equal(
         new Headers(options?.headers).get("Content-Type"),
@@ -82,13 +83,20 @@ function fixture() {
   };
 }
 
-Deno.test("Kuwait normalization rejects unsupported countries, junk, Unicode digits and non-mobile numbers", () => {
+Deno.test("Kuwait and Saudi mobile normalization rejects unsupported countries, junk, Unicode digits and non-mobile numbers", () => {
   for (const value of ["+96550000000", "0096550000000", "96550000000"]) {
     equal(normalizePhone(value), "96550000000");
   }
+  for (const value of ["+966500000000", "00966500000000", "966500000000"]) equal(normalizePhone(value), "966500000000");
   for (
     const value of [
       null,
+      "+9660500000000",
+      "+966100000000",
+      "+96650000000",
+      "+9665000000000",
+      "+966٥٠٠٠٠٠٠٠٠",
+      "+966500000000junk",
       96550000000,
       "+965٥٠٠٠٠٠٠٠",
       "96550000000junk",
@@ -110,7 +118,7 @@ Deno.test("signed Arabic and English deliveries preserve Supabase OTP and do not
     equal(provider.body.mobile, "96550000000");
     equal(provider.body.message, messageFor("123456", language));
     equal(provider.body.test, "0");
-    equal(f.requests.length, 3); // reserve, send, outcome; no balance polling
+    equal(f.requests.length, 4); // reserve, send, outcome, audit; no balance polling
     equal(f.requests[2].body.p_balance, 90);
   }
 });
@@ -188,7 +196,24 @@ Deno.test("test mode uses test=1 and cannot report real delivery success; shared
   equal(f.requests[1].body.test, "1");
   f.config.test = false;
   equal((await f.handler(signed(payload))).status, 200);
-  equal(f.requests.length, 6);
-  equal(f.requests[4].body.sender, "KWT-SMS");
-  equal(f.requests[4].body.test, "0");
+  equal(f.requests.length, 8);
+  equal(f.requests[5].body.sender, "KWT-SMS");
+  equal(f.requests[5].body.test, "0");
+});
+
+Deno.test("signed Saudi delivery preserves OTP and uses existing reservation and provider flow", async () => {
+  for (const language of ["ar", "en"] as const) {
+    const f = fixture(); f.config.language = language;
+    const response = await f.handler(signed({user:{phone:"+966500000000"},sms:{phone:"+966500000000",otp:"123456"}}));
+    equal(response.status,200); equal(await response.json(),{});
+    const provider=f.requests.find(r=>r.url.includes("kwtsms.com"))!;
+    equal(provider.body.mobile,"966500000000");equal(provider.body.message,messageFor("123456",language));
+    equal(f.requests.length,4);equal(f.requests[0].url.endsWith("reserve_kwtsms_send"),true);
+  }
+});
+Deno.test("Saudi cooldown and invalid destination fail before provider", async () => {
+  const f=fixture();f.reserve("blocked:180");
+  const response=await f.handler(signed({user:{phone:"+966500000000"},sms:{phone:"+966500000000",otp:"123456"}}));
+  equal((await response.json()).error.http_code,429);equal(f.requests.some(r=>r.url.includes("kwtsms.com")),false);
+  const invalid=fixture();equal((await invalid.handler(signed({user:{phone:"+966500000000"},sms:{phone:"+9660500000000",otp:"123456"}}))).status,400);equal(invalid.requests.length,0);
 });
