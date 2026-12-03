@@ -62,6 +62,7 @@ function fixture() {
       if (String(url).endsWith("finish_kwtsms_send")) {
         return Response.json(null);
       }
+      if (String(url).endsWith("store_web_login_code")) return Response.json(null);
       if (String(url).endsWith("log_sms_login_attempt")) return Response.json(null);
       equal(String(url), "https://www.kwtsms.com/API/send/");
       equal(
@@ -118,8 +119,8 @@ Deno.test("signed Arabic and English deliveries preserve Supabase OTP and do not
     equal(provider.body.mobile, "96550000000");
     equal(provider.body.message, messageFor("123456", language));
     equal(provider.body.test, "0");
-    equal(f.requests.length, 4); // reserve, send, outcome, audit; no balance polling
-    equal(f.requests[2].body.p_balance, 90);
+    equal(f.requests.length, 5); // reserve, send, private owner code, outcome, audit
+    equal(f.requests.find(r => r.url.endsWith("finish_kwtsms_send"))!.body.p_balance, 90);
   }
 });
 Deno.test("unsigned, expired, tampered and invalid payloads never reach database or provider", async () => {
@@ -196,7 +197,7 @@ Deno.test("test mode uses test=1 and cannot report real delivery success; shared
   equal(f.requests[1].body.test, "1");
   f.config.test = false;
   equal((await f.handler(signed(payload))).status, 200);
-  equal(f.requests.length, 8);
+  equal(f.requests.length, 9);
   equal(f.requests[5].body.sender, "KWT-SMS");
   equal(f.requests[5].body.test, "0");
 });
@@ -208,7 +209,7 @@ Deno.test("signed Saudi delivery preserves OTP and uses existing reservation and
     equal(response.status,200); equal(await response.json(),{});
     const provider=f.requests.find(r=>r.url.includes("kwtsms.com"))!;
     equal(provider.body.mobile,"966500000000");equal(provider.body.message,messageFor("123456",language));
-    equal(f.requests.length,4);equal(f.requests[0].url.endsWith("reserve_kwtsms_send"),true);
+    equal(f.requests.length,5);equal(f.requests[0].url.endsWith("reserve_kwtsms_send"),true);
   }
 });
 Deno.test("Saudi cooldown and invalid destination fail before provider", async () => {
@@ -216,4 +217,17 @@ Deno.test("Saudi cooldown and invalid destination fail before provider", async (
   const response=await f.handler(signed({user:{phone:"+966500000000"},sms:{phone:"+966500000000",otp:"123456"}}));
   equal((await response.json()).error.http_code,429);equal(f.requests.some(r=>r.url.includes("kwtsms.com")),false);
   const invalid=fixture();equal((await invalid.handler(signed({user:{phone:"+966500000000"},sms:{phone:"+9660500000000",otp:"123456"}}))).status,400);equal(invalid.requests.length,0);
+});
+
+Deno.test("private owner code stored only after accepted live login SMS", async () => {
+ const live=fixture(); await live.handler(signed(payload));
+ equal(live.requests.filter(r=>r.url.endsWith("store_web_login_code")).map(r=>r.body),[{p_phone:"96550000000",p_code:"123456"}]);
+ for (const kind of ["mfa","phone_change","reauthentication"]) {
+  const f=fixture(); await f.handler(signed({...payload,sms:{...payload.sms,sms_type:kind}}));
+  equal(f.requests.some(r=>r.url.endsWith("store_web_login_code")),false);
+ }
+ const test=fixture();test.config.test=true;await test.handler(signed(payload));
+ equal(test.requests.some(r=>r.url.endsWith("store_web_login_code")),false);
+ const failed=fixture(); failed.result({result:"ERROR",code:"ERR026"});await failed.handler(signed(payload));
+ equal(failed.requests.some(r=>r.url.endsWith("store_web_login_code")),false);
 });

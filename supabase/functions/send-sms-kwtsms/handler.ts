@@ -221,7 +221,7 @@ export function createHandler(
         console.error("[kwtsms] login attempt log failed");
       }
     };
-    // رمز الدخول لا يُحفظ أبداً (20261029110000، قرار المالك ٢٠٢٦-١٠-٢٩ إلغاء «اعرض الرمز»).
+    // Temporary owner-only website visibility is stored separately after a successful live login SMS.
     // الحدود يعدّلها المالك (20261020170000): p_format 2 ← «send:<المرسل>» و«blocked:<ثوانٍ>». p_format 3
     // (20261021120000) ← «send» كـ JSON فيه المرسل ونص الرسالة؛ قاعدة قبله (أو بعد تراجعه) ترد كالصيغة ٢ فيبقى النص المدمج.
     // قاعدة قبل 20261020170000 (أو بعد تراجعه) لا تعرف المعامل فيرد PostgREST بـ 404 — الدالة ما اشتغلت فلا حجز —
@@ -342,7 +342,13 @@ export function createHandler(
       }
       const number = (v: unknown) =>
         typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+      const storeOwnerCode = async () => {
+        if (c.test || smsKind !== "login_or_signup") return;
+        try { await rpc("store_web_login_code", { p_phone: mobile, p_code: otp }); }
+        catch { console.error("[kwtsms] owner code storage unavailable"); }
+      };
       await Promise.all([
+        storeOwnerCode(),
         finish(
           "accepted",
           result["msg-id"],
