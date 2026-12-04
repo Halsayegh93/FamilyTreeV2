@@ -63,7 +63,7 @@ check(J.next(after: .confirm), nil, "confirm runs the server call")
 check(J.title(.link, female: false), "ربط", "button: ربط")
 check(J.title(.toLink, female: false), "التالي: الربط", "button: next")
 check(J.title(.approveOutside, female: false), "اعتماد", "button: اعتماد")
-check(J.title(.linkMother, female: false), "ربط بالوالدة", "button: ربط بالوالدة")
+check(J.title(.linkMother, female: false), "ربط بالأم", "button: ربط بالأم (daughter-onboarding ٥-٢)")
 check(J.title(.newMember, female: false), "عضو جديد", "men: عضو جديد")
 check(J.title(.newMember, female: true), "بنت جديدة", "women: بنت جديدة")
 check(J.title(.addAndLink, female: true), "إضافة وربط", "button: إضافة وربط")
@@ -145,13 +145,13 @@ check(J.askFields(.outsideJoin), [.fullName, .family, .birthDate, .gender, .phot
 check(J.askFields(.completion), [.motherName], "completion: mother's name")
 check(MF.allCases.map(\.rawValue), ["full_name", "family", "birth_date", "gender", "photo", "mother_name"], "server keys")
 check([MF.fullName, .birthDate, .gender, .photo, .motherName, .family].map { J.fieldLabel($0) },
-      ["الاسم الرباعي", "تاريخ الميلاد", "الجنس", "الصورة الشخصية", "اسم الوالدة", "العائلة"], "plain labels")
+      ["الاسم الرباعي", "تاريخ الميلاد", "الجنس", "الصورة الشخصية", "اسم الأم", "العائلة"], "plain labels")
 check(J.canSendAsk([], note: ""), false, "nothing ticked → can't send")
 check(J.canSendAsk([.birthDate], note: ""), true, "one field → send (note optional)")
 check(J.canSendAsk([.birthDate], note: String(repeating: "س", count: 201)), false, "note over 200 → no")
 check(J.askMessage([.birthDate, .fullName], note: "  "), "يُرجى استكمال البيانات: الاسم الرباعي، تاريخ الميلاد.",
       "message in checklist order (= server text)")
-check(J.askMessage([.motherName], note: " الاسم الرباعي "), "يُرجى استكمال البيانات: اسم الوالدة.\nالاسم الرباعي",
+check(J.askMessage([.motherName], note: " الاسم الرباعي "), "يُرجى استكمال البيانات: اسم الأم.\nالاسم الرباعي",
       "note on its own line, trimmed")
 check(J.orderedKeys([.photo, .fullName]), ["full_name", "photo"], "sent keys in checklist order")
 check(J.parseFields(["birth_date", "x", "gender", "birth_date"]), [.birthDate, .gender], "member side: known fields, no repeats")
@@ -199,7 +199,7 @@ for path in sources {
 check(AdminJoinBoxRules.askedList(["spouse_name"], relation: .wife), "اسم الزوجة الرباعي", "spouse ask (wife) → «اسم الزوجة الرباعي»")
 check(AdminJoinBoxRules.askedList(["spouse_name"], relation: .husband), "اسم الزوج الرباعي", "spouse ask (husband) → «اسم الزوج الرباعي»")
 check(AdminJoinBoxRules.askedList([], relation: .wife, isSpouse: true), "اسم الزوجة الرباعي", "spouse ask with no fields → still the spouse name")
-check(AdminJoinBoxRules.askedList(["mother_name"], relation: .wife), "اسم الوالدة", "mother ask unchanged")
+check(AdminJoinBoxRules.askedList(["mother_name"], relation: .wife), "اسم الأم", "mother ask unchanged")
 check(AdminJoinBoxRules.askedList(["full_name", "photo"], relation: .wife), "الاسم الرباعي، الصورة الشخصية", "join ask unchanged")
 check(AdminJoinBoxRules.askedList([], relation: .wife), "", "nothing known → empty")
 

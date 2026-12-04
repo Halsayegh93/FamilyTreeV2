@@ -870,6 +870,7 @@ struct AdminPillLabel: View {
     var fullWidth: Bool = false
     /// الرمز بعد النص («حي ✓») بدل قبله
     var iconTrailing: Bool = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(spacing: DS.Spacing.xs) {
@@ -886,6 +887,9 @@ struct AdminPillLabel: View {
         }
         .foregroundColor(ink)
         .padding(.horizontal, DS.Hub.pillPadding)
+        // من أحجام إمكانية الوصول يطول النص فوق ٣٤: همزة «إعلان»/«إنشاء» تحت الألف تتجاوز سطرها — حشوة فلا تخرج من الحبّة
+        // (بالأحجام العادية الحبّة ٣٤ كما هي)
+        .padding(.vertical, typeSize.isAccessibilitySize ? DS.Spacing.xsm : 0)
         .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: height)
         .background(Capsule().fill(fill))
         .overlay(Capsule().strokeBorder(stroke, lineWidth: DS.Border.width))
@@ -1375,6 +1379,8 @@ enum AdminApprovalMoment {
 // بدل سطر الأرقام: لكل رقم مربّع زجاجي على الكحلي — الرقم فوق ورمز صغير على يمينه، والكلمة تحته بحجمها دائماً (لا تصغر
 // ولا تنكسر): إن ضاق المربّع يختفي الرمز أولاً ثم يصغر الرقم إلى ٨٠٪. الصفر والتحميل باهتان، والفشل «↻»، والفتح والعدّ
 // من `AdminHeaderItem` نفسه (`look` و`tap` و`retry`). محايدة بلا ألوان معنى — اللون للحالات فقط.
+// المربّعات الملوّنة بمعناها (`AdminHeaderItem.fill` — رأس «المناسبات» ٢٠٢٦-١٢-٠١) بمقاسات مربّعات «الوارد» حرفياً: فراغ
+// `inboxTilesTop` فوقها، و٦٤ شاملة الحشوة (تطول فقط إن كبر الخط)، والخط حتى «XXXL» فلا يلمس حرفٌ الإطار. الزجاجية كما كانت.
 struct AdminHeaderTiles: View {
     let items: [AdminHeaderItem]
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -1392,6 +1398,8 @@ struct AdminHeaderTiles: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // بين السطر فوقها (التاريخ) والمربّعات — المسافة نفسها بين أجزاء رأس «الوارد» (`AdminInboxBand`)
+        .padding(.top, items.contains { $0.fill != nil } ? DS.Hub.inboxTilesTop : 0)
         .accessibilityElement(children: .contain)
     }
 }
@@ -1427,37 +1435,37 @@ private struct AdminHeaderTile: View {
 
     private var ink: Color { look.dim ? DS.Hub.lineZero : DS.Color.headerTitle }
 
-    private var number: some View {
-        Text(verbatim: look.text)
-            .dsFont(.inboxTileNumber)
-            .monospacedDigit()
-            .foregroundColor(ink)
-            .lineLimit(1)
-            .minimumScaleFactor(DS.Hub.inboxTileNumberMinScale)
+    /// أرضية المربّع: لون معناه حين له لون (`AdminHeaderItem.fill` — رأس «المناسبات» ٢٠٢٦-١٢-٠١، مثل مربّعات «الوارد»)
+    /// والصفر/التحميل بلا تعبئة باهتاً؛ وإلا الزجاج المحايد
+    private var surface: Color {
+        if let fill = item.fill { return look.dim ? .clear : fill }
+        return Color.white.opacity(DS.Hub.inboxTileStrokeOpacity * 0.7)
     }
 
-    private var face: some View {
-        let shape = RoundedRectangle(cornerRadius: DS.Hub.inboxTileRadius, style: .continuous)
-        return VStack(spacing: DS.Spacing.xxs) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: DS.Spacing.xs) {
-                    Image(systemName: look.retry ? "arrow.clockwise" : (item.icon ?? "circle"))
-                        .dsGlyph(DS.Glyph.sm, weight: .semibold)
-                        .accessibilityHidden(true)
-                    number.fixedSize()
-                }
-                number
-            }
-            Text(item.label)
-                .dsFont(.inboxTileLabel)
-                .lineLimit(1)
-                .fixedSize()
+    /// مربّع ملوّن بمعناه = مقاسات مربّع «الوارد» (`AdminInboxTileButton`): الحشوة داخل الـ٦٤ لا فوقها
+    private var inboxMetrics: Bool { item.fill != nil }
+
+    @ViewBuilder private var face: some View {
+        if inboxMetrics {
+            faceBody
+                // أكبر من «XXXL» لا يتّسع المربّع للكلمة كاملة — يبقى عند حدّه كمربّعات «الوارد» (القارئ الصوتي يقرأ كل شيء)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        } else {
+            faceBody
         }
+    }
+
+    private var faceBody: some View {
+        let shape = RoundedRectangle(cornerRadius: DS.Hub.inboxTileRadius, style: .continuous)
+        return AdminCountTileFace(number: look.text, icon: look.retry ? "arrow.clockwise" : (item.icon ?? "circle"),
+                                  label: item.label, numberInk: ink)
         .foregroundColor(ink)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, inboxMetrics ? DS.Spacing.sm : 0)
         .frame(maxWidth: .infinity, minHeight: DS.Hub.inboxTileHeight)
         .padding(.horizontal, DS.Spacing.sm)
-        .padding(.vertical, DS.Spacing.sm)
-        .background(shape.fill(Color.white.opacity(DS.Hub.inboxTileStrokeOpacity * 0.7)))
+        .padding(.vertical, inboxMetrics ? 0 : DS.Spacing.sm)
+        .background(shape.fill(surface))
         .overlay(shape.strokeBorder(Color.white.opacity(DS.Hub.inboxTileStrokeOpacity), lineWidth: DS.Border.width))
         .overlay {
             // المختار: حلقة ذهبية بفراغ — نفس مربّعات «الوارد» (`AdminInboxTileButton`)

@@ -581,12 +581,16 @@ struct AdminHeaderItem: Identifiable {
     /// مربّع فلتر مختار (حلقة ذهبية — «إشعارات الإدارة» و«الرسائل»، عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠): يبقى قابلاً للضغط
     /// ولو صار صفراً، فالضغط عليه يرجع «الكل»
     var selected: Bool = false
+    /// لون معنى المربّع (رأس «المناسبات» ٢٠٢٦-١٢-٠١: وفاة رصاصي · مجدولة ذهبي · ذكرى عنّابي) — nil = الزجاج المحايد.
+    /// الصفر والتحميل بلا تعبئة باهتان كما هما
+    var fill: Color? = nil
 
     init(id: String? = nil, value: Int?, text: String? = nil, label: String, health: AdminStoreHealth? = nil,
          tap: AdminPageTap = .none, retry: (() -> Void)? = nil, spoken: String? = nil, emphasis: Bool = false,
-         icon: String? = nil) {
+         icon: String? = nil, fill: Color? = nil) {
         self.emphasis = emphasis
         self.icon = icon
+        self.fill = fill
         self.id = id ?? label
         self.value = value
         self.text = text

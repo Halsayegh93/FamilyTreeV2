@@ -35,14 +35,13 @@ enum AdminOccasionsText {
         return "\(verb) \(shortDate(date))"
     }
 
-    /// صفّ وفاة لم تُعلن: «تُوفي أمس» · «تُوفيت اليوم» · «تُوفي 18 نوفمبر» — وغير الكامل كما في `deathLine`
-    static func deathRecent(_ m: FamilyMember) -> String {
-        let verb = m.isFemale ? L10n.t("تُوفيت", "Died") : L10n.t("تُوفي", "Died")
+    /// يوم الوفاة في طرف صفّ «وفاة لم تُعلن»: «اليوم» · «أمس» · «18 نوفمبر» — nil للتاريخ غير الكامل
+    static func deathDay(_ m: FamilyMember) -> String? {
         guard case let .exact(year, month, day) = DeceasedMemorial.classify(m.deathDate),
               let date = DeceasedMemorial.gregorian.date(from: DateComponents(year: year, month: month, day: day)) else {
-            return DeathDatesCampaign.noFullDate
+            return nil
         }
-        return "\(verb) \(relativeDay(date))"
+        return relativeDay(date)
     }
 
     /// «المرحوم» / «المرحومة»
@@ -221,34 +220,34 @@ struct AdminOccasionsPage: View {
         }
     }
 
-    /// سطر الأرقام (المالك والمدير): كل رقم يمرّر الصفحة إلى قسمه — الصفر باهت ولا يفتح شيئاً (`AdminHeaderItemLook`)
+    /// مربّعات الرأس (المالك والمدير) بمكوّن مربّعات «الوارد» (ترتيب «أ» ٢٠٢٦-١٢-٠١، `AdminOccasionHeaderTile`): «وفاة لم تُعلن»
+    /// رصاصي · «مجدولة» ذهبي · «ذكرى الأسبوع» عنّابي — كل مربّع يمرّر الصفحة إلى قسمه كما كان رقمه، والصفر باهت بلا ضغطة
+    /// (`AdminHeaderItemLook`)
     private func headerItems(_ access: Logic.Access) -> [AdminHeaderItem] {
         guard access.headerLine else { return [] }
         let f = feed
         let deathsHealth = AdminStoreHealth.combined([membersHealth, announcedHealth])
+        func tile(_ t: AdminOccasionHeaderTile, value: Int, health: AdminStoreHealth, retry: (() -> Void)?,
+                  spoken: String) -> AdminHeaderItem {
+            AdminHeaderItem(id: t.rawValue, value: value, label: t.word, health: health,
+                            tap: .action({ jump(t.section) }), retry: retry, spoken: spoken,
+                            icon: t.icon.sfSymbol, fill: t.fill.color)
+        }
         var items: [AdminHeaderItem] = [
-            AdminHeaderItem(id: "deaths", value: f.deaths.count, label: L10n.t("لم تُعلن", "Unannounced"),
-                            health: deathsHealth, tap: .action({ jump(.grief) }),
-                            retry: { Task { await reloadAnnounced() } },
-                            spoken: L10n.t("\(f.deaths.count) وفاة لم تُعلن، ينقلك إلى عزاء وذكرى",
-                                           "\(f.deaths.count) unannounced deaths, moves to condolences"),
-                            icon: "leaf.fill")
+            tile(.unannounced, value: f.deaths.count, health: deathsHealth, retry: { Task { await reloadAnnounced() } },
+                 spoken: L10n.t("\(f.deaths.count) وفاة لم تُعلن، ينقلك إلى عزاء وذكرى",
+                                "\(f.deaths.count) unannounced deaths, moves to condolences"))
         ]
         if access.announcements {
             let n = notificationVM.scheduledNotifications.count
-            items.append(AdminHeaderItem(id: "scheduled", value: n, label: L10n.t("مجدولة", "scheduled"),
-                                         health: scheduledHealth, tap: .action({ jump(.upcoming) }),
-                                         spoken: L10n.t("\(n) إشعارات مجدولة، ينقلك إلى القادم",
-                                                        "\(n) scheduled pushes, moves to coming up"),
-                                         icon: "bell.fill"))
+            items.append(tile(.scheduled, value: n, health: scheduledHealth, retry: nil,
+                              spoken: L10n.t("\(n) إشعارات مجدولة، ينقلك إلى القادم",
+                                             "\(n) scheduled pushes, moves to coming up")))
         }
-        items.append(AdminHeaderItem(id: "memorials", value: f.memorialWeek,
-                                     label: L10n.t("ذكرى الأسبوع", "Memorials"),
-                                     health: membersHealth, tap: .action({ jump(.grief) }),
-                                     retry: { Task { await reloadMembers() } },
-                                     spoken: L10n.t("\(f.memorialWeek) ذكرى هذا الأسبوع، ينقلك إلى عزاء وذكرى",
-                                                    "\(f.memorialWeek) memorials this week, moves to condolences"),
-                                     icon: "heart.fill"))
+        items.append(tile(.memorialWeek, value: f.memorialWeek, health: membersHealth,
+                          retry: { Task { await reloadMembers() } },
+                          spoken: L10n.t("\(f.memorialWeek) ذكرى هذا الأسبوع، ينقلك إلى عزاء وذكرى",
+                                         "\(f.memorialWeek) memorials this week, moves to condolences")))
         return items
     }
 
@@ -493,6 +492,60 @@ struct AdminOccasionsRetryRow: View {
     }
 }
 
+// MARK: - صفوف بترتيب «الوارد» «أ» (٢٠٢٦-١٢-٠١، occasions.png)
+
+/// صفّ «المناسبات» = صفّ «الوارد» نفسه (`AdminInboxRow(inCard:)`) داخل بطاقة القسم: مربّع النوع ٤٠ بلونه ورمزه الأبيض، وحرف
+/// الشخص أو صورته على ركنه حين يكون الصفّ عن شخص · الاسم والوقت · كلمة النوع بلونه « · » التفاصيل الرمادية · الأزرار تحته.
+/// القرار (الكلمة، اللون، الرمز، حرف الشخص) من `AdminOccasionTypeLook`
+enum AdminOccasionsRows {
+    static func model(_ look: AdminOccasionTypeLook, name: String, person: String? = nil, personURL: String? = nil,
+                      meta: String = "", detail: String) -> AdminInboxRowModel {
+        AdminInboxRowModel(name: name, avatarName: look.showsPerson ? (person ?? "") : "",
+                           avatarURL: look.showsPerson ? personURL : nil,
+                           typeIcon: look.icon.sfSymbol, typeFill: look.fill.color,
+                           typeWord: look.word, typeInk: look.ink.color, time: meta, ask: detail)
+    }
+
+    /// صفّ باب («متوفون بلا تاريخ وفاة كامل»، «المنشور»): مربّع بلون نوعه · الاسم · سطر رمادي اختياري — بلا كلمة نوع
+    static func door(_ door: AdminOccasionDoor, title: String, detail: String = "") -> AdminInboxRowModel {
+        AdminInboxRowModel(name: title, avatarName: "", avatarURL: nil, typeIcon: door.icon.sfSymbol,
+                           typeFill: door.fill.color, time: "", ask: detail)
+    }
+
+    /// الفاصل بين صفّين يبدأ من النص بعد مربّع النوع
+    static let dividerInset: CGFloat = DS.Hub.inboxTypeSquare + DSNoticeMetrics.gap
+
+    /// الأزرار تحت النص (كما كانت: «تعديل» · «إلغاء الموعد» · «إعلان» · «بطاقة» · «إيقاف»)
+    static func buttons<Content: View>(@ViewBuilder _ content: () -> Content) -> AnyView {
+        let pills = content()
+        return AnyView(AdminPillRow { pills }.padding(.top, DS.Spacing.xs))
+    }
+}
+
+extension View {
+    /// بطاقة قسم صفوفها صفوف «الوارد» (`inCard`): الحشوة الأفقية من البطاقة والعمودية من الصفّ
+    func adminOccasionsCard() -> some View {
+        self
+            .padding(.horizontal, DS.Hub.cardPadding)
+            .padding(.vertical, DS.Spacing.xxs)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .adminCard(padding: 0)
+    }
+}
+
+/// صفّ باب بالسهم والعدد (`AdminOccasionsRows.door`) — «‹» حين يفتح
+private struct AdminOccasionsDoorTrailing: View {
+    let value: String
+    var opens: Bool = true
+
+    var body: some View {
+        HStack(spacing: DS.Spacing.sm) {
+            AdminRowValue(text: value)
+            if opens { DSChevron() }
+        }
+    }
+}
+
 // MARK: - ١ «أفراح العائلة»
 
 /// أخبار الزواج والمواليد والتهاني المنشورة خلال ٣٠ يوماً — الأحدث أولاً، ثلاثة ثم «عرض الكل (N)»؛ «بطاقة» تفتح المصمّم
@@ -547,30 +600,37 @@ struct AdminOccasionsJoysCard: View {
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(visible.enumerated()), id: \.element.id) { index, post in
-                        if index > 0 { AdminRowDivider(inset: AdminRowDivider.iconInset) }
+                        if index > 0 { AdminRowDivider(inset: AdminOccasionsRows.dividerInset) }
                         row(post)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .adminCard()
+                .adminOccasionsCard()
             }
         }
     }
 
+    /// «فرح» (`AdminOccasionTypeLook`) بشكل الأندرويد نفسه: مربّع أخضر بقلب وحرف ناشر الخبر على ركنه · اسم الناشر · التاريخ في
+    /// الطرف «28 نوفمبر» (والسنة إن لم تكن هذه السنة) · «زواج · <أول سطر الخبر>» سطراً واحداً يُقصّ بـ«…» · «بطاقة» تحته.
+    /// خبر بلا ناشر: أول سطر الخبر هو العنوان، وبلا حرف
     private func row(_ post: NewsPost) -> some View {
         let firstLine = (post.content.split(separator: "\n").first.map(String.init) ?? post.content)
             .trimmingCharacters(in: .whitespaces)
-        let subtitle = "\(post.type) · \(AdminOccasionsText.relativeDay(post.timestamp))"
-        return AdminOccasionsRow(title: firstLine, subtitle: subtitle) {
-            AdminIconSquare(symbol: NewsTypeHelper.icon(for: post.type), tint: NewsTypeHelper.color(for: post.type),
-                            filled: false, glyph: DS.Glyph.md)
-        } trailing: {
-            if canCard {
-                AdminPillButton(title: L10n.t("بطاقة", "Card"), style: .soft) { card(post) }
-                    .accessibilityLabel(L10n.t("تصميم بطاقة", "Design a card"))
-            }
-        }
-        .accessibilityElement(children: .contain)
+        let author = post.author_id.flatMap { memberVM.member(byId: $0) }
+        let authorName = ((author?.shortFullName).flatMap { $0.isEmpty ? nil : $0 } ?? post.author_name)
+            .trimmingCharacters(in: .whitespaces)
+        let look = AdminOccasionTypeLook.make(.joy, joyWord: post.type)
+        var model = AdminOccasionsRows.model(look, name: authorName.isEmpty ? firstLine : authorName,
+                                             person: authorName.isEmpty ? nil : authorName, personURL: author?.avatarUrl,
+                                             meta: AdminOccasionsText.shortDate(post.timestamp),
+                                             detail: authorName.isEmpty ? "" : firstLine)
+        model.askLines = 1
+        return AdminInboxRow(model: model, position: .single,
+                             footer: canCard ? AdminOccasionsRows.buttons {
+                                 AdminPillButton(title: L10n.t("بطاقة", "Card"), style: .soft) { card(post) }
+                                     .accessibilityLabel(L10n.t("تصميم بطاقة", "Design a card"))
+                             } : nil,
+                             inCard: true)
+            .accessibilityElement(children: .contain)
     }
 
     private func card(_ post: NewsPost) {
@@ -618,9 +678,8 @@ struct AdminOccasionsGriefCard: View {
         /// بداية الفاصل فوق الصفّ = بداية نصّه
         var dividerInset: CGFloat {
             switch self {
-            case .death:          return DS.Icon.avatarRow + DS.Spacing.md
-            case .announceFailed, .dates: return AdminRowDivider.iconInset
-            case .memorial:       return 0
+            case .death, .memorial, .dates: return AdminOccasionsRows.dividerInset
+            case .announceFailed:           return AdminRowDivider.iconInset
             }
         }
     }
@@ -669,8 +728,7 @@ struct AdminOccasionsGriefCard: View {
                     view(row)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .adminCard()
+            .adminOccasionsCard()
         }
     }
 
@@ -689,30 +747,35 @@ struct AdminOccasionsGriefCard: View {
         }
     }
 
+    /// «وفاة» (`AdminOccasionTypeLook`): مربّع رصاصي بورقة وحرف المتوفى على ركنه · الاسم · يوم الوفاة («اليوم»، «أمس») ·
+    /// «وفاة · لم تُعلن بعد» (والتاريخ غير الكامل «لا يوجد تاريخ كامل للوفاة») · «إعلان» تحته
     private func deathRow(_ m: FamilyMember) -> some View {
-        AdminOccasionsRow(title: m.shortFullName, subtitle: AdminOccasionsText.deathRecent(m)) {
-            DSMemberAvatar(name: m.fullName, avatarUrl: m.avatarUrl, size: DS.Icon.avatarRow, roleColor: DS.Color.deceased)
-                .grayscale(1)
-                .accessibilityHidden(true)
-        } trailing: {
-            if access.announceDeath {
-                AdminPillButton(title: L10n.t("إعلان", "Announce"), style: .navy) { announce(m) }
-                    .accessibilityLabel(L10n.t("إعلان وفاة \(m.shortFullName)", "Announce \(m.shortFullName)'s death"))
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(L10n.t("وفاة لم تُعلن", "Death not announced"))
+        let model = AdminOccasionsRows.model(.make(.death), name: m.shortFullName, person: m.fullName, personURL: m.avatarUrl,
+                                             meta: AdminOccasionsText.deathDay(m) ?? "",
+                                             detail: AdminOccasionsText.deathDay(m) == nil
+                                                ? L10n.t("لم تُعلن بعد · \(DeathDatesCampaign.noFullDate)",
+                                                         "Not announced yet · \(DeathDatesCampaign.noFullDate)")
+                                                : L10n.t("لم تُعلن بعد", "Not announced yet"))
+        return AdminInboxRow(model: model, position: .single,
+                             footer: access.announceDeath ? AdminOccasionsRows.buttons {
+                                 AdminPillButton(title: L10n.t("إعلان", "Announce"), style: .navy) { announce(m) }
+                                     .accessibilityLabel(L10n.t("إعلان وفاة \(m.shortFullName)", "Announce \(m.shortFullName)'s death"))
+                             } : nil,
+                             inCard: true)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(L10n.t("وفاة لم تُعلن", "Death not announced"))
     }
 
+    /// «ذكرى» (`AdminOccasionTypeLook`): مربّع عنّابي بتقويم وحرف الراحل على ركنه · الاسم · متى في الطرف («اليوم»،
+    /// «بعد 3 أيام») · «ذكرى · سنة على الوفاة» (العيّنة والأندرويد — `AdminOccasionsLogic.memorialYearsText`)
     private func memorialRow(_ u: DeceasedMemorialBoard.Upcoming) -> some View {
         let when = DeceasedMemorial.whenLabel(u.anniversary.daysUntil, arabic: L10n.isArabic)
-        return AdminOccasionsRow(title: u.member.shortFullName,
-                                 subtitle: DeceasedMemorial.anniversaryLine(u.anniversary, arabic: L10n.isArabic)) {
-            EmptyView()
-        } trailing: {
-            AdminStatePill(title: when, tone: .off)
-        }
-        .accessibilityElement(children: .combine)
+        let model = AdminOccasionsRows.model(.make(.memorial), name: u.member.shortFullName, person: u.member.fullName,
+                                             personURL: u.member.avatarUrl, meta: when,
+                                             detail: AdminOccasionsLogic.memorialYearsText(u.anniversary.years))
+        return AdminInboxRow(model: model, position: .single, inCard: true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: model.spoken))
     }
 
     /// مربّع «إعلان وفاة» مباشرة والمتوفى جاهز (كصفحة المتوفى) — نافذته المستقلّة
@@ -743,12 +806,14 @@ private struct AdminOccasionsDatesRow: View {
         }
     }
 
+    /// صفّ باب بلون «وفاة» (`AdminOccasionDoor.incompleteDates`)
     private var face: some View {
-        AdminListRow(icon: "calendar.badge.exclamationmark", tint: DS.Color.warning,
-                     title: L10n.t("متوفون بلا تاريخ وفاة كامل", "Deceased without a full death date"),
-                     showsChevron: opens) {
-            AdminRowValue(text: AdminNumberText.grouped(count))
-        }
+        AdminInboxRow(model: AdminOccasionsRows.door(.incompleteDates,
+                                                     title: L10n.t("متوفون بلا تاريخ وفاة كامل", "Deceased without a full death date")),
+                      position: .single,
+                      trailing: AnyView(AdminOccasionsDoorTrailing(value: AdminNumberText.grouped(count), opens: opens)),
+                      inCard: true)
+            .accessibilityElement(children: .combine)
     }
 }
 
@@ -828,8 +893,9 @@ struct AdminOccasionsAnnouncementsCard: View {
                         .foregroundColor(DS.Color.textTertiary)
                         .frame(maxWidth: .infinity, minHeight: DS.Hub.rowMinHeight, alignment: .leading)
                 }
-                ForEach(list) { item in
-                    AdminRowDivider()
+                ForEach(Array(list.enumerated()), id: \.element.id) { index, item in
+                    // لا فاصل تحت «مجدول» (سطر عنوان)، وبين صفّين من بداية النص
+                    if index > 0 { AdminRowDivider(inset: AdminOccasionsRows.dividerInset) }
                     AdminScheduledPushRow(item: item, date: item.scheduledDate,
                                           audience: AdminAnnounceKit.audienceLabel(ids: item.targetMemberIds,
                                                                                    members: memberVM.allMembers),
@@ -837,8 +903,7 @@ struct AdminOccasionsAnnouncementsCard: View {
                                           onEdit: { edit(item) }, onCancel: { cancelTarget = item })
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .adminCard()
+            .adminOccasionsCard()
         }
     }
 
@@ -871,12 +936,11 @@ struct AdminOccasionsAnnouncementsCard: View {
         VStack(alignment: .leading, spacing: 0) {
             publishedRow
             if showsReach {
-                AdminRowDivider()
+                AdminRowDivider(inset: AdminOccasionsRows.dividerInset)
                 reachRow
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .adminCard()
+        .adminOccasionsCard()
     }
 
     /// «المنشور N ‹» ← القائمة كاملة
@@ -885,12 +949,12 @@ struct AdminOccasionsAnnouncementsCard: View {
         return NavigationLink {
             AdminLazyPage { AnyView(AdminOccasionsPublishedPage().adminBackTitle(AdminArea.occasions.title).adminArea(.occasions)) }
         } label: {
-            AdminOccasionsRow(title: L10n.t("المنشور", "Published")) {
-                EmptyView()
-            } trailing: {
-                AdminRowValue(text: publishedReady ? AdminNumberText.grouped(count) : AdminStoreHealthText.placeholder)
-                DSChevron()
-            }
+            // صفّ باب بلون «إعلان» (`AdminOccasionDoor.published`)
+            AdminInboxRow(model: AdminOccasionsRows.door(.published, title: L10n.t("المنشور", "Published")),
+                          position: .single,
+                          trailing: AnyView(AdminOccasionsDoorTrailing(
+                            value: publishedReady ? AdminNumberText.grouped(count) : AdminStoreHealthText.placeholder)),
+                          inCard: true)
             .accessibilityElement(children: .combine)
         }
         .buttonStyle(AdminRowPressStyle())
@@ -900,27 +964,28 @@ struct AdminOccasionsAnnouncementsCard: View {
     @ViewBuilder private var reachRow: some View {
         let stats = devices.stats.flatMap { $0.total > 0 ? $0 : nil }
         if devices.rows == nil && devices.failed {
-            AdminOccasionsRow(title: L10n.t("وصول الإشعارات", "Notification reach")) {
-                EmptyView()
-            } trailing: {
-                AdminStatePill(health: .failed(lastGood: nil), title: "", tone: .off,
-                               retry: { Task { await devices.refresh(force: true) } })
-            }
+            AdminInboxRow(model: AdminOccasionsRows.door(.reach, title: L10n.t("وصول الإشعارات", "Notification reach")),
+                          position: .single,
+                          trailing: AnyView(AdminStatePill(health: .failed(lastGood: nil), title: "", tone: .off,
+                                                           retry: { Task { await devices.refresh(force: true) } })),
+                          inCard: true)
         } else {
             NavigationLink {
                 AdminLazyPage { AnyView(AdminPushHealthView().adminBackTitle(AdminArea.occasions.title).adminArea(.app)) }
             } label: {
-                AdminOccasionsRow(title: stats.map { L10n.t("تصل الإشعارات إلى \(AdminNumberText.grouped($0.reach)) جهازاً",
-                                                            "Notifications reach \(AdminNumberText.grouped($0.reach)) devices") }
+                // صفّ باب بلون «إعلان» (`AdminOccasionDoor.reach`)
+                AdminInboxRow(model: AdminOccasionsRows.door(
+                                .reach,
+                                title: stats.map { L10n.t("تصل الإشعارات إلى \(AdminNumberText.grouped($0.reach)) جهازاً",
+                                                          "Notifications reach \(AdminNumberText.grouped($0.reach)) devices") }
                                     ?? L10n.t("وصول الإشعارات", "Notification reach"),
-                                  subtitle: stats.map { L10n.t("من \(AdminNumberText.grouped($0.total)) جهازاً مسجّلاً",
-                                                               "of \(AdminNumberText.grouped($0.total)) registered devices") }) {
-                    EmptyView()
-                } trailing: {
-                    AdminRowValue(text: stats.map { L10n.t("\($0.reachPercent)٪", "\($0.reachPercent)%") }
-                                    ?? AdminStoreHealthText.placeholder)
-                    DSChevron()
-                }
+                                detail: stats.map { L10n.t("من \(AdminNumberText.grouped($0.total)) جهازاً مسجّلاً",
+                                                           "of \(AdminNumberText.grouped($0.total)) registered devices") } ?? ""),
+                              position: .single,
+                              trailing: AnyView(AdminOccasionsDoorTrailing(
+                                value: stats.map { L10n.t("\($0.reachPercent)٪", "\($0.reachPercent)%") }
+                                    ?? AdminStoreHealthText.placeholder)),
+                              inCard: true)
                 .accessibilityElement(children: .combine)
             }
             .buttonStyle(AdminRowPressStyle())
@@ -1001,8 +1066,9 @@ struct AdminUpcomingFeed {
     }
 }
 
-/// إشعار مجدول (spec C.11، النموذج ٧): الوقت «9:00 ص» ١٥ شبه عريض واليوم ١٣ رمادي تحته في عمود الطرف، النص ١٥ سطرين،
-/// لمن ١٣ رمادي، ثم «تعديل» و«إلغاء الموعد» حبّتان بفراغ ١٢ (لمس ٤٤ بلا تداخل). من أحجام إمكانية الوصول الوقت فوق النص
+/// إشعار مجدول بترتيب «الوارد» «أ» (٢٠٢٦-١٢-٠١): صفّ «إعلان» بلا حرف شخص (المجدول نصّ ولمن ووقت فقط) — مربّع ذهبي بمكبّر
+/// الصوت · النص (وعنوانه إن لم يكن الافتراضي) · اليوم والوقت «الخميس 8:00 م» في الطرف · «إعلان · للكل» · «تعديل» و«إلغاء
+/// الموعد» تحته لمن يعدّل. القارئ الصوتي جملة واحدة والحبّتان إجراءان مسمّيان
 struct AdminScheduledPushRow: View {
     let item: NotificationViewModel.ScheduledNotification
     let date: Date?
@@ -1014,11 +1080,6 @@ struct AdminScheduledPushRow: View {
     let onEdit: () -> Void
     let onCancel: () -> Void
 
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    /// عمود الوقت (يصطفّ النص في كل الصفوف) — رسم الصفّ وحده
-    private static let timeColumn: CGFloat = 64
-
     /// النص الذي كتبه المرسل — وعنوانه إن لم يكن الافتراضي
     private var text: String {
         let body = item.body.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1029,75 +1090,32 @@ struct AdminScheduledPushRow: View {
         return t.isEmpty || t == AdminAnnounceKit.defaultTitle || t == text ? nil : t
     }
 
+    /// «الخميس 8:00 م» · «غداً 9:00 ص» — «—» قبل معرفة الموعد
+    private var when: String {
+        guard let date else { return AdminStoreHealthText.placeholder }
+        return "\(AdminAnnounceKit.dayWord(date)) \(AdminOccasionsText.time(date))"
+    }
+
     var body: some View {
-        let stacked = typeSize.isAccessibilitySize
-        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Spacing.sm))
-                             : AnyLayout(HStackLayout(alignment: .top, spacing: DS.Spacing.md))
-        layout {
-            timeBlock
-                .frame(minWidth: stacked ? nil : Self.timeColumn, alignment: .leading)
-            details
-            if !stacked { Spacer(minLength: 0) }
-        }
-        .padding(.vertical, DS.Spacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        // عنصر واحد بجملته (لا ينفّذ شيئاً بالضغط المزدوج)، والحبّتان إجراءان مسمّيان لمن يعدّل
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spoken)
-        .modifier(AdminScheduledActions(enabled: canEdit && !isBusy, onEdit: onEdit, onCancel: onCancel))
+        let name = customTitle.map { L10n.t("\($0): \(text)", "\($0): \(text)") } ?? text
+        AdminInboxRow(model: AdminOccasionsRows.model(.make(.announcement), name: name, meta: when, detail: audience),
+                      position: .single, footer: canEdit ? pills : nil, inCard: true)
+            // عنصر واحد بجملته (لا ينفّذ شيئاً بالضغط المزدوج)، والحبّتان إجراءان مسمّيان لمن يعدّل
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(spoken)
+            .modifier(AdminScheduledActions(enabled: canEdit && !isBusy, onEdit: onEdit, onCancel: onCancel))
     }
 
-    /// «9:00 ص» ثم «غداً»
-    private var timeBlock: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-            Text(verbatim: date.map { AdminOccasionsText.time($0) } ?? AdminStoreHealthText.placeholder)
-                .dsFont(.hubValue)
-                .foregroundColor(DS.Color.textPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            if let date {
-                Text(AdminAnnounceKit.dayWord(date))
-                    .dsFont(.subtitle)
-                    .foregroundColor(DS.Color.textTertiary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+    private var pills: AnyView {
+        if isBusy {
+            return AdminOccasionsRows.buttons {
+                AdminStatePill(title: L10n.t("جارٍ الإلغاء", "Cancelling"), tone: .off, isBusy: true)
             }
         }
-        .accessibilityHidden(true)
-    }
-
-    private var details: some View {
-        VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-            if let customTitle {
-                Text(customTitle)
-                    .dsFont(.subtitle)
-                    .foregroundColor(DS.Color.textSecondary)
-                    .lineLimit(1)
-            }
-            Text(text)
-                .dsFont(.body)
-                .foregroundColor(DS.Color.textPrimary)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(audience)
-                .dsFont(.subtitle)
-                .foregroundColor(DS.Color.textTertiary)
-                .lineLimit(1)
-            if canEdit {
-                Group {
-                    if isBusy {
-                        AdminStatePill(title: L10n.t("جارٍ الإلغاء", "Cancelling"), tone: .off, isBusy: true)
-                    } else {
-                        AdminPillRow {
-                            AdminPillButton(title: L10n.t("تعديل", "Edit"), style: .soft, action: onEdit)
-                            AdminPillButton(title: L10n.t("إلغاء الموعد", "Cancel the schedule"), style: .reject,
-                                            action: onCancel)
-                                .accessibilityHint(L10n.t("يسأل قبل الإلغاء", "Asks before cancelling"))
-                        }
-                    }
-                }
-                .padding(.top, DS.Spacing.xs)
-            }
+        return AdminOccasionsRows.buttons {
+            AdminPillButton(title: L10n.t("تعديل", "Edit"), style: .soft, action: onEdit)
+            AdminPillButton(title: L10n.t("إلغاء الموعد", "Cancel the schedule"), style: .reject, action: onCancel)
+                .accessibilityHint(L10n.t("يسأل قبل الإلغاء", "Asks before cancelling"))
         }
     }
 

@@ -82,7 +82,7 @@ check(S.notInApp(.wife, matches: []), true, "banner when no match")
 check(S.notInApp(.wife, matches: [mBlocked]), true, "banner when nothing linkable")
 check(S.notInApp(.wife, matches: [m1]), false, "no banner when found")
 check(S.firstName("فاطمة أحمد زيد حسن"), "فاطمة", "first name for «إضافة «فاطمة» تحت والدها»")
-check(S.Ar.addUnderFather("فاطمة"), "إضافة «فاطمة» تحت والدها وربط الزوج", "add button wording")
+check(S.Ar.addUnderFather("فاطمة"), "إضافة «فاطمة» تحت أبيها وربط الزوج", "add button wording (daughter-onboarding ٥-٢: الأب/الأم)")
 check(S.Ar.notInApp(.wife), "الزوجة غير مضافة بالتطبيق", "banner wife")
 check(S.Ar.notInApp(.husband), "الزوج غير مضاف بالتطبيق", "banner husband")
 

@@ -36,8 +36,8 @@ enum DaughterFamilyAPI {
         _ = try await call("women_family_set_visibility", p)
     }
 
-    /// ابن البنت / بنت البنت لأمّه بلا حساب (`set_mother_visibility`، ترحيل 20261128120000): «ظهور الوالد بجانب الوالدة»
-    /// و«ظهور الأبناء تحت الوالدة» — nil = بلا تغيير. الخطأ برسالة عربية من `hint` السيرفر (`MotherVisibilityLogic`)
+    /// ابن البنت / بنت البنت لأمّه بلا حساب (`set_mother_visibility`، ترحيل 20261128120000): «ظهور الأب بجانب الأم»
+    /// و«ظهور الأبناء تحت الأم» — nil = بلا تغيير. الخطأ برسالة عربية من `hint` السيرفر (`MotherVisibilityLogic`)
     static func setMotherVisibility(motherId: UUID, spouse: Bool? = nil, children: Bool? = nil) async throws {
         var p: [String: AnyJSON] = [:]
         p["p_spouse"] = spouse.map { .bool($0) } ?? .null

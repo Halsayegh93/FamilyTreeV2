@@ -53,8 +53,8 @@ check(M.selectPopScale > 1 && M.selectPopScale <= 1.1, true, "selected pop is ge
 check(M.tilePopScale >= 0.85 && M.tilePopScale < 1, true, "tiles pop from ≥ 0.85 (never from zero)")
 
 // ٥) نقاط الخطوات
-check(M.signupStepCount, 3, "three steps: relation · details · review")
-check(M.SignupStep.review.rawValue, M.signupStepCount - 1, "review is the last dot")
+check(M.signupStepCount, 3, "three steps: relation · details · waiting (daughter «من العائلة»: + father = 4 — DJ1)")
+check(M.SignupStep.allCases.last, .waiting, "waiting is the last dot of every path (daughter-onboarding ٢-١)")
 
 // ٦) المصدر
 let root = FileManager.default.currentDirectoryPath + "/FamilyTreeV2/FamilyTreeV2/"

@@ -58,8 +58,8 @@ struct RootView: View {
                                                        canModerate: authVM.canModerate) {
                     AnyView(MaintenanceModeView())
                 } else {
-                    // قبول «الخصوصية والاستخدام» مرة لكل إصدار (app_config.terms_version)
-                    AnyView(MainTabView().termsAcceptanceGate().lineageGate().appUpdateGate())
+                    // قبول «الخصوصية والاستخدام» مرة لكل إصدار (app_config.terms_version)؛ «أكمل بيانات أسرتك» تفتحه بطاقته فقط
+                    AnyView(MainTabView().termsAcceptanceGate().lineageGate().familyCompletionGate().appUpdateGate())
                 }
             }
             }

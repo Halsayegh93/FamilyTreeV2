@@ -404,10 +404,17 @@ struct LoginView: View {
                 timeRemaining = Self.resendSeconds
                 authVM.otpCode = ""; otpText = ""
                 Task {
-                    await authVM.sendOTP()
-                    // رفض السيرفر بمهلة (حد الرقم أو «رمز واحد لكل دقيقتين») ← الزر يُقفل بوقت السيرفر نفسه،
-                    // وأي فشل آخر يفتحه (المالك ٢٠٢٦-١٠-٢٣: «ابى الزر يرتبط بالسيرفر»)
-                    if !authVM.isOtpSent { timeRemaining = authVM.otpRetryAfter ?? 0 }
+                    await authVM.sendOTP(recentCodeWindow: Self.resendSeconds)
+                    if let recent = authVM.otpRecentCode {
+                        // رمز أُرسل لهذا الرقم قبل قليل ← خطوة الرمز: «إعادة عبر SMS» بمهلة السيرفر، والصلاحية الباقية
+                        // للرمز (قرار المالك ٢٠٢٦-١٢-٠١)
+                        timeRemaining = recent.resendIn
+                        otpTimeRemaining = recent.validFor
+                    } else if !authVM.isOtpSent {
+                        // رفض السيرفر بمهلة (قفل الرقم أو الحد اليومي) ← الزر يُقفل بوقت السيرفر نفسه،
+                        // وأي فشل آخر يفتحه (المالك ٢٠٢٦-١٠-٢٣: «ابى الزر يرتبط بالسيرفر»)
+                        timeRemaining = authVM.otpRetryAfter ?? 0
+                    }
                 }
             }
             .disabled(isDisabled)
@@ -604,6 +611,11 @@ struct LoginView: View {
         // الملاحظة الملوّنة الواحدة بلون معناها (خطأ / نجاح)
         if let error = authVM.otpErrorMessage {
             DSNoteCard(error, icon: "exclamationmark.triangle.fill", tint: DS.Color.error)
+                .transition(.scale.combined(with: .opacity))
+        } else if let recent = authVM.otpRecentCode {
+            // رمز أُرسل لهذا الرقم قبل قليل — سطر هادئ لا خطأ (قرار المالك ٢٠٢٦-١٢-٠١)
+            DSNoteCard(OTPRecentCode.line(sentAgo: recent.sentAgo, arabic: L10n.isArabic),
+                       icon: "clock.fill", tint: DS.Color.info)
                 .transition(.scale.combined(with: .opacity))
         } else if !authVM.otpStatusMessage.isEmpty {
             DSNoteCard(authVM.otpStatusMessage, icon: "checkmark.circle.fill", tint: DS.Color.success)

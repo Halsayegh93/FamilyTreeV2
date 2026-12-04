@@ -32,16 +32,16 @@ check(V.shown(nil), false, "null → hidden")
 check(V.shown(true), true, "true → shown")
 
 // ٤) رسائل الأخطاء بالعربية من hint السيرفر
-check(V.errorMessage(hint: "mother_has_account"), "للوالدة حساب في التطبيق، والاختيار لها.", "mother_has_account")
-check(V.errorMessage(hint: "no_mother"), "الوالدة غير مسجّلة في الشجرة.", "no_mother")
+check(V.errorMessage(hint: "mother_has_account"), "للأم حساب في التطبيق، والاختيار لها.", "mother_has_account")
+check(V.errorMessage(hint: "no_mother"), "الأم غير مسجّلة في الشجرة.", "no_mother")
 check(V.errorMessage(hint: "no_node"), "لا توجد لك عقدة في شجرة النساء بعد.", "no_node")
 check(V.errorMessage(hint: "not_allowed"), "حسابك غير مفعّل بعد.", "not_allowed")
 check(V.errorMessage(hint: nil), "تعذّر الحفظ، يرجى المحاولة مرة أخرى.", "unknown → generic")
 check(V.errorMessage(hint: "42501"), "تعذّر الحفظ، يرجى المحاولة مرة أخرى.", "other hint → generic")
 
 // ٥) العناوين الرسمية
-check(V.childSpouseTitle, "ظهور الوالد بجانب الوالدة", "child spouse title")
-check(V.childChildrenTitle, "ظهور الأبناء تحت الوالدة", "child children title")
+check(V.childSpouseTitle, "ظهور الأب بجانب الأم", "child spouse title")
+check(V.childChildrenTitle, "ظهور الأبناء تحت الأم", "child children title")
 check(V.adminSpouseTitle, "ظهور الزوج", "admin spouse title")
 check(V.adminChildrenTitle, "ظهور الأبناء", "admin children title")
 _ = U

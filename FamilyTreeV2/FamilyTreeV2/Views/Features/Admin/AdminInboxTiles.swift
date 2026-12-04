@@ -76,45 +76,85 @@ struct AdminInboxTileRow: View {
     }
 }
 
+/// وجه مربّع العدد «أ» (اختيار المالك ٢٠٢٦-١١-٣٠، batch-colors-a.png): الرقم ورمز صغير بجانبه فوق، والكلمة تحته في الوسط.
+/// الكلمة بحجمها دائماً (لا تصغر ولا تنكسر): إن ضاق المربّع يختفي الرمز أولاً، ثم يصغر الرقم حتى ٨٠٪. المكوّن الواحد لمربّعات
+/// «الوارد» ومربّعات أعداد الرؤوس (`AdminHeaderTiles` — رأس «المناسبات») و«يحتاج مراجعتك» في «العائلة» (على الأبيض بأسطر
+/// رمادية صغيرة تحت الكلمة، كل رقم في سطر — ٢٠٢٦-١٢-٠١). الألوان nil = لون المقدّمة الموروث من المربّع
+struct AdminCountTileFace: View {
+    let number: String
+    let icon: String?
+    let label: String
+    var numberInk: Color? = nil
+    var iconInk: Color? = nil
+    var labelInk: Color? = nil
+    /// أسطر رمادية صغيرة تحت الكلمة («مكرر 14» ثم «مشكلات 1») — تلتفّ ولا تُقصّ بالخط الكبير
+    var lines: [String] = []
+
+    private var numberText: some View {
+        Text(verbatim: number)
+            .dsFont(.inboxTileNumber)
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(DS.Hub.inboxTileNumberMinScale)
+            .adminOptionalInk(numberInk)
+    }
+
+    var body: some View {
+        VStack(spacing: DS.Spacing.xxs) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DS.Spacing.xs) {
+                    // الرمز قبل الرقم في السطر = يمينه بالعربي (مثل العيّنة والأندرويد)
+                    if let icon {
+                        Image(systemName: icon)
+                            .dsGlyph(DS.Glyph.sm, weight: .semibold)
+                            .adminOptionalInk(iconInk)
+                            .accessibilityHidden(true)
+                    }
+                    numberText.fixedSize()
+                }
+                numberText
+            }
+            Text(label)
+                .dsFont(.inboxTileLabel)
+                .lineLimit(1)
+                .fixedSize()
+                .adminOptionalInk(labelInk)
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                Text(verbatim: line)
+                    .dsFont(.subtitle)
+                    .monospacedDigit()
+                    .foregroundColor(DS.Color.textTertiary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(DS.Hub.inboxTileNumberMinScale)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+private struct AdminOptionalInk: ViewModifier {
+    let ink: Color?
+    func body(content: Content) -> some View {
+        if let ink { content.foregroundColor(ink) } else { content }
+    }
+}
+
+private extension View {
+    func adminOptionalInk(_ ink: Color?) -> some View { modifier(AdminOptionalInk(ink: ink)) }
+}
+
 private struct AdminInboxTileButton: View {
     let item: AdminInboxTileItem
     let selected: Bool
     let action: () -> Void
 
-    private var number: some View {
-        Text(verbatim: item.value.map { DSNumber.grouped($0) } ?? "—")
-            .dsFont(.inboxTileNumber)
-            .monospacedDigit()
-            .lineLimit(1)
-            .minimumScaleFactor(DS.Hub.inboxTileNumberMinScale)
-    }
-
-    private var label: some View {
-        Text(item.tile.title)
-            .dsFont(.inboxTileLabel)
-            .lineLimit(1)
-            .fixedSize()
-    }
-
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: DS.Hub.inboxTileRadius, style: .continuous)
         let ringGap = DS.Hub.inboxTileRingGap + DS.Hub.inboxTileRing
         Button(action: action) {
-            // شكل «أ» (اختيار المالك ٢٠٢٦-١١-٣٠، batch-colors-a.png): الرقم ورمز صغير بجانبه فوق، والكلمة تحته في الوسط.
-            // الكلمة بحجمها دائماً (لا تصغر ولا تنكسر): إن ضاق المربّع يختفي الرمز أولاً، ثم يصغر الرقم قليلاً
-            VStack(spacing: DS.Spacing.xxs) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: DS.Spacing.xs) {
-                        // الرمز قبل الرقم في السطر = يمينه بالعربي (مثل العيّنة والأندرويد)
-                        Image(systemName: item.tile.icon)
-                            .dsGlyph(DS.Glyph.sm, weight: .semibold)
-                            .accessibilityHidden(true)
-                        number.fixedSize()
-                    }
-                    number
-                }
-                label
-            }
+            AdminCountTileFace(number: item.value.map { DSNumber.grouped($0) } ?? "—", icon: item.tile.icon,
+                               label: item.tile.title)
             .frame(maxWidth: .infinity)
             .foregroundColor(DS.Color.textOnPrimary)
             .padding(.horizontal, DS.Spacing.sm)

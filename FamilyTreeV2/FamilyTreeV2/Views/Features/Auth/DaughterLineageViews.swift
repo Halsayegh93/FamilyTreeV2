@@ -64,16 +64,16 @@ enum DaughterDaughters {
     /// رسائل الدالة بالـ hint — بصيغة المؤنّث
     static func message(_ error: Error) -> String {
         switch (error as? PostgrestError)?.hint ?? "" {
-        case "not_allowed": return L10n.t("هذا الخيار لمن سجّل والوالدة من بنات العائلة والوالد من خارجها.", "This option is for those whose mother is a family daughter and father is from outside the family.")
+        case "not_allowed": return L10n.t("هذا الخيار لمن سجّل والأم من بنات العائلة والأب من خارجها.", "This option is for those whose mother is a family daughter and father is from outside the family.")
         case "feature_off": return L10n.t("هذا الخيار غير متاح حالياً.", "This option is turned off.")
         case "already_pending": return L10n.t("الطلب لدى الإدارة، ويُرجى انتظار الرد.", "Your request is with the admins — please wait.")
         case "resubmit_limit": return L10n.t("تم بلوغ الحد الأقصى للمحاولات، ويُرجى التواصل مع الإدارة.", "You've reached the limit — contact the admins.")
-        case "bad_mother": return L10n.t("يُرجى اختيار الوالدة من بنات العائلة.", "Choose your mother from the family's daughters.")
-        case "bad_father": return L10n.t("تغيّر زوج الوالدة المسجّل، ويُرجى البحث عنها من جديد.", "Your mother's husband changed — search again.")
+        case "bad_mother": return L10n.t("يُرجى اختيار الأم من بنات العائلة.", "Choose your mother from the family's daughters.")
+        case "bad_father": return L10n.t("تغيّر زوج الأم المسجّل، ويُرجى البحث عنها من جديد.", "Your mother's husband changed — search again.")
         case "father_in_family":
-            return L10n.t("زوج الوالدة من أبناء العائلة، لذا يُرجى التسجيل «من العائلة» واختيار الوالد من الشجرة.",
+            return L10n.t("زوج الأم من أبناء العائلة، لذا يُرجى التسجيل «من العائلة» واختيار الأب من الشجرة.",
                           "Your mother's husband is from the family — register «From the family» and pick your father from the tree.")
-        case "name_required": return L10n.t("يُرجى كتابة اسم الوالد كاملاً.", "Type your father's full name.")
+        case "name_required": return L10n.t("يُرجى كتابة اسم الأب كاملاً.", "Type your father's full name.")
         case "name_too_long": return L10n.t("الاسم طويل.", "The name is too long.")
         default:
             return AuthViewModel.serverMessage(error, fallback: L10n.t("تعذّر الإرسال. يُرجى المحاولة مرة أخرى.", "Couldn't send. Try again."))
@@ -110,7 +110,7 @@ struct DaughterLineageCard: View {
                     .buttonStyle(DSPressStyle())
                     .padding(.horizontal, DS.Spacing.xl)
                     .dsEntrance(delay: DSMotion.sectionsAfterHeader, y: DSMotion.rise, scale: DSMotion.riseScale)
-                    .accessibilityHint(L10n.t("يفتح اختيار الوالدة واسم الوالد", "Opens choosing your mother and father"))
+                    .accessibilityHint(L10n.t("يفتح اختيار الأم واسم الأب", "Opens choosing your mother and father"))
             }
         }
         .task { status = await DaughterDaughters.fetchStatus() }
@@ -180,8 +180,8 @@ struct DaughterLineagePage: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            DSSubPageHeader(title: L10n.t("الوالدة والوالد", "Mother and father"),
-                            subtitle: L10n.t("الوالدة من بنات العائلة", "Your mother is a family daughter"),
+            DSSubPageHeader(title: L10n.t("الأم والأب", "Mother and father"),
+                            subtitle: L10n.t("الأم من بنات العائلة", "Your mother is a family daughter"),
                             section: .tree, nav: .none)
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.Spacing.md) {
@@ -216,7 +216,7 @@ struct DaughterLineagePage: View {
                        title: L10n.t("لم تعتمد الإدارة الطلب", "The admins didn't confirm your request"),
                        icon: "arrow.uturn.backward.circle.fill", tint: DS.Color.warning)
         }
-        DSBoxSectionTitle(title: L10n.t("الوالدة", "Your mother"), icon: "person.fill", tint: DS.Color.female)
+        DSBoxSectionTitle(title: L10n.t("الأم", "Your mother"), icon: "person.fill", tint: DS.Color.female)
         if let m = mother {
             motherRow(m, selected: true) { withAnimation(revealAnimation) { mother = nil; useRegistered = true } }
                 .dsRowBox()
@@ -258,18 +258,18 @@ struct DaughterLineagePage: View {
     }
 
     @ViewBuilder private func fatherSection(_ m: DaughterSons.MotherCandidate) -> some View {
-        DSBoxSectionTitle(title: L10n.t("الوالد", "Your father"), icon: "person.2.fill", tint: DS.Color.male)
+        DSBoxSectionTitle(title: L10n.t("الأب", "Your father"), icon: "person.2.fill", tint: DS.Color.male)
         switch option {
         case .fatherInFamily(let name)?:
-            DSNoteCard(L10n.t("زوج الوالدة «\(name)» من أبناء العائلة، لذا يُرجى الضغط على «تعديل الطلب» واختيار «من العائلة».",
+            DSNoteCard(L10n.t("زوج الأم «\(name)» من أبناء العائلة، لذا يُرجى الضغط على «تعديل الطلب» واختيار «من العائلة».",
                               "Your mother's husband «\(name)» is from the family. Tap «Edit Request» and choose «From the family»."),
                        icon: "info.circle.fill", tint: DS.Color.info)
         case .registered(_, let name)?:
             VStack(spacing: 0) {
-                choiceRow(title: name, subtitle: L10n.t("زوج الوالدة المسجّل", "\(m.firstName)'s recorded husband"),
+                choiceRow(title: name, subtitle: L10n.t("زوج الأم المسجّل", "\(m.firstName)'s recorded husband"),
                           selected: useRegistered) { withAnimation(revealAnimation) { useRegistered = true } }
                 Divider()
-                choiceRow(title: L10n.t("الوالد شخص آخر", "My father is someone else"),
+                choiceRow(title: L10n.t("الأب شخص آخر", "My father is someone else"),
                           subtitle: L10n.t("يُرجى كتابة اسمه كاملاً", "Type his full name"),
                           selected: !useRegistered) { withAnimation(revealAnimation) { useRegistered = false } }
             }
@@ -278,7 +278,7 @@ struct DaughterLineagePage: View {
                 fatherFields
                     .transition(.dsReveal(reduceMotion: reduceMotion))
                 if let other = DaughterDaughterRules.conflictName(option: option, useRegistered: false, typedName: fatherFull) {
-                    DSNoteCard(L10n.t("الاسم يختلف عن زوج الوالدة المسجّل «\(other)»، وستراجعه الإدارة.",
+                    DSNoteCard(L10n.t("الاسم يختلف عن زوج الأم المسجّل «\(other)»، وستراجعه الإدارة.",
                                       "This differs from your mother's recorded husband «\(other)» — the admins will check it with you."),
                                icon: "exclamationmark.triangle.fill", tint: DS.Color.warning)
                 }
@@ -300,7 +300,7 @@ struct DaughterLineagePage: View {
 
     private var fatherFields: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
-            DSComposerField(icon: "person.fill", label: L10n.t("اسم الوالد كاملاً", "Your father's full name"),
+            DSComposerField(icon: "person.fill", label: L10n.t("اسم الأب كاملاً", "Your father's full name"),
                             placeholder: L10n.t(SignupOriginRules.Ar.fatherPlaceholder, "Type the three-part name"),
                             text: $fatherFull, limit: 120, required: true)
             if !fatherFull.trimmingCharacters(in: .whitespaces).isEmpty

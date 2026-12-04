@@ -124,4 +124,15 @@ nonisolated enum AdminOccasionsLogic {
 
     /// كم يُعرض قبل «عرض الكل»: الأفراح والذكرى ٣ (spec C.11)
     static let collapsedRows = 3
+
+    /// تفاصيل صفّ «ذكرى» (العيّنة occasions.png، والأندرويد `adminMemorialYearsText`): «سنة على الوفاة» · «سنتان على الوفاة» ·
+    /// «3 سنوات على الوفاة» (٣–١٠) · «11 سنة على الوفاة» (١١ فأكثر). أرقام لاتينية كباقي التطبيق، والتاريخ في طرف الصفّ لا هنا
+    static func memorialYearsText(_ years: Int) -> String {
+        switch years {
+        case ...1:  return L10n.t("سنة على الوفاة", "1 year since passing")
+        case 2:     return L10n.t("سنتان على الوفاة", "2 years since passing")
+        case 3...10: return L10n.t("\(years) سنوات على الوفاة", "\(years) years since passing")
+        default:    return L10n.t("\(years) سنة على الوفاة", "\(years) years since passing")
+        }
+    }
 }

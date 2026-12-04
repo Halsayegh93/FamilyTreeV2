@@ -16,6 +16,16 @@ struct ContentView: View {
             JoinCardPreviewScreen(mode: mode)
                 .environment(\.layoutDirection, .rightToLeft)
                 .environment(\.locale, Locale(identifier: "ar"))
+        } else if let mode = FamilyCompletionPreview.mode {
+            // «أكمل بيانات أسرتك» للتصوير (مواصفة daughter-onboarding ٢-٤): `-uiPreviewFamily intro|mother|…|profile-card`
+            FamilyCompletionPreviewScreen(mode: mode)
+                .environment(\.layoutDirection, .rightToLeft)
+                .environment(\.locale, Locale(identifier: "ar"))
+        } else if let mode = FamilyCompletionPreview.adminMode {
+            // مربّع «بيانات الأسرة» في «الوارد»: `-uiPreviewFamilyAdmin bundle|bundle-error|…`
+            FamilyAdminPreviewScreen(mode: mode)
+                .environment(\.layoutDirection, .rightToLeft)
+                .environment(\.locale, Locale(identifier: "ar"))
         } else if let mode = SignupPreview.mode {
             // شاشات التسجيل الجديد للتصوير: `-uiPreviewSignup choose|complete`
             SignupPreviewScreen(mode: mode)

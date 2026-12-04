@@ -50,7 +50,7 @@ enum SpouseLinkAdmin {
         case "choose_wife":
             return L10n.t("للرجل زوجة في الشجرة — اختر الزوجة أو «زوجة أخرى غير مضافة».", "He has a wife in the tree — choose her or «another wife».")
         case "daughter_exists":
-            return AuthViewModel.serverMessage(error, fallback: L10n.t("للوالد بنت بهذا الاسم في الشجرة — اربطها هي.",
+            return AuthViewModel.serverMessage(error, fallback: L10n.t("للأب بنت بهذا الاسم في الشجرة — اربطها هي.",
                                                                        "The father already has a daughter with this name — link her."))
         case "approval_needs_manager", "bad_payload":
             return AuthViewModel.serverMessage(error, fallback: L10n.t("تعذّر الربط.", "Couldn't link."))
@@ -101,9 +101,11 @@ struct OutsideSpouseRequestContent: View {
     private typealias T = SpouseLinkRules.Ar
 
     @State private var sugg: S.Suggestions?
+    @State private var linked = false
     @State private var busy = false
     @State private var errorText: String?
     @State private var confirm: S.Action?
+    @State private var pendingPlace: SpouseLinkCandidate?
     @State private var showPicker = false
     @State private var pickerSearch = ""
     @State private var showAsk = false
@@ -130,7 +132,10 @@ struct OutsideSpouseRequestContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.sm) {
             header
-            if sugg == nil {
+            if linked {
+                SpouseLinkPlaceSection(requestId: requestId)
+                DSButton("تم", size: .large, action: onDone)
+            } else if sugg == nil {
                 DSPageLoader(fillsSpace: false).padding(.vertical, DS.Spacing.xs)
             } else {
                 content.transition(.dsReveal(reduceMotion: reduceMotion))
@@ -142,11 +147,14 @@ struct OutsideSpouseRequestContent: View {
         }
         .animation(reduceMotion ? DSMotion.fade : DSMotion.reveal, value: sugg == nil)
         .task(id: requestId) { await load() }
-        .dsAlert(confirmTitle, isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
-            Button(L10n.t("تأكيد الربط", "Confirm link")) { if let c = confirm { run(c) } }
-            Button(L10n.t("إلغاء", "Cancel"), role: .cancel) { confirm = nil }
-        } message: {
-            Text(confirmBody)
+        .dsCenterBox(item: $pendingPlace) { choice in
+            SpouseLinkCandidateBox(requestId: requestId, candidate: choice, onConfirm: {
+                pendingPlace = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + DSMotion.boxHandoff) {
+                    if let father = choice.fatherId { run(.addUnderFather(father), firstName: choice.firstName) }
+                    else if let target = choice.targetId { link(target, wifeNode: choice.wifeNodeId) }
+                }
+            }, onCancel: { pendingPlace = nil })
         }
         .dsAlert(T.askTitle, isPresented: $showAsk) {
             TextField(T.askNotePlaceholder, text: $askNote).dsAlertField()
@@ -234,7 +242,7 @@ struct OutsideSpouseRequestContent: View {
             Spacer(minLength: DS.Spacing.sm)
             if canDecide {
                 DSChipButton(T.link, icon: "link", tint: DS.Color.success, size: .small, isLoading: busy) {
-                    confirm = .link(m.id)
+                    prepare(.link(m.id))
                 }
                 .disabled(busy)
             }
@@ -274,7 +282,7 @@ struct OutsideSpouseRequestContent: View {
         switch a {
         case .addUnderFather:
             DSButton(T.addUnderFather(typedFirst), icon: "person.badge.plus", tint: DS.Color.success, isLoading: busy) {
-                confirm = a
+                prepare(a)
             }
             .disabled(busy)
         case .pickManually:
@@ -308,7 +316,7 @@ struct OutsideSpouseRequestContent: View {
                           tint: relation == .wife ? DS.Color.female : DS.Color.male,
                           onPick: { m in
                               showPicker = false
-                              confirm = .link(m.id)
+                              prepare(.link(m.id))
                           },
                           onCancel: { showPicker = false })
     }
@@ -370,7 +378,7 @@ struct OutsideSpouseRequestContent: View {
 
     private func pickWife(_ manId: UUID, node: UUID) {
         wifeChoice = nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + DSMotion.boxHandoff) { link(manId, wifeNode: node) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + DSMotion.boxHandoff) { pendingPlace = SpouseLinkCandidate(targetId: manId, wifeNodeId: node) }
     }
 
     // MARK: التأكيد والتنفيذ
@@ -418,7 +426,19 @@ struct OutsideSpouseRequestContent: View {
         }
     }
 
-    private func run(_ a: S.Action) {
+    private func prepare(_ action: S.Action) {
+        guard canDecide, !busy, injected == nil else { return }
+        switch action {
+        case .link(let target):
+            let free = S.linkableWives(wives(of: target))
+            if S.needsWifeChoice(relation, wives: free) { wifeChoice = WifeChoice(manId: target, wives: free) }
+            else { pendingPlace = SpouseLinkCandidate(targetId: target) }
+        case .addUnderFather(let father): pendingPlace = SpouseLinkCandidate(fatherId: father, firstName: typedFirst)
+        default: break
+        }
+    }
+
+    private func run(_ a: S.Action, firstName: String? = nil) {
         confirm = nil
         guard canDecide, !busy, injected == nil else { return }
         if case .link(let id) = a {
@@ -443,14 +463,14 @@ struct OutsideSpouseRequestContent: View {
                     busy = false
                     return
                 case .addUnderFather(let f):
-                    try await SpouseLinkAdmin.addUnderFather(requestId, fatherId: f, firstName: typedFirst)
+                    try await SpouseLinkAdmin.addUnderFather(requestId, fatherId: f, firstName: firstName ?? typedFirst)
                 default:
                     busy = false
                     return
                 }
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 DSMomentToast.show(T.linked)
-                onDone()
+                linked = true
             } catch {
                 errorText = SpouseLinkAdmin.message(error)
             }
@@ -468,7 +488,7 @@ struct OutsideSpouseRequestContent: View {
                 try await SpouseLinkAdmin.link(requestId, target: id, wifeNode: wifeNode)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
                 DSMomentToast.show(T.linked)
-                onDone()
+                linked = true
             } catch {
                 let pg = error as? PostgrestError
                 // السيرفر وجد زوجة لم تصل التطبيق ← قائمته هو

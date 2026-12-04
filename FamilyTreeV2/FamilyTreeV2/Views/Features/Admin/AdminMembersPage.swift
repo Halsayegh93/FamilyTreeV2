@@ -1123,8 +1123,8 @@ struct AdminMembersPage: View {
         return Button {
             sheet = AdminMemberSheetContext(ids: ids, start: position)
         } label: {
-            AdminMemberListRow(entry: entry, subline: statusLine(entry), onPhotoTap: { photoURL = AdminPhotoURL(url: $0) },
-                               boldLead: true)
+            AdminMemberListRow(entry: entry, subline: "", onPhotoTap: { photoURL = AdminPhotoURL(url: $0) },
+                               boldLead: true, look: statusLook(entry, row: i))
         }
         .buttonStyle(AdminRowPressStyle(bleed: DS.Spacing.lg))
         .overlay(alignment: .top) {
@@ -1132,24 +1132,19 @@ struct AdminMembersPage: View {
         }
     }
 
-    /// سطر الحالة الرسمية (spec C.6): «عضو مسجّل · آخر دخول اليوم» · «بدون حساب · بلا تاريخ ميلاد» · «متوفى» · «حساب موقوف»
-    /// — فارغ قبل وصول قوائم الحسابات
-    private func statusLine(_ e: AdminMembersIndex.Entry) -> String {
-        guard let status = e.status else { return "" }
-        switch status {
-        case .registered:
-            return "\(status.title) · \(lastSeenText(e))"
-        default:
-            return status.title
-        }
-    }
-
-    private func lastSeenText(_ e: AdminMembersIndex.Entry) -> String {
-        guard let seen = accounts.info(e.id)?.lastSeen else {
-            return L10n.t("لم يفتح التطبيق بعد", "Hasn't opened the app yet")
-        }
-        return AdminMembersLogic.lastSeen(days: AdminMembersLogic.daysSince(seen))
-            ?? L10n.t("آخر دخول \(DSDateText.display(seen))", "Last seen \(DSDateText.display(seen))")
+    /// السطر الثاني بترتيب «الوارد» «أ» (٢٠٢٦-١٢-٠١، `AdminMemberStatusLook`): «مسجّل · مواليد 1991» · «متوفى · عام 2019» ·
+    /// «موقوف» · «بدون حساب · مواليد 1958» — السنة من السجل وحده، والميلاد المخفي للمالك والمدير فقط. في نتائج «لم يدخلوا
+    /// 21 يوماً»/«لم يفتحوا التطبيق» سطر الدخول مكان السنة (كصفّ المرأة). nil قبل وصول قوائم الحسابات (لا كلمة قبل بياناتها)
+    private func statusLook(_ e: AdminMembersIndex.Entry, row i: Int) -> AdminMemberStatusLook? {
+        guard let kind = e.status?.lookKind else { return nil }
+        let picked = P.hiddenMode(filters) ? [] : filters.reviews
+        let note: String? = picked.isEmpty || !persons.indices.contains(i) ? nil
+            : AdminMembersLogic.reviewLine(picked: picked, rowReviews: persons[i].reviews,
+                                           seen: accounts.info(e.id)?.lastSeen, female: e.member.isFemale,
+                                           date: { DSDateText.display($0) })
+        return AdminMemberStatusLook.make(kind, female: e.member.isFemale, birthDate: e.member.birthDate,
+                                          deathDate: e.member.deathDate, birthHidden: e.member.isBirthDateHidden == true,
+                                          viewerSeesHidden: authVM.isAdmin, note: note)
     }
 
     // MARK: آخر سطر
@@ -1380,10 +1375,18 @@ struct AdminMemberListRow: View {
     /// جذر «العائلة» (V2-2): الاسم ١٥ بأول كلمتين شبه عريضتين والباقي عادي رمادي، سطر واحد يُقصّ في آخره (لا يصغر) —
     /// false = شكل الصفّ السابق (قوائم «يحتاج مراجعتك»)
     var boldLead: Bool = false
+    /// ترتيب «الوارد» «أ» (٢٠٢٦-١٢-٠١): السطر الثاني كلمة الحال بلونها · التفاصيل («مواليد 1958»، «عام 2019») بدل `subline`،
+    /// والقارئ الصوتي «الاسم، الحال، التفاصيل» — nil = `subline` كما هو (قوائم «يحتاج مراجعتك» بسبب ظهورها)
+    var look: AdminMemberStatusLook? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
     private var hasPhotoTap: Bool { onPhotoTap != nil && !AdminMemberFacts.isBlank(entry.member.avatarUrl) }
 
     private var member: FamilyMember { entry.member }
+
+    /// المربّع الصغير على ركن الصورة بلون الحال — في كل قوائم «العائلة» (مسجّل · متوفى · موقوف؛ «بدون حساب» بلا مربّع)
+    private var badgeLook: AdminMemberStatusLook? {
+        look ?? entry.status?.lookKind.map { AdminMemberStatusLook.make($0, female: member.isFemale) }
+    }
 
     var body: some View {
         let large = typeSize > .large
@@ -1399,10 +1402,13 @@ struct AdminMemberListRow: View {
                                    roleColor: DS.Color.slate)
                 }
             }
+            // الدائرة ٤٠ ثابتة — حرفها لا يكبر فلا يخرج منها بالخط الكبير، ومربّع الحال يبقى على الركن بعيداً عنه
+            .adminMemberInitialFixed()
             .contentShape(Circle())
             .highPriorityGesture(TapGesture().onEnded {
                 if let url = member.avatarUrl, !AdminMemberFacts.isBlank(url) { onPhotoTap?(url) }
             }, including: hasPhotoTap ? .all : .none)
+            .adminMemberStatusBadge(badgeLook)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 if boldLead {
@@ -1418,7 +1424,12 @@ struct AdminMemberListRow: View {
                         .minimumScaleFactor(large ? 1 : 0.7)
                         .fixedSize(horizontal: false, vertical: large)
                 }
-                if !subline.isEmpty {
+                if let look {
+                    AdminMemberStatusLine.text(look)
+                        .monospacedDigit()
+                        .lineLimit(large ? 2 : 1)
+                        .fixedSize(horizontal: false, vertical: large)
+                } else if !subline.isEmpty {
                     Text(verbatim: subline)
                         .dsFont(.subtitle)
                         .monospacedDigit()
@@ -1439,6 +1450,7 @@ struct AdminMemberListRow: View {
         .frame(maxWidth: .infinity, minHeight: DS.Hub.rowMinHeightTwoLines, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .modifier(AdminMemberRowSpoken(text: look.map { $0.spoken(name: member.fullName) }))
         .accessibilityAddTraits(.isButton)
         .accessibilityHint(L10n.t("يفتح بيانات العضو", "Opens the member details"))
     }
@@ -1553,6 +1565,7 @@ struct AdminLivingCheckRow: View {
         let person = Button(action: open) {
             HStack(spacing: DS.Spacing.md) {
                 DSMemberAvatar(name: member.fullName, avatarUrl: member.avatarUrl, size: DS.Icon.avatar, roleColor: DS.Color.slate)
+                    .adminMemberInitialFixed()
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                     Text(name)

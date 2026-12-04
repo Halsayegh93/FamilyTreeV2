@@ -72,6 +72,11 @@ final class PushNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNot
 
         Task { try? await center.setBadgeCount(0) }
 
+        #if DEBUG
+        // معاينات التصوير (`-uiPreview…`، نسخة التطوير فقط): بلا طلب إذن الإشعارات — كان يغطي الشاشة على محاكٍ جديد
+        if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("-uiPreview") }) { return true }
+        #endif
+
         center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
             guard granted else { return }
             Task { @MainActor in

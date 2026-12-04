@@ -24,12 +24,29 @@ import SwiftUI
 nonisolated enum AdminReviewTileKind: String, CaseIterable, Hashable {
     case issues, lifeDeath, photos
 
-    /// الاسم القصير تحت الرقم
+    /// الاسم الكامل (القارئ الصوتي، ومربّعات صفوف أحجام إمكانية الوصول)
     var title: String {
         switch self {
         case .issues:    return L10n.t("المكرر والأخطاء", "Duplicates & errors")
         case .lifeDeath: return L10n.t("الأحياء والوفيات", "Living & deaths")
         case .photos:    return L10n.t("مسجّلون بلا صورة", "Registered, no photo")
+        }
+    }
+
+    /// الكلمة تحت الرقم — سطر واحد لا يصغر (مربّعات «العائلة» بترتيب «الوارد» ٢٠٢٦-١٢-٠١): «مسجّلون بلا صورة» لا تتّسع
+    /// فصارت «بلا صورة» وتحتها «من المسجّلين» (`note`)
+    var word: String {
+        switch self {
+        case .photos: return L10n.t("بلا صورة", "No photo")
+        case .issues, .lifeDeath: return title
+        }
+    }
+
+    /// سطر رمادي ثابت تحت الكلمة — nil = بلا سطر ثابت
+    var note: String? {
+        switch self {
+        case .photos: return L10n.t("من المسجّلين", "Registered")
+        case .issues, .lifeDeath: return nil
         }
     }
 
@@ -97,19 +114,39 @@ nonisolated enum AdminReviewTilesLogic {
 
     /// سطره: «تحقّق 549 · تواريخ 363» (غير الصفر فقط)
     static func lifeDeathSummary(living: Int?, death: Int?) -> String? {
+        let parts = lifeDeathLines(living: living, death: death)
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// أجزاء سطره — كل رقم في سطر تحت الكلمة في المربّع: «تحقّق 549» ثم «تواريخ 363»
+    static func lifeDeathLines(living: Int?, death: Int?) -> [String] {
         var parts: [String] = []
         if let l = living, l > 0 { parts.append(L10n.t("تحقّق", "Check") + " " + AdminNumberText.grouped(l)) }
         if let d = death, d > 0 { parts.append(L10n.t("تواريخ", "Dates") + " " + AdminNumberText.grouped(d)) }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        return parts
     }
 
     /// سطر المربّع: ما فيه بإيجاز — «مكرر 3 · مشكلات 2 · بلا زوج 1» (غير الصفر فقط؛ nil حين لا شيء)
     static func issuesSummary(duplicates: Int?, problems: Int?, married: Int?) -> String? {
+        let parts = issuesLines(duplicates: duplicates, problems: problems, married: married)
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// أجزاء سطره — كل رقم في سطر: «مكرر 3» · «مشكلات 2» · «بلا زوج 1»
+    static func issuesLines(duplicates: Int?, problems: Int?, married: Int?) -> [String] {
         var parts: [String] = []
         if let d = duplicates, d > 0 { parts.append(L10n.t("مكرر", "Duplicates") + " " + AdminNumberText.grouped(d)) }
         if let p = problems, p > 0 { parts.append(L10n.t("مشكلات", "Problems") + " " + AdminNumberText.grouped(p)) }
         if let m = married, m > 0 { parts.append(L10n.t("بلا زوج", "No husband") + " " + AdminNumberText.grouped(m)) }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        return parts
+    }
+
+    /// الأسطر الرمادية تحت كلمة المربّع (كل رقم في سطر): ما فيه، أو سطره الثابت («من المسجّلين») — الملخّص يُقسم على « · »
+    static func tileLines(_ kind: AdminReviewTileKind, summary: String?) -> [String] {
+        if let summary, !summary.isEmpty {
+            return summary.components(separatedBy: " · ").filter { !$0.isEmpty }
+        }
+        return kind.note.map { [$0] } ?? []
     }
 }
 
@@ -238,13 +275,13 @@ private struct AdminReviewTileFace: View {
             .dsFont(.hubLabel)
             .foregroundColor(DS.Color.textPrimary)
             .fixedSize(horizontal: false, vertical: true)
+        // صفوف أحجام إمكانية الوصول: كل رقم في سطر (لا ينكسر «بلا زوج 7» في منتصفه)
         let sub = line.map { text in
-            Text(verbatim: text)
+            Text(verbatim: AdminReviewTilesLogic.tileLines(kind, summary: text).joined(separator: "\n"))
                 .dsFont(.subtitle)
                 .monospacedDigit()
                 .foregroundColor(DS.Color.textTertiary)
-                .lineLimit(2)
-                .minimumScaleFactor(0.8)
+                .fixedSize(horizontal: false, vertical: true)
         }
         Group {
             if row {
@@ -259,51 +296,24 @@ private struct AdminReviewTileFace: View {
                 }
                 .padding(DS.Hub.cardPadding)
             } else {
-                // مربّع أعداد (عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠، شكل «أ» المعتمد في «الوارد»): الرقم فوق ورمز صغير على يمينه
-                // والكلمة تحته بحجمها دائماً — يختفي الرمز أولاً ثم يصغر الرقم؛ محايد رمادي (اللون للحالات فقط)
-                VStack(spacing: DS.Spacing.xxs) {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: DS.Spacing.xs) {
-                            smallIcon
-                            countNumber(tinted: tinted).fixedSize()
-                        }
-                        countNumber(tinted: tinted)
-                    }
-                    Text(kind.title)
-                        .dsFont(.inboxTileLabel)
-                        .foregroundColor(DS.Color.textSecondary)
-                        .lineLimit(1)
-                        .fixedSize()
-                    if let sub { sub.multilineTextAlignment(.center) }
-                }
+                // مكوّن مربّعات «الوارد» نفسه (`AdminCountTileFace`، ترتيب «العائلة» «أ» ٢٠٢٦-١٢-٠١) على الأبيض بإطار البطاقة:
+                // الرقم ورمز صغير بلون المربّع (حبره المقروء بالوضعين) فوق، الكلمة تحته سطراً واحداً، ثم الأسطر الرمادية (كل رقم في سطر).
+                // الصفر وقبل الوصول باهتان (والصفر لا يُضغط — `AdminReviewTilesLogic.opens`)
+                AdminCountTileFace(number: AdminReviewTilesLogic.text(count), icon: kind.icon, label: kind.word,
+                                   numberInk: tinted ? kind.ink : DS.Color.textTertiary,
+                                   iconInk: tinted ? kind.ink : DS.Color.textTertiary,
+                                   labelInk: tinted ? DS.Color.textPrimary : DS.Color.textSecondary,
+                                   lines: AdminReviewTilesLogic.tileLines(kind, summary: line))
                 .padding(.horizontal, DS.Spacing.sm)
-                .padding(.vertical, DS.Spacing.sm)
-                .frame(maxWidth: .infinity, minHeight: DS.Hub.inboxTileHeight, maxHeight: .infinity, alignment: .center)
+                .padding(.vertical, DS.Spacing.md)
+                .frame(maxWidth: .infinity, minHeight: DS.Hub.inboxTileHeight, maxHeight: .infinity, alignment: .top)
             }
         }
         .frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: DS.Hub.cardRadius, style: .continuous)
-            .fill(row ? DS.Color.cardBackground : DS.Color.cardBackgroundSoft))
+        .background(RoundedRectangle(cornerRadius: DS.Hub.cardRadius, style: .continuous).fill(DS.Color.cardBackground))
         .overlay(RoundedRectangle(cornerRadius: DS.Hub.cardRadius, style: .continuous)
-            .strokeBorder(DS.Color.textPrimary.opacity(DS.Opacity.cardStroke), lineWidth: DS.Border.width))
+            .strokeBorder(DS.Hub.cardStroke, lineWidth: DS.Card.strokeWidth))
         .contentShape(RoundedRectangle(cornerRadius: DS.Hub.cardRadius, style: .continuous))
-    }
-
-    /// رقم مربّع الأعداد: رمادي للصفر وقبل الوصول، وإلا حبر النص (بلا لون قسم)
-    private func countNumber(tinted: Bool) -> some View {
-        Text(verbatim: AdminReviewTilesLogic.text(count))
-            .dsFont(.inboxTileNumber)
-            .monospacedDigit()
-            .foregroundColor(tinted ? DS.Color.textPrimary : DS.Color.textTertiary)
-            .lineLimit(1)
-            .minimumScaleFactor(DS.Hub.inboxTileNumberMinScale)
-    }
-
-    private var smallIcon: some View {
-        Image(systemName: kind.icon)
-            .dsGlyph(DS.Glyph.sm, weight: .semibold)
-            .foregroundColor(DS.Color.textTertiary)
-            .accessibilityHidden(true)
     }
 
     private var icon: some View {

@@ -132,7 +132,7 @@ struct OutsideLineageRequestCard: View {
                     Text(request.member?.fullName ?? L10n.t("العضو", "the member"))
                         .dsFont(.footnote).foregroundColor(DS.Color.textSecondary).dsNameLines()
                     if !mother.isEmpty {
-                        Text(L10n.t("الوالدة: ", "Mother: ") + mother)
+                        Text(L10n.t("الأم: ", "Mother: ") + mother)
                             .dsFont(.caption).foregroundColor(DS.Color.textTertiary).lineLimit(1)
                     }
                 }

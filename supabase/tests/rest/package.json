@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "تجربة REST على الحي بجلسات حقيقية (بموافقة المالك فقط)",
+  "dependencies": { "@supabase/supabase-js": "2.45.4", "pg": "8.13.1" }
+}

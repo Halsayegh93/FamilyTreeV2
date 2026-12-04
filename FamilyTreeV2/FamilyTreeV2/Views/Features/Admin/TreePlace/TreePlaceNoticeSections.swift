@@ -39,7 +39,9 @@ struct TreePlaceRequestNoticeSection: View {
     }
 
     var body: some View {
-        if let place {
+        if let request, SpouseLinkPlacePayload.applies(request) {
+            SpouseLinkPlaceSection(requestId: request.id, candidate: request.status == "pending" ? SpouseLinkCandidate() : nil)
+        } else if let place {
             TreePlaceSection(place: place, men: memberVM.allMembers, primary: primary,
                              backTitle: TreePlaceText.backToNotice)
                 .environment(\.dsFlatComposerSections, true)

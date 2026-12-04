@@ -88,7 +88,7 @@ enum DaughterSons {
     @MainActor static var motherHint: String {
         let n = motherMinParts
         return text("mother_hint",
-                    n == 3 ? "يُرجى كتابة اسم الوالدة الثلاثي" : "يُرجى كتابة اسم الوالدة: \(n) أسماء متتالية على الأقل",
+                    n == 3 ? "يُرجى كتابة اسم الأم الثلاثي" : "يُرجى كتابة اسم الأم: \(n) أسماء متتالية على الأقل",
                     n == 3 ? "Type your mother's three-part name" : "Type at least \(n) consecutive parts of your mother's name")
     }
 
@@ -313,13 +313,13 @@ enum DaughterSons {
         case "already_pending": return L10n.t("الطلب لدى الإدارة، ويُرجى انتظار الرد.", "Your request is with the admins — please wait.")
         case "not_needed": return L10n.t("التسجيل مكتمل.", "Your account is already complete.")
         case "resubmit_limit": return L10n.t("تم بلوغ الحد الأقصى للمحاولات، ويُرجى التواصل مع الإدارة.", "You've reached the limit — contact the admins.")
-        case "bad_mother": return L10n.t("يُرجى اختيار الوالدة من بنات العائلة.", "Choose your mother from the family's daughters.")
+        case "bad_mother": return L10n.t("يُرجى اختيار الأم من بنات العائلة.", "Choose your mother from the family's daughters.")
         case "bad_father", "mother_changed": return L10n.t("زوج الأم تغيّر — حدّث الصفحة واختر من جديد.", "The mother's husband changed — refresh and choose again.")
         case "father_in_family": return L10n.t("الأب من العائلة — يُربط من «ربط بالشجرة».", "The father is from the family — use «Link to tree».")
-        case "mother_has_husband": return L10n.t("للوالدة زوج مسجّل، لذا يُرجى اختياره أو التواصل مع الإدارة.", "She has a recorded husband — choose him or contact the admins.")
+        case "mother_has_husband": return L10n.t("للأم زوج مسجّل، لذا يُرجى اختياره أو التواصل مع الإدارة.", "She has a recorded husband — choose him or contact the admins.")
         case "has_husband": return L10n.t("لها زوج مسجّل.", "She already has a husband.")
         case "name_required": return L10n.t("اكتب الاسم كاملاً.", "Type the full name.")
-        case "mother_father_not_found": return L10n.t("يُرجى اختيار والدها من شجرة العائلة.", "Choose her father from the family tree.")
+        case "mother_father_not_found": return L10n.t("يُرجى اختيار أبيها من شجرة العائلة.", "Choose her father from the family tree.")
         case "name_too_long": return L10n.t("الاسم طويل.", "The name is too long.")
         case "requester_gone": return L10n.t("صاحب الطلب لم يعد له حساب.", "The requester no longer has an account.")
         case "mother_has_other_husband":
@@ -1011,7 +1011,10 @@ struct AdminLineageRequestCard: View {
 
     var body: some View {
         // «استكمال التسجيل» (R1): اسم الوالدة مكتوباً — المراجع يختارها من المقترحات، أو «الوالدة من خارج العائلة»
-        if SignupOriginRules.isSpouseLink(details: request.details) {
+        if SignupOriginRules.isDaughterFamily(details: request.details) {
+            // «بيانات الأسرة — استكمال التسجيل» (daughter-onboarding ٢-٢): قرار لكل اسم في مربّعه — لا قبول/رفض للطلب كله هنا
+            AnyView(DaughterFamilyBundleRow(request: request, adminRequestVM: adminRequestVM))
+        } else if SignupOriginRules.isSpouseLink(details: request.details) {
             // «الزوج أو الزوجة من العائلة» (20261128150000): الاقتراحات والربط في البطاقة نفسها
             AnyView(OutsideSpouseRequestCard(request: request, adminRequestVM: adminRequestVM))
         } else if SignupOriginRules.isTypedLineage(details: request.details) {

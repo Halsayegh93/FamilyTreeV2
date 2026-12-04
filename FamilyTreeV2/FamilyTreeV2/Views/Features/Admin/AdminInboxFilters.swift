@@ -554,6 +554,9 @@ struct AdminInboxRowModel {
     var time: String
     /// التفاصيل القصيرة بعد كلمة النوع: «سالم» · «العائلة: العتيبي»
     var ask: String
+    /// أسطر سطر النوع والتفاصيل — nil = سطران (٤ بالخط الكبير) كما في «الوارد»؛ ١ = سطر واحد يُقصّ بـ«…» (صفّ «فرح» في
+    /// «المناسبات»: أول سطر الخبر — ٢٠٢٦-١٢-٠١)
+    var askLines: Int? = nil
     /// تطابق رقم غير مؤكّد في الانضمام — حبّة «⚠ تحقّق من الرقم» الكهرمانية في سطر الحالة
     var checkPhone: Bool = false
     var pills: [Pill] = []
@@ -591,15 +594,37 @@ struct AdminInboxRow: View {
     var trailing: AnyView? = nil
     /// سطر حرّ آخر النص (رقم الرد و«واتساب» في «الرسائل») — nil = بلا سطر
     var footer: AnyView? = nil
+    /// بدل مربّع النوع (صورة إعلان «عند الفتح» في «المناسبات» — ٢٠٢٦-١٢-٠١) — nil = مربّع النوع
+    var leading: AnyView? = nil
+    /// داخل بطاقة ترسم إطارها وفواصلها بنفسها («المناسبات والإعلانات» ٢٠٢٦-١٢-٠١): بلا جزء بطاقة اليوم ولا حشوة أفقية
+    var inCard: Bool = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        if inCard {
+            content
+                .padding(.vertical, DSNoticeMetrics.paddingV)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        } else {
+            content
+                .padding(.horizontal, DSNoticeMetrics.paddingH)
+                .padding(.vertical, DSNoticeMetrics.paddingV)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .dsGroupedRow(position, radius: DS.Hub.cardRadius,
+                              dividerInset: DSNoticeMetrics.dividerInset(icon: DS.Hub.inboxTypeSquare, selecting: selecting),
+                              highlight: selecting && picked ? AppSection.admin.ink.opacity(DS.Opacity.tintFill) : nil)
+        }
+    }
+
+    private var content: some View {
         HStack(alignment: trailing == nil ? .top : .center, spacing: DSNoticeMetrics.gap) {
             if selecting {
                 DSNoticeSelectCircle(picked: picked, tint: AppSection.admin.ink)
                     .frame(height: DS.Hub.inboxTypeSquare)
             }
-            typeSquare
+            if let leading { leading } else { typeSquare }
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 // من أحجام إمكانية الوصول: الوقت تحت الاسم (لا يضغط الاسم)
                 if typeSize.isAccessibilitySize {
@@ -614,7 +639,8 @@ struct AdminInboxRow: View {
                 }
                 if !model.ask.isEmpty || !model.typeWord.isEmpty {
                     askText
-                        .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                        .lineLimit(model.askLines ?? (typeSize.isAccessibilitySize ? 4 : 2))
+                        .truncationMode(.tail)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -629,13 +655,6 @@ struct AdminInboxRow: View {
                 trailing.fixedSize()
             }
         }
-        .padding(.horizontal, DSNoticeMetrics.paddingH)
-        .padding(.vertical, DSNoticeMetrics.paddingV)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        .dsGroupedRow(position, radius: DS.Hub.cardRadius,
-                      dividerInset: DSNoticeMetrics.dividerInset(icon: DS.Hub.inboxTypeSquare, selecting: selecting),
-                      highlight: selecting && picked ? AppSection.admin.ink.opacity(DS.Opacity.tintFill) : nil)
     }
 
     private var hasStateLine: Bool {

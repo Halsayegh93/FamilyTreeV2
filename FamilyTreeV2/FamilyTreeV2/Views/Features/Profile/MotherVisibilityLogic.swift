@@ -16,8 +16,8 @@ import Foundation
 nonisolated enum MotherVisibilityLogic {
     static var adminSpouseTitle: String { L10n.t("ظهور الزوج", "Husband shown") }
     static var adminChildrenTitle: String { L10n.t("ظهور الأبناء", "Children shown") }
-    static var childSpouseTitle: String { L10n.t("ظهور الوالد بجانب الوالدة", "Father shown beside mother") }
-    static var childChildrenTitle: String { L10n.t("ظهور الأبناء تحت الوالدة", "Children shown under mother") }
+    static var childSpouseTitle: String { L10n.t("ظهور الأب بجانب الأم", "Father shown beside mother") }
+    static var childChildrenTitle: String { L10n.t("ظهور الأبناء تحت الأم", "Children shown under mother") }
 
     /// ٣) الزوجة صاحبة الحساب (العيّنة spouse2 القسم ٤، ٢٠٢٦-١١-٢٨): في «الأسرة» بـ«الملف الشخصي» تحت خانة الزوج —
     ///    `women_family_set_visibility` (عقدتها هي فقط). الإدارة تبقى تستطيع، والزوج نفسه لا يملك المفتاح.
@@ -57,9 +57,9 @@ nonisolated enum MotherVisibilityLogic {
     static func errorMessage(hint: String?) -> String {
         switch hint ?? "" {
         case "mother_has_account":
-            return L10n.t("للوالدة حساب في التطبيق، والاختيار لها.", "Your mother has an account — the choice is hers.")
+            return L10n.t("للأم حساب في التطبيق، والاختيار لها.", "Your mother has an account — the choice is hers.")
         case "no_mother":
-            return L10n.t("الوالدة غير مسجّلة في الشجرة.", "Your mother isn't in the tree.")
+            return L10n.t("الأم غير مسجّلة في الشجرة.", "Your mother isn't in the tree.")
         case "no_node":
             return L10n.t("لا توجد لك عقدة في شجرة النساء بعد.", "You don't have a node in the women's tree yet.")
         case "not_allowed":

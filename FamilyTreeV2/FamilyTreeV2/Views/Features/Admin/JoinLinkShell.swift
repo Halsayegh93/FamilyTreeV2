@@ -153,6 +153,8 @@ struct JoinLinkHeader: View {
     var stepIndex: Int = 0
     /// مربّع الأيقونة: رابط (الربط) أو شخص («بنت جديدة»)
     var icon: String = "link"
+    /// نصّ الخطوة الأولى وهي الحالية — nil = «١ البيانات — راجع الطلب» (الأنثى «من العائلة»: «١ البيانات»، العيّنة ٠٢أ)
+    var firstLabel: String? = nil
     let onClose: () -> Void
 
     var body: some View {
@@ -209,7 +211,7 @@ struct JoinLinkHeader: View {
                     bar(step == 1 ? .on : .off)
                 }
                 HStack {
-                    label(step == 0 ? L10n.t("١ البيانات — راجع الطلب", "1 Details — review") : L10n.t("✓ البيانات", "✓ Details"),
+                    label(step == 0 ? (firstLabel ?? L10n.t("١ البيانات — راجع الطلب", "1 Details — review")) : L10n.t("✓ البيانات", "✓ Details"),
                           current: step == 0)
                     Spacer(minLength: DS.Spacing.sm)
                     label(step == 1 ? (currentLabel ?? L10n.t("٢ الربط — اختر سجلّه", "2 Link — pick his record")) : L10n.t("٢ الربط", "2 Link"),
@@ -255,6 +257,8 @@ struct JoinLinkApplicantCard: View {
     /// رقم المتقدّم لزرَّي «اتصال» و«واتساب» — nil لا يُعرض (لا رقم، أو لا يحقّ للمشاهد رؤيته)
     var phone: String? = nil
     var female: Bool = false
+    /// رابط في طرف البطاقة («تغيير» — الأب الذي اختارته، العيّنة ٠٢ب)
+    var trailing: (title: String, action: () -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.sm) {
@@ -288,10 +292,22 @@ struct JoinLinkApplicantCard: View {
                     .dsFont(.caption)
                     .foregroundColor(DS.Color.textTertiary)
                     .monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 0)
+            .accessibilityElement(children: .combine)
+            // الاسم والسطر يأخذان العرض كله (لا يلتفّ الاسم بجانب «تغيير»)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let trailing {
+                Button(action: trailing.action) {
+                    Text(trailing.title)
+                        .dsFont(.chip)
+                        .foregroundColor(DS.Color.info)
+                        .frame(minWidth: DS.Icon.tapTarget, minHeight: DS.Icon.tapTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
         }
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -422,7 +438,23 @@ struct JoinLinkCandidateCard: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func chip(_ c: JoinLinkChip) -> some View {
+    private func chip(_ c: JoinLinkChip) -> some View { JoinLinkChipView(chip: c) }
+
+    private var spoken: String {
+        var parts = [candidate.spokenName]
+        if let a = candidate.name.applicantAtFirstDiff { parts.append(L10n.t("المتقدّم: \(a)", "Applicant: \(a)")) }
+        parts += candidate.chips.map(\.text)
+        if let r = candidate.lockReason { parts.append(r) }
+        return parts.joined(separator: "، ")
+    }
+}
+
+/// شريحة حقيقة قصيرة بلونها — بطاقة المرشّح وكتلة «الأب الذي اختارته» (العيّنة ٠٢أ)
+struct JoinLinkChipView: View {
+    let chip: JoinLinkChip
+
+    var body: some View {
+        let c = chip
         let (fg, bg): (Color, Color) = {
             switch c.tone {
             case .green: return (DS.Color.success, DS.Color.success.opacity(DS.Opacity.tintFill))
@@ -441,14 +473,6 @@ struct JoinLinkCandidateCard: View {
             .padding(.horizontal, DS.Spacing.sm)
             .padding(.vertical, DS.Spacing.xxs)
             .background(Capsule().fill(bg))
-    }
-
-    private var spoken: String {
-        var parts = [candidate.spokenName]
-        if let a = candidate.name.applicantAtFirstDiff { parts.append(L10n.t("المتقدّم: \(a)", "Applicant: \(a)")) }
-        parts += candidate.chips.map(\.text)
-        if let r = candidate.lockReason { parts.append(r) }
-        return parts.joined(separator: "، ")
     }
 }
 
@@ -492,6 +516,8 @@ struct JoinLinkFooter: View {
     let busy: Bool
     let links: [(title: String, action: () -> Void)]
     let onReject: (() -> Void)?
+    /// رمز الزرّ الرئيسي («تأكيد الربط» برابط — العيّنة ٠٢ب)
+    var primaryIcon: String? = nil
     let onPrimary: () -> Void
 
     var body: some View {
@@ -513,7 +539,7 @@ struct JoinLinkFooter: View {
                     .fixedSize()
                 }
                 if primaryEnabled {
-                    DSButton(primaryTitle, tint: primaryGreen ? DS.Color.success : nil, isLoading: busy, action: onPrimary)
+                    DSButton(primaryTitle, icon: primaryIcon, tint: primaryGreen ? DS.Color.success : nil, isLoading: busy, action: onPrimary)
                         .disabled(busy)
                         .layoutPriority(1)
                         .frame(maxWidth: .infinity)

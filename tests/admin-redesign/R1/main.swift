@@ -21,8 +21,10 @@ func check<T: Equatable>(_ got: T, _ want: T, _ label: String) {
 typealias R = SignupOriginRules
 
 // ١) مربّع الخيارين
-check(R.Ar.choices, ["من العائلة", "من خارج العائلة"], "exactly two choices, in order")
-check(R.Ar.chooseBoxTitle, "يُرجى تحديد صلتك بالعائلة", "choice box title")
+check(R.Ar.choices, ["من عائلة", "خارج عائلة"], "exactly two choices, in order (owner's final text c6-final 2026-12-02)")
+check(R.Ar.chooseTileSub, "المحمدعلي", "gold sub-line under each tile")
+check([R.Ar.fromFamily, R.Ar.fromOutside], ["من العائلة", "من خارج العائلة"], "fromFamily/fromOutside unchanged outside the two tiles")
+check(R.Ar.chooseBoxTitle, "صلتك بعائلة المحمدعلي", "choice box title (c6-final)")
 
 // ٢) مربّع البيانات: الحقول وترتيبها
 check(R.fields(.family), [.name, .family, .birth, .gender], "family: name · family (menu) · birth · gender (no father)")
@@ -78,7 +80,7 @@ check(R.isOutside(details: nil), false, "nil → no marker")
 check(R.outsideMarker.hasPrefix("|") && R.familyMarker.hasPrefix("|"), true, "markers are |key:value before matched_ids")
 
 // ٤) مربّع «استكمال التسجيل»
-check(R.Ar.motherQuestion, "هل الوالدة من العائلة؟", "owner's question wording (spouse2 2026-11-28)")
+check(R.Ar.motherQuestion, "هل الأم من العائلة؟", "owner's question wording (daughter-onboarding ٥-٢ الأب/الأم)")
 check(R.afterQuestion(motherInFamily: true), .motherName, "«نعم» → mother's name in the same box")
 check(R.afterQuestion(motherInFamily: false), .familyQuestion, "«لا» → family question (20261128), no request")
 check(R.derivedFatherName(fullName: " سالم  ناصر فهد العتيبي "), "ناصر فهد العتيبي", "father = registered name after the first")
@@ -108,10 +110,10 @@ check(items.filter { R.passes(.all, origin: $0) }.count, items.count, "«الك�
 // ٥ب) صفّ المقترحة: شرائح «الوالد» · «الجد» · «الميلاد» · «الزوج» بدل السطر الطويل
 typealias MP = MotherPickRules
 check(MP.disambiguationParts(fatherName: "عبدالله خالد سعود محمد", husbandName: "فهد ناصر العتيبي الكبير", birthYear: 1975),
-      [MP.NamePart(label: "الوالد", value: "عبدالله"), MP.NamePart(label: "الجد", value: "خالد"),
+      [MP.NamePart(label: "الأب", value: "عبدالله"), MP.NamePart(label: "الجد", value: "خالد"),
        MP.NamePart(label: "الميلاد", value: "1975"), MP.NamePart(label: "الزوج", value: "فهد ناصر العتيبي")],
       "parts: father · grandfather · birth · husband (short)")
-check(MP.disambiguationParts(fatherName: "خالد", husbandName: nil).map(\.label), ["الوالد"], "no grandfather / husband → omitted")
+check(MP.disambiguationParts(fatherName: "خالد", husbandName: nil).map(\.label), ["الأب"], "no grandfather / husband → omitted")
 check(MP.disambiguationParts(fatherName: nil, husbandName: "  "), [], "nothing known → no chips")
 
 // ٥ج) الشريحة الخضراء: ما يطابق بيانات الطلب بالتطبيع العربي

@@ -441,6 +441,7 @@ struct HomeNewsView: View {
                     VStack(spacing: DS.Spacing.sm) {
                         greetingRow
                         AnyView(LineageHomeCard())   // «أكمل حسابك» — له وحده (الحساب المقيّد)
+                        AnyView(FamilyCompletionHomeCard())   // «أكمل بيانات أسرتك» — البنت بعد القبول حتى ترسل
                         AnyView(primaryTilesRow(tileHeight: max(DS.Landscape.homeTileMinHeight, layout.tileHeight - DS.Landscape.homeTileTrim)))
                         AnyView(quickAccessGrid(tileHeight: max(DS.Landscape.homeTileMinHeight, layout.tileHeight - DS.Landscape.homeTileTrim)))
                         Spacer(minLength: 0)
@@ -457,6 +458,7 @@ struct HomeNewsView: View {
                 VStack(spacing: DS.Spacing.sm) {
                     greetingRow
                     AnyView(LineageHomeCard())   // «أكمل حسابك» — له وحده (الحساب المقيّد)
+                    AnyView(FamilyCompletionHomeCard())   // «أكمل بيانات أسرتك» — البنت بعد القبول حتى ترسل
                     AnyView(primaryTilesRow(tileHeight: layout.tileHeight + 12))
                     AnyView(quickAccessGrid(tileHeight: layout.tileHeight + 6))
                     // «صلاحيات الأعضاء حسب الفئة»: الأخبار تغيب إن أُطفئت لفئته

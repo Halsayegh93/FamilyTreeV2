@@ -827,7 +827,7 @@ struct AdminAllRequestsView: View {
         return outsideJoins.contains(m.id) ? .outside : .family
     }
 
-    /// طلبات «استكمال التسجيل» (الوالدة من العائلة) — صفّ واحد تحت «من خارج العائلة» بعددها هي، وبيتها صفحة الطلبات الأخرى
+    /// طلبات «استكمال التسجيل» (الأم من العائلة) — صفّ واحد تحت «من خارج العائلة» بعددها هي، وبيتها صفحة الطلبات الأخرى
     private var typedLineageCount: Int {
         adminRequestVM.lineageRequests.filter { SignupOriginRules.isCompletionRequest(details: $0.details) }.count
     }
@@ -4180,7 +4180,11 @@ struct AdminAllRequestsView: View {
         // «مكانه في الشجرة» (طلب المالك ٢٠٢٦-١١-١٣) — للطلبات التي تخصّ شخصاً في الشجرة فقط: قبل التنفيذ، وفي
         // المعالَج (§8) بنتيجته (تمّ / «رُفض») بلا زرّ إجراء في المعاينة
         let place = handled.map { handledPlace($0) } ?? treePlace(for: detail)
-        if let place {
+        if let handled, SpouseLinkPlacePayload.applies(handled) {
+            AnyView(SpouseLinkPlaceSection(requestId: handled.id))
+        } else if case .treeEdit(let request, _) = detail, SpouseLinkPlacePayload.applies(request) {
+            AnyView(SpouseLinkPlaceSection(requestId: request.id, candidate: SpouseLinkCandidate()))
+        } else if let place {
             AnyView(TreePlaceSection(place: place, index: 2, men: memberVM.allMembers,
                                      primary: handled == nil ? placePrimary(for: detail) : nil))
         }
@@ -5862,7 +5866,9 @@ extension AdminAllRequestsView {
             } else {
                 handledFallbackInfo(request)
                 // «مكانه في الشجرة» (§8) — إضافة قريبة، النسب، الخصوصية، حذف الحساب
-                if let place = handledPlace(request) {
+                if SpouseLinkPlacePayload.applies(request) {
+                    AnyView(SpouseLinkPlaceSection(requestId: request.id))
+                } else if let place = handledPlace(request) {
                     AnyView(TreePlaceSection(place: place, index: 2, men: memberVM.allMembers))
                 }
                 AdminSenderSection(info: senderInfo(for: .report(request)), index: 2)

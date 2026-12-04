@@ -89,8 +89,10 @@ enum DSMotionRules {
 
     // MARK: نقاط الخطوات
 
-    /// خطوات التسجيل الثلاث: الصلة بالعائلة · البيانات · المراجعة
-    enum SignupStep: Int, CaseIterable { case choose = 0, form = 1, review = 2 }
+    /// خطوات التسجيل: الصلة بالعائلة · البيانات · (الأب — للأنثى «من العائلة») · الانتظار. المسار يحدّد النقاط
+    /// (`DaughterJoinRules.steps`): ذكر/خارج ثلاث، وأنثى «من العائلة» أربع — والأخيرة دائماً شاشة الانتظار
+    enum SignupStep: Int, CaseIterable { case choose = 0, form = 1, father = 2, waiting = 3 }
 
-    static let signupStepCount = SignupStep.allCases.count
+    /// نقاط المسار الأساسي (قبل اختيار «أنثى» ولكل مسار غيرها): الصلة · البيانات · الانتظار
+    static let signupStepCount = 3
 }

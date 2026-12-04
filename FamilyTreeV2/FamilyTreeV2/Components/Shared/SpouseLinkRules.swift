@@ -169,8 +169,8 @@ nonisolated enum SpouseLinkRules {
         static func notInAppBody(_ r: Relation) -> String {
             r == .wife ? "لا توجد بنت بهذا الاسم في شجرة النساء." : "لا يوجد رجل بهذا الاسم في شجرة العائلة."
         }
-        static let fatherFound = "الوالد موجود في الشجرة"
-        static func addUnderFather(_ first: String) -> String { "إضافة «\(first)» تحت والدها وربط الزوج" }
+        static let fatherFound = "الأب موجود في الشجرة"
+        static func addUnderFather(_ first: String) -> String { "إضافة «\(first)» تحت أبيها وربط الزوج" }
         static let pickManually = "اختيار من الشجرة يدوياً"
         static let askInfo = "طلب معلومات من العضو"
         static let link = "ربط"

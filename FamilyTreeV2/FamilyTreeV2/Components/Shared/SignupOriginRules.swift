@@ -10,7 +10,7 @@ import Foundation
 // بعد قبول الإدارة «من خارج العائلة» (`approve_join_as_daughter_son` — الذكر والأنثى، 20261127160000): مربّع «استكمال التسجيل»
 // الواحد: «هل الأم من العائلة؟» نعم ← «اسم الوالدة الرباعي» و«إرسال إلى الإدارة» في المربّع نفسه (الوالد سطر للاطلاع من الاسم
 // المسجّل) · لا ← الحساب «بصلاحيات محدودة» مباشرة ويُغلق المربّع (لا طلب، ولا يُعرض له شيء عنها).
-// النصوص عربية فصحى رسمية: «الوالد» و«الوالدة» فقط. القواعد خالصة تُفحص بلا محاكي: `tests/admin-redesign/R1/main.swift`.
+// النصوص عربية فصحى رسمية: «الأب» و«الأم» (مواصفة daughter-onboarding §٥-٢، ٢٠٢٦-١٢-٠٢ — كانت «الوالد/الوالدة»)، بلا «أبوك/أمك». القواعد خالصة تُفحص بلا محاكي: `tests/admin-redesign/R1/main.swift`.
 
 enum SignupOriginRules {
 
@@ -208,6 +208,9 @@ enum SignupOriginRules {
     /// طلب ربط الزوج/الزوجة في «الوارد» (`outside_spouse`، 20261128150000)
     static func isSpouseLink(details: String?) -> Bool { requestKind(details) == "outside_spouse" }
 
+    /// «بيانات الأسرة — استكمال التسجيل» للبنت «من العائلة» بعد القبول (daughter-onboarding §١-٦، `kind = daughter_family`)
+    static func isDaughterFamily(details: String?) -> Bool { requestKind(details) == "daughter_family" }
+
     /// طلبات «استكمال التسجيل» كلها: اسم الوالدة مكتوباً أو الزوج/الزوجة
     static func isCompletionRequest(details: String?) -> Bool {
         let k = requestKind(details)
@@ -271,10 +274,15 @@ enum SignupOriginRules {
     enum Ar {
         static let brand = "عائلة المحمدعلي"
         static let chooseTitle = "التسجيل"
-        static let chooseBoxTitle = "يُرجى تحديد صلتك بالعائلة"
+        static let chooseBoxTitle = "صلتك بعائلة المحمدعلي"
         static let fromFamily = "من العائلة"
         static let fromOutside = "من خارج العائلة"
-        static var choices: [String] { [fromFamily, fromOutside] }
+        /// مربّعا الشاشة الأولى (نصّ المالك النهائي ٢٠٢٦-١٢-٠٢، العيّنة c6-final): «من عائلة» و«خارج عائلة»، وتحت كلٍّ «المحمدعلي»
+        /// ذهبياً — `fromFamily`/`fromOutside` تبقى في غير مربّعَي الاختيار
+        static let chooseFamilyTile = "من عائلة"
+        static let chooseOutsideTile = "خارج عائلة"
+        static let chooseTileSub = "المحمدعلي"
+        static var choices: [String] { [chooseFamilyTile, chooseOutsideTile] }
 
         // مربّع البيانات
         static let familyFullName = "الاسم الرباعي"
@@ -284,7 +292,7 @@ enum SignupOriginRules {
         static let familyAutoHint = "بدون اسم العائلة، وتُضاف «المحمدعلي» تلقائياً."
         /// تحت قائمة «العائلة» (من العائلة)
         static let familyPickHint = "تُحفظ في ملفك وتظهر آخر اسمك."
-        static let outsideNameHint = "الاسم الأول واسم الوالد والجد، بدون اسم العائلة."
+        static let outsideNameHint = "الاسم الأول واسم الأب والجد، بدون اسم العائلة."
         static let familyName = "العائلة"
         static let familyPlaceholder = "مثال: الموسى"
         static let birthDate = "تاريخ الميلاد"
@@ -317,18 +325,18 @@ enum SignupOriginRules {
         // مربّع «استكمال التسجيل»
         static let completeTitle = "استكمال التسجيل"
         static let approvedLine = "تم قبول طلبك. يُرجى الإجابة لاستكمال التسجيل."
-        static let motherQuestion = "هل الوالدة من العائلة؟"
+        static let motherQuestion = "هل الأم من العائلة؟"
         static let yes = "نعم"
         static let no = "لا"
         /// تأكيد «لا» — بلا أي ذكر للصلاحيات (قاعدة المالك)
         static let confirmNoTitle = "تأكيد الاختيار"
-        static let confirmNoBody = "الوالدة ليست من عائلة المحمدعلي. لا يمكن تغيير هذا الاختيار لاحقاً من التطبيق."
+        static let confirmNoBody = "الأم ليست من عائلة المحمدعلي. لا يمكن تغيير هذا الاختيار لاحقاً من التطبيق."
         static let confirm = "تأكيد"
-        static let motherName = "اسم الوالدة الرباعي"
-        static let motherNamePlaceholder = "الاسم الأول واسم والدها وجدها وجد والدها"
-        static let motherNameHint = "بدون اسم العائلة. تطابق الإدارة الاسم مع سجلّ الوالدة في الشجرة."
-        static func fatherLine(_ name: String) -> String { "الوالد: \(name) — من الاسم المسجّل." }
-        static let fatherMissing = "اسم الوالد غير مكتمل في الاسم المسجّل، ويُرجى التواصل مع الإدارة."
+        static let motherName = "اسم الأم الرباعي"
+        static let motherNamePlaceholder = "الاسم الأول واسم أبيها وجدها وجد أبيها"
+        static let motherNameHint = "بدون اسم العائلة. تطابق الإدارة الاسم مع سجلّ الأم في الشجرة."
+        static func fatherLine(_ name: String) -> String { "الأب: \(name) — من الاسم المسجّل." }
+        static let fatherMissing = "اسم الأب غير مكتمل في الاسم المسجّل، ويُرجى التواصل مع الإدارة."
         static let send = "إرسال إلى الإدارة"
         static let later = "لاحقاً"
         static let pendingTitle = "التسجيل قيد المراجعة"
@@ -337,8 +345,8 @@ enum SignupOriginRules {
         static let rejectedTitle = "يُرجى مراجعة البيانات وإرسالها من جديد"
         static let rejectedBody = "يُرجى مراجعة البيانات وإرسالها من جديد."
         static let lockedTitle = "يُرجى استكمال التسجيل لعرض هذا القسم"
-        static let lockedBody = "يُرجى إدخال بيانات الوالدة، وبعد اعتماد الإدارة يُفتح القسم."
-        static let homeBody = "يُرجى إدخال بيانات الوالدة لاستكمال التسجيل وفتح جميع الأقسام."
+        static let lockedBody = "يُرجى إدخال بيانات الأم، وبعد اعتماد الإدارة يُفتح القسم."
+        static let homeBody = "يُرجى إدخال بيانات الأم لاستكمال التسجيل وفتح جميع الأقسام."
         // «هل أحد أفراد أسرتك من العائلة؟» (٢٠٢٦-١١-٢٨)
         static let familyQuestion = "هل أحد أفراد أسرتك من العائلة؟"
         static let familyQuestionSub = "يساعد الإدارة على ربطك بالشجرة."
@@ -368,31 +376,31 @@ enum SignupOriginRules {
         static let limitedTag = "صلاحيات محدودة"
 
         // صفحة «بنت بنت» الاحتياطية (DaughterLineageViews)
-        static let motherPlaceholder = "اسم الوالدة واسم والدها وجدها"
+        static let motherPlaceholder = "اسم الأم واسم أبيها وجدها"
         static let motherHint = "اكتب الاسم الثلاثي، ولا تظهر الأسماء قبل ذلك."
-        static let motherNotFound = "إذا لم تظهر الوالدة، فاكتب اسمها واسم والدها وجدها، أو تواصل مع الإدارة."
-        static let fatherPlaceholder = "اسم الوالد الثلاثي"
+        static let motherNotFound = "إذا لم تظهر الأم، فاكتب اسمها واسم أبيها وجدها، أو تواصل مع الإدارة."
+        static let fatherPlaceholder = "اسم الأب الثلاثي"
 
         // بطاقة شاشة الانتظار (بنت البنت التي سجّلت قبل هذه الخطوة — المسار الحي)
-        static let cardOffer = "هل الوالدة من بنات العائلة؟"
-        static let cardOfferBody = "يُرجى اختيار الوالدة من بنات العائلة وكتابة اسم الوالد."
-        static let cardRejected = "يُرجى مراجعة اختيار الوالدة والوالد"
+        static let cardOffer = "هل الأم من بنات العائلة؟"
+        static let cardOfferBody = "يُرجى اختيار الأم من بنات العائلة وكتابة اسم الأب."
+        static let cardRejected = "يُرجى مراجعة اختيار الأم والأب"
         static let cardRejectedBody = "يُرجى إرسالها من جديد إلى الإدارة."
         static let cardPendingTitle = "النسب قيد المراجعة"
-        static let cardPendingBody = "أُرسل اختيار الوالدة والوالد إلى الإدارة، وسيصلك إشعار عند الاعتماد."
+        static let cardPendingBody = "أُرسل اختيار الأم والأب إلى الإدارة، وسيصلك إشعار عند الاعتماد."
 
         // «الوارد»
         static let inboxTag = "من خارج العائلة"
         static let approveOutside = "قبول «من خارج العائلة»"
-        static let approveOutsideNote = "يُقبل الحساب الآن، وعند فتح التطبيق يُستكمل التسجيل بإدخال بيانات الوالدة، ثم تعتمده الإدارة من «الوارد»."
+        static let approveOutsideNote = "يُقبل الحساب الآن، وعند فتح التطبيق يُستكمل التسجيل بإدخال بيانات الأم، ثم تعتمده الإدارة من «الوارد»."
         static let inboxAll = "الكل"
         static let inboxFamilyJoins = "طلبات انضمام من العائلة"
         static let inboxOutsideJoins = "طلبات انضمام من خارج العائلة"
         static let inboxCompleteDoor = "طلبات استكمال التسجيل"
         static let inboxTypedTitle = "طلب نسب · استكمال التسجيل"
-        static let inboxPickMother = "يُرجى اختيار الوالدة من بنات العائلة"
+        static let inboxPickMother = "يُرجى اختيار الأم من بنات العائلة"
         static let inboxNoSuggestions = "لم يُعثر على بنات بهذا الاسم. يُرجى التواصل مع صاحب الطلب أو رفض الطلب."
-        static let inboxHusbandMatches = "زوجها يطابق اسم الوالد"
+        static let inboxHusbandMatches = "زوجها يطابق اسم الأب"
         static let fatherDerivedNote = "من الاسم المسجّل."
         /// لحظة النجاح بعد «إرسال» (A1): علامة صح صغيرة واهتزاز نجاح قبل «قيد المراجعة»
         static let sentMoment = "أُرسل الطلب"
@@ -402,17 +410,17 @@ enum SignupOriginRules {
         static let familyNameExample = "مثال: محمد عبدالله علي أحمد"
         static let outsideNameExample = "مثال: خالد عبدالله يوسف"
         static let motherNameExample = "مثال: فاطمة أحمد علي حسن"
-        static let motherNameHelp = "الاسم الأول واسم والدها وجدها وجد والدها، بدون اسم العائلة."
-        static let familyNameShort = "يُرجى كتابة الاسم الرباعي كاملاً: الاسم الأول واسم الوالد والجد وجد الوالد."
-        static let outsideNameShort = "يُرجى كتابة الاسم الثلاثي كاملاً: الاسم الأول واسم الوالد والجد."
+        static let motherNameHelp = "الاسم الأول واسم أبيها وجدها وجد أبيها، بدون اسم العائلة."
+        static let familyNameShort = "يُرجى كتابة الاسم الرباعي كاملاً: الاسم الأول واسم الأب والجد وجد الأب."
+        static let outsideNameShort = "يُرجى كتابة الاسم الثلاثي كاملاً: الاسم الأول واسم الأب والجد."
         static let familyShort = "يُرجى كتابة اسم العائلة بحرفين على الأقل."
-        static let motherNameShort = "يُرجى كتابة اسم الوالدة رباعياً، بدون اسم العائلة."
+        static let motherNameShort = "يُرجى كتابة اسم الأم رباعياً، بدون اسم العائلة."
         static let missingPrefix = "لإرسال الطلب يُرجى استكمال: "
         static func missingLine(_ labels: [String]) -> String { missingPrefix + labels.joined(separator: "، ") }
         static let photoOptional = "اختيارية"
 
         static var all: [String] {
-            [brand, chooseTitle, chooseBoxTitle, fromFamily, fromOutside,
+            [brand, chooseTitle, chooseBoxTitle, fromFamily, fromOutside, chooseFamilyTile, chooseOutsideTile, chooseTileSub,
              familyFullName, outsideFullName, familyNameHint, familyPickHint, familyAutoHint, outsideNameHint, familyName, familyPlaceholder, birthDate, gender,
              submit, back, under13, guardian, signOut,
              waitingTitle, waitingBody, waitingChip, refresh, editRequest, contactAdmin, deleteAccount,

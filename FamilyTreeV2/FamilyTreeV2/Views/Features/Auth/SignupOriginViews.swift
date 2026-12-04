@@ -4,9 +4,11 @@ import Supabase
 // MARK: - «التسجيل» بمربّعات صغيرة (موافقة المالك ٢٠٢٦-١١-٢٧، الوحدة R1 — boxes.png)
 //
 // بعد رمز الدخول (`authenticatedNoProfile`): مربّعان في منتصف الشاشة فوق خلفية كحلية/رملية:
-//  ١) «يُرجى تحديد صلتك بالعائلة»: مربّعا «من العائلة» و«من خارج العائلة» جنباً إلى جنب، بلا نص فرعي، والضغط ينقل مباشرة.
+//  ١) «صلتك بعائلة المحمدعلي»: مربّعا «من عائلة» و«خارج عائلة» وتحت كلٍّ «المحمدعلي» بذهبي النص (نصّ المالك النهائي
+//     ٢٠٢٦-١٢-٠٢، c6-final)، والضغط ينقل مباشرة.
 //  ٢) مربّع واحد بالحقول (`SignupOriginRules.fields`) و«إرسال الطلب إلى الإدارة» مباشرة ← `registerNewUser` ← مربّع
-//     «قيد المراجعة» (`WaitingForApprovalView`). «من العائلة»: بلا اختيار الوالد — الإدارة تربط في «الوارد».
+//     «قيد المراجعة» (`WaitingForApprovalView`). الذكر «من العائلة» بلا اختيار الأب — الإدارة تربط في «الوارد».
+//  ٣) الأنثى «من العائلة»: «التالي» ← خطوة الأب (`SignupFatherBox`، مواصفة daughter-onboarding ٢-١) ← الإرسال — النقاط أربع.
 // الصدفة المشتركة (`SignupBoxShell`) يستعملها أيضاً «قيد المراجعة» و«استكمال التسجيل». القواعد والنصوص: `SignupOriginRules`.
 
 typealias SignupText = SignupOriginRules.Ar
@@ -15,8 +17,10 @@ typealias SignupText = SignupOriginRules.Ar
 
 struct SignupBoxShell<Content: View>: View {
     var subtitle: String
-    /// نقاط الخطوات داخل المربّع (`DSMotionRules.SignupStep`) — nil = بلا نقاط («استكمال التسجيل»)
+    /// نقاط الخطوات داخل المربّع (موضع الخطوة في مسارها — `DaughterJoinRules.dotIndex`) — nil = بلا نقاط («استكمال التسجيل»)
     var step: Int? = nil
+    /// عدد النقاط: ثلاث، وأربع للأنثى «من العائلة» بعد اختيار «أنثى» (`DaughterJoinRules.steps`)
+    var stepCount: Int = DSMotionRules.signupStepCount
     var onSignOut: (() -> Void)? = nil
     /// زرّ الرجوع في الرأس (طلب المالك ٢٠٢٦-١١-٢٨): من البيانات إلى الخيارين، ومن الخيارين إلى شاشة الدخول
     var onBack: (() -> Void)? = nil
@@ -42,7 +46,7 @@ struct SignupBoxShell<Content: View>: View {
                         VStack(spacing: DS.Spacing.md) {
                             // النقاط ثابتة في المربّع والمحتوى ينزلق تحتها (A1)
                             if let step {
-                                SignupStepDots(count: DSMotionRules.signupStepCount, current: step)
+                                SignupStepDots(count: stepCount, current: step)
                             }
                             content()
                         }
@@ -186,6 +190,9 @@ struct SignupStepDots: View {
 struct SignupChoiceTile: View {
     let title: String
     var subtitle: String? = nil
+    /// السطر الفرعي: رمادي صغير افتراضياً، و«المحمدعلي» في الشاشة الأولى بذهبي النص (`DS.Color.accent`، العيّنة c6-final)
+    var subtitleTint: Color = DS.Color.textTertiary
+    var subtitleRole: DS.TextRole = .caption
     let glyph: SignupGlyph
     let tint: Color
     var selected: Bool = false
@@ -204,7 +211,7 @@ struct SignupChoiceTile: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                 if let subtitle {
-                    Text(subtitle).dsFont(.caption).foregroundColor(DS.Color.textTertiary)
+                    Text(subtitle).dsFont(subtitleRole).foregroundColor(subtitleTint)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -247,29 +254,57 @@ struct SignupOriginFlow: View {
     @State private var origin: SignupOriginRules.Origin?
     /// ما كُتب في مربّع البيانات — يبقى مع «رجوع» والعودة (لا يُعاد بناؤه فارغاً)
     @State private var draft = SignupDraft()
+    /// خطوة الأب (الأنثى «من العائلة» بعد «التالي») — مواصفة daughter-onboarding ٢-١
+    @State private var atFather = false
+    /// حالة خطوة الأب — في التدفّق فتبقى مع «رجوع» إلى البيانات والعودة (لا بحث تلقائي ثانٍ لنفس الاسم)
+    @State private var father = SignupFatherMemory()
     /// اتجاه آخر انتقال — يُضبط قبل التبديل فيخرج المربّع القديم في الجهة الصحيحة
     @State private var forward = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private typealias Step = DSMotionRules.SignupStep
 
-    private func step(_ o: SignupOriginRules.Origin?) -> Step { o == nil ? .choose : .form }
+    init() {}
+
+    #if DEBUG
+    /// معاينة التصوير (`-uiPreviewSignup form-f|father…`): المصدر والبيانات وحالة خطوة الأب جاهزة بلا سيرفر
+    init(previewOrigin: SignupOriginRules.Origin?, draft: SignupDraft, father: SignupFatherMemory? = nil) {
+        _origin = State(initialValue: previewOrigin)
+        _draft = State(initialValue: draft)
+        if let father {
+            _father = State(initialValue: father)
+            _atFather = State(initialValue: true)
+        }
+    }
+    #endif
+
+    private func step(_ o: SignupOriginRules.Origin?, father: Bool) -> Step {
+        o == nil ? .choose : (father ? .father : .form)
+    }
+    /// نقاط المسار: ثلاث، وأربع حين تختار «أنثى» في «من العائلة» (الأخيرة = الانتظار)
+    private var dots: [Step] { DaughterJoinRules.steps(origin: origin, gender: draft.gender) }
+    private var dotIndex: Int { DaughterJoinRules.dotIndex(step(origin, father: atFather), origin: origin, gender: draft.gender) }
     @ObservedObject private var ask = CompletionAskStore.shared
 
     var body: some View {
         let transition = AnyTransition.dsStep(forward: forward,
                                               rtl: LanguageManager.shared.layoutDirection == .rightToLeft,
                                               reduceMotion: reduceMotion)
-        SignupBoxShell(subtitle: L10n.t(SignupText.chooseTitle, "Registration"), step: step(origin).rawValue,
+        SignupBoxShell(subtitle: L10n.t(SignupText.chooseTitle, "Registration"), step: dotIndex, stepCount: dots.count,
                        onSignOut: { Task { await authVM.signOut() } },
-                       onBack: {
-                           if origin != nil { go(to: nil) } else { Task { await authVM.signOut() } }
-                       }) {
+                       onBack: back) {
             // فوق بعض أثناء الانتقال (لا يتكدّسان عمودياً)
             ZStack(alignment: .top) {
-                if let origin {
+                if let origin, atFather {
+                    AnyView(SignupFatherBox(name: draft.fullName, memory: $father,
+                                            onBack: { goFather(false) },
+                                            onSend: { choice in SignupSender.send(authVM, origin: origin, draft: draft, father: choice) },
+                                            onOutsideFather: outsideFather))
+                        .transition(transition)
+                } else if let origin {
                     AnyView(SignupFormBox(origin: origin, ask: ask.editing ? ask.open : nil,
-                                          prefill: ask.editing ? authVM.currentUser : nil, draft: $draft) { go(to: nil) })
+                                          prefill: ask.editing ? authVM.currentUser : nil, draft: $draft,
+                                          onNext: { goFather(true) }) { go(to: nil) })
                         .transition(transition)
                 } else {
                     AnyView(SignupChooseBox { o in go(to: o) })
@@ -287,10 +322,21 @@ struct SignupOriginFlow: View {
         }
     }
 
-    static func savedOrigin(for me: FamilyMember) async -> SignupOriginRules.Origin {
+    /// زرّ الرجوع في الرأس: داخل خطوة الأب شاشةً للخلف (ثم البيانات)، ومن البيانات إلى الخيارين، ومن الخيارين الخروج
+    private func back() {
+        if atFather {
+            if !father.pop() { goFather(false) }
+        } else if origin != nil {
+            go(to: nil)
+        } else {
+            Task { await authVM.signOut() }
+        }
+    }
+
+    /// تفاصيل أحدث طلب انضمام/ربط له (بمعرّف ملفه أو حساب دخوله — الحساب المنقول) — للمصدر ولنقاط الانتظار
+    static func latestJoinDetails(for me: FamilyMember) async -> String? {
         nonisolated struct Row: Decodable { let details: String? }
         let client = SupabaseConfig.client
-        // صاحب الطلب بمعرّف ملفه أو حساب دخوله (الحساب المنقول)
         var ids = [me.id.uuidString]
         if let authId = client.auth.currentUser?.id, authId != me.id { ids.append(authId.uuidString) }
         let rows: [Row]? = try? await client
@@ -302,16 +348,70 @@ struct SignupOriginFlow: View {
             .limit(1)
             .execute()
             .value
-        if let explicit = SignupOriginRules.originOfRequest(details: rows?.first?.details) { return explicit }
+        return rows?.first?.details
+    }
+
+    static func savedOrigin(for me: FamilyMember) async -> SignupOriginRules.Origin {
+        if let explicit = SignupOriginRules.originOfRequest(details: await latestJoinDetails(for: me)) { return explicit }
         if FamilyNameCatalog.known.isEmpty { await FamilyNamesViewModel().fetch() }
         return SignupOriginRules.originOfSaved(familyName: me.familyName, catalog: Array(FamilyNameCatalog.known))
     }
 
     /// إلى الأمام (الخيار ← البيانات) أو الرجوع: الاتجاه أولاً بلا حركة، ثم التبديل في الدورة التالية
     private func go(to new: SignupOriginRules.Origin?) {
-        forward = DSMotionRules.isForward(from: step(origin).rawValue, to: step(new).rawValue)
+        forward = DSMotionRules.isForward(from: step(origin, father: atFather).rawValue, to: step(new, father: false).rawValue)
         DispatchQueue.main.async {
-            withAnimation(reduceMotion ? DSMotion.fade : DSMotion.stepIn) { origin = new }
+            withAnimation(reduceMotion ? DSMotion.fade : DSMotion.stepIn) {
+                origin = new
+                atFather = false
+            }
+        }
+    }
+
+    /// البيانات ⇄ خطوة الأب
+    private func goFather(_ on: Bool) {
+        forward = on
+        DispatchQueue.main.async {
+            withAnimation(reduceMotion ? DSMotion.fade : DSMotion.stepIn) { atFather = on }
+        }
+    }
+
+    /// «الأب من خارج العائلة» (س٩): المصدر «من خارج العائلة» بأول ثلاثة أجزاء من اسمها والميلاد والجنس، والعائلة فارغة
+    private func outsideFather() {
+        draft.fullName = DaughterJoinRules.outsideCarryName(draft.fullName, families: Array(FamilyNameCatalog.known))
+        draft.familyName = ""
+        forward = true
+        DispatchQueue.main.async {
+            withAnimation(reduceMotion ? DSMotion.fade : DSMotion.stepIn) {
+                origin = .outside
+                atFather = false
+            }
+        }
+    }
+}
+
+/// إرسال طلب الانضمام من مربّع البيانات (الذكر و«من خارج العائلة») أو من خطوة الأب (الأنثى «من العائلة») — مكان واحد
+enum SignupSender {
+    static func send(_ authVM: AuthViewModel, origin: SignupOriginRules.Origin, draft: SignupDraft,
+                     father: DaughterJoinRules.FatherChoice? = nil) {
+        typealias R = SignupOriginRules
+        let name = R.tidy(draft.fullName)
+        let family = R.familyToSave(origin: origin, typed: origin == .family ? draft.chosenFamily : draft.familyName)
+        let outside = origin == .outside
+        let g = draft.gender
+        let b = draft.birthDate
+        let image = R.photoToSend(draft.photo, gender: g)
+        // الأب يُرسل للأنثى «من العائلة» وحدها (الذكر و«من خارج العائلة» كما اليوم)
+        let fatherChoice = DaughterJoinRules.isDaughterFamily(origin: origin, gender: g) ? father : nil
+        Task {
+            await authVM.registerNewUser(firstName: name, familyName: family, birthDate: b, gender: g,
+                                         avatarImage: image, outsideFamily: outside, father: fatherChoice)
+            // لحظة النجاح (علامة صح صغيرة + اهتزاز نجاح) فوق مربّع «قيد المراجعة» الداخل — لا تظهر مع خطأ
+            if authVM.registrationError == nil, authVM.status == .pendingApproval {
+                DSMomentToast.show(L10n.t(SignupText.sentMoment, "Request sent"), moment: .success, section: nil)
+            }
+            // «استكمال البيانات» (R2): بعد الحفظ يُغلق طلب الإدارة (السيرفر يتحقق أن المطلوب صار في الملف)
+            if authVM.registrationError == nil { await CompletionAskStore.shared.answerAfterSignup() }
         }
     }
 }
@@ -327,24 +427,26 @@ struct SignupChooseBox: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.md) {
-            Text(L10n.t(SignupText.chooseBoxTitle, "Tell us how you're related to the family"))
+            Text(L10n.t(SignupText.chooseBoxTitle, "Your relation to the Al-Mohammad Ali family"))
                 .dsFont(.signupQuestion).foregroundColor(DS.Color.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
             // مربّعان كبيران جنباً إلى جنب — فوق بعض من أحجام إمكانية الوصول
             let layout = typeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(spacing: DS.Spacing.sm)) : AnyLayout(HStackLayout(spacing: DS.Spacing.sm))
             layout {
-                tile(L10n.t(SignupText.fromFamily, "From the family"), icon: "tree.fill", tint: DS.Color.primaryFill,
+                tile(L10n.t(SignupText.chooseFamilyTile, "From the family"), icon: "tree.fill", tint: DS.Color.primaryFill,
                      origin: .family)
-                tile(L10n.t(SignupText.fromOutside, "From outside the family"), icon: "link", tint: DS.Color.palmFill,
+                tile(L10n.t(SignupText.chooseOutsideTile, "Outside the family"), icon: "link", tint: DS.Color.palmFill,
                      origin: .outside)
             }
         }
     }
 
-    /// مربّع: قرص الرمز فوق والعنوان تحته — بلا نص فرعي (المالك)
+    /// مربّع: قرص الرمز فوق والعنوان تحته، وتحته «المحمدعلي» بذهبي النص (نصّ المالك النهائي ٢٠٢٦-١٢-٠٢، c6-final)
     private func tile(_ title: String, icon: String, tint: Color, origin: SignupOriginRules.Origin) -> some View {
-        SignupChoiceTile(title: title, glyph: .symbol(icon), tint: tint, selected: picked == origin) {
+        SignupChoiceTile(title: title, subtitle: L10n.t(SignupText.chooseTileSub, "Al-Mohammad Ali"),
+                         subtitleTint: DS.Color.accent, subtitleRole: .chip,
+                         glyph: .symbol(icon), tint: tint, selected: picked == origin) {
             // ضغطة واحدة: يُطوَّق ويقفز، ثم ينتقل بعد لحظة (فوراً مع «تقليل الحركة»)
             guard picked == nil else { return }
             picked = origin
@@ -381,6 +483,8 @@ struct SignupFormBox: View {
     var prefill: FamilyMember? = nil
     /// ما كُتب — يملكه التدفّق فيبقى مع «رجوع» والعودة
     @Binding var draft: SignupDraft
+    /// الأنثى «من العائلة»: «التالي» ← خطوة الأب بدل الإرسال (مواصفة daughter-onboarding ٢-١) — الذكر و«من خارج العائلة» كما اليوم
+    var onNext: (() -> Void)? = nil
     let onBack: () -> Void
     /// الخطأ تحت الحقل يظهر بعد أن يتوقّف العضو عن الكتابة (لا مع كل حرف)
     @State private var nameSettled = true
@@ -408,6 +512,8 @@ struct SignupFormBox: View {
     }
     /// الصورة مطلوبة من الإدارة — للذكور فقط (النساء بلا صور)
     private var asksPhoto: Bool { ask?.missing.contains(.photo) == true && R.showsPhoto(gender: draft.gender) }
+    /// الأنثى «من العائلة»: الزرّ «التالي» وخطوة الأب قبل الإرسال
+    private var toFather: Bool { onNext != nil && DaughterJoinRules.isDaughterFamily(origin: origin, gender: draft.gender) }
     private var canSubmit: Bool {
         R.canSubmit(origin: origin, name: draft.fullName, family: familyValue, birthChosen: draft.birthDateChosen, age: age, gender: draft.gender)
             && (!asksPhoto || draft.photo != nil || !(prefill?.avatarUrl ?? "").isEmpty)
@@ -456,17 +562,43 @@ struct SignupFormBox: View {
             HStack(spacing: DS.Spacing.sm) {
                 // «رجوع» بعرض نصّه (بحشوة) و«إرسال» يأخذ الباقي — كان الإرسال يأخذ السطر كله فيختفي «رجوع» (قرار المالك
                 // ٢٠٢٦-١١-٢٩ «خله زر الرجوع»، مطابقة الأندرويد)
-                DSButton(L10n.t(SignupText.back, "Back"), role: .cancel, fullWidth: false) { onBack() }
+                DSButton(L10n.t(SignupText.back, "Back"), role: .cancel, size: toFather ? .large : .regular, fullWidth: false) { onBack() }
                     .fixedSize(horizontal: true, vertical: false)
                     .layoutPriority(2)
-                DSButton(L10n.t(SignupText.submit, "Send the request to the admins"), isLoading: authVM.isLoading) { submit() }
-                    .disabled(!canSubmit || authVM.isLoading)
+                if toFather {
+                    // «التالي ‹» (العيّنة ٠٠): السهم بعد الكلمة — الإرسال بعد خطوة الأب
+                    Button { if canSubmit { onNext?() } } label: {
+                        HStack(spacing: DSBox.buttonSpacing) {
+                            Text(L10n.t(DaughterJoinRules.Ar.next, "Next"))
+                            Image(systemName: L10n.isArabic ? "chevron.left" : "chevron.right").dsGlyph(DS.Glyph.md, weight: .semibold)
+                        }
+                    }
+                    .buttonStyle(DSBoxButtonStyle(size: .large))
+                    .disabled(!canSubmit)
                     .layoutPriority(1)
+                } else {
+                    DSButton(L10n.t(SignupText.submit, "Send the request to the admins"), isLoading: authVM.isLoading) { submit() }
+                        .disabled(!canSubmit || authVM.isLoading)
+                        .layoutPriority(1)
+                }
+            }
+            if toFather && missing.isEmpty {
+                // «بعدها: تأكيد الأب، ثم الإرسال.»
+                Label {
+                    Text(L10n.t(DaughterJoinRules.Ar.afterNote, "Next: confirm your father, then send.")).fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "info.circle").dsGlyph(DS.Glyph.sm)
+                }
+                .dsFont(.footnote)
+                .foregroundColor(DS.Color.textTertiary)
+                .frame(maxWidth: .infinity)
+                .transition(.dsReveal(reduceMotion: reduceMotion))
             }
         }
         .onAppear(perform: fill)
         .task { if origin == .family { await familyNamesVM.fetch() } }
         .animation(reduceMotion ? DSMotion.fade : DSMotion.reveal, value: missing.isEmpty)
+        .animation(reduceMotion ? DSMotion.fade : DSMotion.reveal, value: toFather)
         .onChange(of: draft.fullName) { _ in settle(.name) }
         .onChange(of: draft.familyName) { _ in settle(.family) }
         .onChange(of: draft.gender) { g in
@@ -599,22 +731,8 @@ struct SignupFormBox: View {
 
     private func submit() {
         guard canSubmit, !authVM.isLoading else { return }
-        let name = R.tidy(draft.fullName)
-        let family = R.familyToSave(origin: origin, typed: familyValue)
-        let outside = origin == .outside
-        let g = draft.gender
-        let b = draft.birthDate
-        let image = R.photoToSend(draft.photo, gender: g)
-        Task {
-            await authVM.registerNewUser(firstName: name, familyName: family, birthDate: b, gender: g,
-                                         avatarImage: image, outsideFamily: outside)
-            // لحظة النجاح (علامة صح صغيرة + اهتزاز نجاح) فوق مربّع «قيد المراجعة» الداخل — لا تظهر مع خطأ
-            if authVM.registrationError == nil, authVM.status == .pendingApproval {
-                DSMomentToast.show(L10n.t(SignupText.sentMoment, "Request sent"), moment: .success, section: nil)
-            }
-            // «استكمال البيانات» (R2): بعد الحفظ يُغلق طلب الإدارة (السيرفر يتحقق أن المطلوب صار في الملف)
-            if authVM.registrationError == nil { await CompletionAskStore.shared.answerAfterSignup() }
-        }
+        // الذكر و«من خارج العائلة» (والأنثى بلا خطوة الأب) — الإرسال الواحد `SignupSender`
+        SignupSender.send(authVM, origin: origin, draft: draft)
     }
 }
 

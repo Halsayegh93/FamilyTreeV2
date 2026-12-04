@@ -385,7 +385,8 @@ nonisolated enum AdminMemberCardLogic {
         guard let data = details?.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let kind = obj["kind"] as? String else { return false }
-        return kind == "outside_spouse" || kind == "outside_typed"
+        // «بيانات الأسرة» (daughter_family، ٢٠٢٦-١٢-٠٢): يُقرَّر من مربّعه في «الوارد» — `decide_lineage_request` يرفضه (`use_family_bundle`)
+        return kind == "outside_spouse" || kind == "outside_typed" || kind == "daughter_family"
     }
 
     static func lineageSave(choice: Lineage, current: Lineage?, isProfile: Bool, hasPendingLineageRequest: Bool,

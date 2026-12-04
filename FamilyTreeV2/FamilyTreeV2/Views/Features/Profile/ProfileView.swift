@@ -6,6 +6,8 @@ struct ProfileView: View {
     @EnvironmentObject var authVM: AuthViewModel
     /// «صلاحيات الأعضاء حسب الفئة» (`MemberAccess`) — يُعاد الرسم حين تتغيّر الفئة أو الجدول
     @ObservedObject private var memberAccess = MemberAccessStore.shared
+    /// «أكمل بيانات أسرتك» — بطاقتها مكان «الأسرة» للبنت المقبولة بالمسار الجديد حتى القرار
+    @ObservedObject private var familyStore = DaughterFamilyStore.shared
     @EnvironmentObject var memberVM: MemberViewModel
     @EnvironmentObject var adminRequestVM: AdminRequestViewModel
     @Binding var selectedTab: Int
@@ -146,6 +148,10 @@ struct ProfileView: View {
                                         VStack(spacing: DS.Spacing.md) {
                                             if reviewCard.card != nil || !authVM.memberSees(.profileMyFamily) {
                                                 EmptyView()
+                                            } else if isWomanAccount && familyStore.showsProfileCard {
+                                                // «أكمل بيانات أسرتك» مكان «الأسرة» حتى القرار (daughter-onboarding ٢-٢)
+                                                AnyView(FamilyCompletionProfileSection().dsPageMargin())
+                                                    .dsCardCascade(4, appeared: appeared)
                                             } else if isWomanAccount {
                                                 womenPositionSection
                                                     .dsCardCascade(4, appeared: appeared)
@@ -184,6 +190,10 @@ struct ProfileView: View {
                                         // حساب امرأة: «موقعي في شجرة النساء» بدل «عائلتي» (روابطه من شجرة الرجال)
                                         if reviewCard.card != nil || !authVM.memberSees(.profileMyFamily) {
                                             // حساب المراجعة غير مرتبط بالشجرة — بلا «عائلتي» (ومطفأة لفئته — `MemberAccess`)
+                                        } else if isWomanAccount && familyStore.showsProfileCard {
+                                            // «أكمل بيانات أسرتك» مكان «الأسرة» تحت «البيانات الشخصية» حتى القرار (daughter-onboarding ٢-٢)
+                                            AnyView(FamilyCompletionProfileSection().dsPageMargin())
+                                                .dsCardCascade(4, appeared: appeared)
                                         } else if isWomanAccount {
                                             womenPositionSection
                                                 .dsCardCascade(4, appeared: appeared)
@@ -2398,7 +2408,7 @@ private struct ProfileWifeFamilyBox: View {
     var body: some View {
         DSWifeFlowBox(mode: .selfFamily, relation: relation, husbandId: me.id, personFatherId: personFatherId,
                       husbandName: me.firstName.isEmpty ? me.fullName : me.firstName,
-                      subtitle: relation == .mother ? L10n.t("الوالدة من العائلة", "Your mother from the family")
+                      subtitle: relation == .mother ? L10n.t("الأم من العائلة", "Your mother from the family")
                                                     : L10n.t("زوجتك من العائلة", "Your wife from the family"),
                       people: people, isLoading: isLoading, startsAtFather: true,
                       isBusy: busy, error: error,
@@ -2452,9 +2462,9 @@ private struct ProfileWifeFamilyBox: View {
         case "name_required":
             return L10n.t("اكتب الاسم.", "Enter the name.")
         case "mother_set_not_allowed":
-            return L10n.t("الوالدة محدّدة مسبقاً — تواصل مع الإدارة لتغييرها.", "Your mother is already set — contact the admins to change it.")
+            return L10n.t("الأم محدّدة مسبقاً — تواصل مع الإدارة لتغييرها.", "Your mother is already set — contact the admins to change it.")
         case "no_own_father":
-            return L10n.t("الوالد غير مسجّل في الشجرة بعد.", "Your father isn't in the tree yet.")
+            return L10n.t("الأب غير مسجّل في الشجرة بعد.", "Your father isn't in the tree yet.")
         default:
             return WomenStore.failureMessage(error)
         }

@@ -7,12 +7,20 @@ struct WaitingForApprovalView: View {
     /// «حذف حسابي» (متطلّب أبل) — تأكيد ثم `delete-account` ثم الخروج
     @State private var showDeleteConfirm = false
     @State private var showDeleteResult = false
+    /// نقاط المسار: ثلاث، وأربع إن كان في طلبها `father_pick` (الأنثى «من العائلة» — مواصفة daughter-onboarding ٢-٣)
+    @State private var steps: [DSMotionRules.SignupStep]
+    private let fixedSteps: Bool
+
+    init(previewSteps: [DSMotionRules.SignupStep]? = nil) {
+        _steps = State(initialValue: previewSteps ?? DaughterJoinRules.steps(origin: nil, gender: ""))
+        fixedSteps = previewSteps != nil
+    }
 
     // «قيد المراجعة» مربّع صغير في منتصف الشاشة (boxes.png، R1 ٢٠٢٦-١١-٢٧) — نفس صدفة التسجيل
     var body: some View {
         // الخطوة الثالثة «المراجعة»: النقطة الذهبية الأخيرة، والمربّع يظهر بتكبير هادئ من الصدفة (A1) — كان الصفحة كلها تتلاشى
         SignupBoxShell(subtitle: L10n.t(SignupOriginRules.Ar.chooseTitle, "Registration"),
-                       step: DSMotionRules.SignupStep.review.rawValue) {
+                       step: steps.count - 1, stepCount: steps.count) {
             VStack(alignment: .leading, spacing: DS.Spacing.md) {
                 SignupBoxTitle(icon: "clock.fill", title: L10n.t(SignupOriginRules.Ar.waitingTitle, "Your request was received"))
                 DSStatusChip(text: L10n.t(SignupOriginRules.Ar.waitingChip, "Under review"), icon: "circle.fill",
@@ -27,6 +35,13 @@ struct WaitingForApprovalView: View {
                 CompletionAskCard()
                 actionButtons
             }
+        }
+        // الأخيرة = الانتظار: ٤ نقاط لمن اختارت أباها في التسجيل (`father_pick` في طلبها)
+        .task {
+            guard !fixedSteps, let me = authVM.currentUser else { return }
+            let details = await SignupOriginFlow.latestJoinDetails(for: me)
+            let next = DaughterJoinRules.waitingSteps(details: details)
+            if next != steps { steps = next }
         }
         // مربّع بمنتصف الشاشة بدل الورقة السفلية (طلب المالك) — العنوان و«إلغاء» داخل المربّع
         .dsCenterBox(isPresented: $showContactSheet) {

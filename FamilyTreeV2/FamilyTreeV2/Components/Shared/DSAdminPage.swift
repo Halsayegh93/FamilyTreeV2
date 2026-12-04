@@ -99,6 +99,8 @@ enum DSSearchFieldStyle {
     case standard
     /// شريط فلاتر الإدارة (spec A.13): ٤٤، إطار `DS.Hub.frameStroke` على الأبيض، زاوية ١٢
     case admin
+    /// مربّعات التسجيل (البحث عن الأب، العيّنة ٠١أ): ٥٠ بتعبئة الحقول الرمادية وبلا إطار ساكن، زاوية ٢٠
+    case signup
 }
 
 /// حقل بحث بسطر واحد بنفس إطار حقول المربّعات (يتلوّن عند الكتابة) + زر مسح ٤٤ نقطة
@@ -141,9 +143,10 @@ struct DSSearchField: View {
         }
         .padding(.horizontal, DS.Spacing.md)
         // الإدارة: ٤٤ (`DS.Icon.tapTarget`) بإطار يُرى — spec A.13؛ غيرها كما كان
-        .frame(minHeight: admin ? DS.Icon.tapTarget : DSBox.searchHeight)
-        .dsFocusFieldBox(focused: focused, tint: tint, fill: DS.Color.surface,
-                         idleStroke: admin ? DS.Hub.frameStroke : nil)
+        .frame(minHeight: admin ? DS.Icon.tapTarget : style == .signup ? DSFieldMetrics.optionRowHeight : DSBox.searchHeight)
+        .dsFocusFieldBox(focused: focused, tint: tint, fill: style == .signup ? DS.Color.fieldFill : DS.Color.surface,
+                         radius: style == .signup ? DS.Radius.xl : DS.Radius.md,
+                         idleStroke: admin ? DS.Hub.frameStroke : style == .signup ? .clear : nil)
     }
 }
 

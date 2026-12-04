@@ -1969,8 +1969,12 @@ class AdminRequestViewModel: ObservableObject {
     /// طلب الانضمام/الربط المعلّق + الأب الذي اختارته في التسجيل (`|father_id:…|father_name:…` في `details`)
     struct WomanJoinRequestInfo {
         let requestId: UUID
+        /// أب الطلب من الشجرة — nil بلا أب، أو «الأب غير موجود»، أو `legacy_invalid` (يبدأ «اختيار الأب»)
         let fatherId: UUID?
         let fatherName: String?
+        /// حقول الأب كما في الطلب (`father_pick`/`father_missing`/`father_deceased` — مواصفة daughter-onboarding §١-٥)؛
+        /// النسخ القديمة بلا `father_pick` = `legacy` وتظهر كما اليوم
+        var father: DaughterJoinRules.FatherChoice? = nil
     }
 
     /// يقرأ أحدث طلب انضمام/ربط معلّق للعضو — nil = لا طلب أو تعذّرت القراءة
@@ -1987,11 +1991,11 @@ class AdminRequestViewModel: ObservableObject {
                 .execute()
                 .value
             guard let row = rows.first else { return nil }
-            let fields = Self.joinDetailFields(row.details)
-            let name = fields["father_name"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let father = DaughterJoinRules.parseFatherFields(details: row.details)
             return WomanJoinRequestInfo(requestId: row.id,
-                                        fatherId: fields["father_id"].flatMap { UUID(uuidString: $0) },
-                                        fatherName: (name?.isEmpty == false) ? name : nil)
+                                        fatherId: DaughterJoinRules.effectiveFatherId(father),
+                                        fatherName: father?.pick == .legacyInvalid ? nil : father?.fatherName,
+                                        father: father)
         } catch {
             Log.warning("[WomenLink] تعذّرت قراءة طلب الانضمام: \(error.localizedDescription)")
             return nil

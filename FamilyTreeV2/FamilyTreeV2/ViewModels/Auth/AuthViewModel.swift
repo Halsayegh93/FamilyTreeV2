@@ -152,6 +152,8 @@ class AuthViewModel: ObservableObject {
     @Published var otpErrorMessage: String?
     /// ثوانٍ قبل السماح بطلب رمز جديد كما ذكرها خطأ الحجب (٢٠٢٦-١٠-٢٠، الانتظار يضبطه المالك) — nil = لم يُذكر
     @Published var otpRetryAfter: Int?
+    /// «متابعة» رُفضت لأن رمزاً أُرسل لهذا الرقم قبل قليل ← خطوة الرمز بسطر هادئ وعدّاداتها (`OTPRecentCode`، ٢٠٢٦-١٢-٠١)
+    @Published var otpRecentCode: OTPRecentCode.Step?
     @Published var otpStatusMessage: String = ""
     @Published var deleteAccountError: String?
     /// خطأ تسجيل يُعرض للمستخدم في شاشة التسجيل — يُمسح في بداية كل محاولة تسجيل.
@@ -629,6 +631,7 @@ class AuthViewModel: ObservableObject {
     private func ensurePendingLinkRequest(profileId: UUID, details: String,
                                           source: RequestSource? = nil) async -> LinkRequestOutcome? {
         struct RequestRow: Decodable { let id: UUID }
+        lastJoinRequestHint = nil
         do {
             let existing: [RequestRow] = try await supabase
                 .adminRequestsSelect("id", push: .init(status: AdminRequestsPush.pending, types: [RequestType.linkRequest.rawValue, RequestType.joinRequest.rawValue], requesterIds: [profileId.uuidString]))
@@ -659,8 +662,41 @@ class AuthViewModel: ObservableObject {
             Log.info("[REGISTER] ✅ تم إنشاء طلب الانضمام في admin_requests")
             return .created
         } catch {
+            lastJoinRequestHint = (error as? PostgrestError)?.hint
             Log.error("[REGISTER] ❌ فشل إنشاء طلب الانضمام: \(error.localizedDescription) — memberId=\(profileId.uuidString.prefix(8))")
             return nil
+        }
+    }
+
+    /// `hint` آخر رفض لإدراج طلب الانضمام (حارس السيرفر §١-٥: `bad_father`، `name_required`…) — يُمسح مع كل محاولة
+    private var lastJoinRequestHint: String?
+
+    /// رسائل حقول الأب من الحارس و`set_my_join_father` — nil = ليس خطأ أب (رسالة التسجيل العامة)
+    static func joinFatherMessage(_ hint: String?) -> String? {
+        switch hint {
+        case "bad_father": return L10n.t(DaughterJoinRules.Ar.badFather, "The chosen father isn't in the tree.")
+        case "name_required", "name_too_long": return L10n.t(DaughterJoinRules.Ar.missingShort, "Write the father's full name.")
+        default: return nil
+        }
+    }
+
+    /// «تعديل الطلب» للأنثى «من العائلة» (`set_my_join_father`، مواصفة §١-٤ أ): حقول الأب في طلبها المعلّق نفسه.
+    /// أي فشل (الأب غير صالح، الاسم ناقص، حدّ المحاولات، قيد المراجعة، الطلب غير موجود، الشبكة) يرجع رسالته فيظهر لها
+    /// ويقف التسجيل — لا تكمل الشاشة كأن التعديل نجح (`DaughterJoinRules.editFailure`)
+    private func setMyJoinFather(_ father: DaughterJoinRules.FatherChoice) async -> String? {
+        let params: [String: AnyEncodable] = [
+            "p_father_id": AnyEncodable(father.pick == .missing ? nil : father.fatherId?.uuidString.lowercased()),
+            "p_missing_name": AnyEncodable(father.pick == .missing ? father.missingName : nil),
+            "p_deceased": AnyEncodable(father.pick == .missing && father.deceased),
+            "p_pick": AnyEncodable(father.pick.rawValue)
+        ]
+        do {
+            _ = try await supabase.rpc("set_my_join_father", params: params).execute()
+            return nil
+        } catch {
+            let pg = error as? PostgrestError
+            Log.warning("[REGISTER] set_my_join_father: \(pg?.hint ?? error.localizedDescription)")
+            return DaughterJoinRules.editFailure(hint: pg?.hint, serverMessage: pg?.message)
         }
     }
     
@@ -834,10 +870,13 @@ class AuthViewModel: ObservableObject {
     /// الإقلاع بلا حساب يمرّ به، وكان يمسح الرمز المحفوظ قبل ما تظهر شاشة الدخول)
     func cancelPendingOTP() {
         UserDefaults.standard.removeObject(forKey: Self.pendingOTPKey)
+        otpRecentCode = nil
     }
 
-    private func savePendingOTP() {
-        UserDefaults.standard.set(["phone": phoneNumber, "dial": dialingCode, "at": Date().timeIntervalSince1970],
+    /// `sentAgo`: رمز أُرسل قبل الآن (رفض «رمز واحد لكل رقم») — يُحفظ بوقت إرساله الحقيقي فيصحّ الرجوع لخانته
+    private func savePendingOTP(sentAgo: TimeInterval = 0) {
+        UserDefaults.standard.set(["phone": phoneNumber, "dial": dialingCode,
+                                   "at": Date().timeIntervalSince1970 - max(0, sentAgo)],
                                   forKey: Self.pendingOTPKey)
     }
 
@@ -863,11 +902,30 @@ class AuthViewModel: ObservableObject {
         return elapsed
     }
 
-    func sendOTP(channel: OTPChannel = .sms) async {
+#if DEBUG
+    /// `-tmpOTPWait <ثوانٍ>` (نسخة التطوير فقط، لا تُبنى في الإصدار): طلب الرمز يُرفض بمهلة السيرفر نفسها بلا إرسال —
+    /// لمعاينة خطوة الرمز بعد الحجب على المحاكي
+    private static var debugOTPWait: Int? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-tmpOTPWait"), i + 1 < args.count,
+              let n = Int(args[i + 1]), n > 0 else { return nil }
+        return n
+    }
+
+    private struct DebugOTPWaitError: LocalizedError {
+        let seconds: Int
+        var errorDescription: String? { "Please wait \(seconds) seconds before requesting another code" }
+    }
+#endif
+
+    /// `recentCodeWindow` («متابعة» من خطوة الرقم فقط) = «بين رمز ورمز»: رفضٌ بمهلة ضمنها = رمز أُرسل لهذا الرقم قبل قليل
+    /// ← حالة الإرسال الناجح نفسها وسطر هادئ (`otpRecentCode`). nil (إعادة الإرسال من خطوة الرمز) = كما كان.
+    func sendOTP(channel: OTPChannel = .sms, recentCodeWindow: Int? = nil) async {
         guard !otpRequestInFlight else { return }
         otpRequestInFlight = true
         defer { otpRequestInFlight = false }
         otpRetryAfter = nil
+        otpRecentCode = nil
         let cleanPhone = normalizePhoneDigits(phoneNumber)
         let cleanDialingCode = normalizeDialingCode(dialingCode)
         guard cleanPhone.count >= 6 else {
@@ -907,6 +965,9 @@ class AuthViewModel: ObservableObject {
         // محاولة واحدة فقط — تجنب استهلاك attempts من Twilio Verify
         do {
             Log.info("[OTP] إرسال OTP عبر \(channelEn) لـ \(Log.masked(finalPhone))")
+#if DEBUG
+            if let wait = Self.debugOTPWait { throw DebugOTPWaitError(seconds: wait) }
+#endif
             try await supabase.auth.signInWithOTP(
                 phone: finalPhone,
                 channel: channel.supabaseChannel,
@@ -929,6 +990,21 @@ class AuthViewModel: ObservableObject {
             Log.error("[OTP] ❌ فشل: \(error)")
             self.otpStatusMessage = ""
             self.otpRetryAfter = OTPWaitText.seconds(in: "\(error) \(error.localizedDescription)")
+            // رمز أُرسل لهذا الرقم قبل قليل (المهلة ضمن «بين رمز ورمز»): خطوة الرمز كما بعد الإرسال الناجح، والرمز يُحفظ
+            // بوقت إرساله فيعمل الرجوع لخانته؛ التحقق لا يحتاج جلسة من هذا الجهاز (الرقم + الرمز) فيصحّ بعد إعادة التثبيت
+            if let window = recentCodeWindow,
+               let recent = OTPRecentCode.step(wait: otpRetryAfter, window: window,
+                                               lifetime: Int(Self.pendingOTPLifetime)) {
+                Log.info("[OTP] رمز أُرسل لهذا الرقم قبل \(recent.sentAgo) ث — خطوة الرمز")
+                withAnimation(.spring()) {
+                    self.isOtpSent = true
+                }
+                savePendingOTP(sentAgo: TimeInterval(recent.sentAgo))
+                self.otpErrorMessage = nil
+                self.otpRecentCode = recent
+                self.isLoading = false
+                return
+            }
             self.otpErrorMessage = friendlyOTPErrorMessage(error: error, channel: channel)
             self.isLoading = false
         }
@@ -1516,6 +1592,7 @@ class AuthViewModel: ObservableObject {
     // MARK: - Sign Out
     
     private func clearLocalSession() {
+        DaughterFamilyStore.shared.clear()
         sessionGeneration = UUID()
         MemberActivityTracker.stop()
         activeProfileCheckTask?.cancel()
@@ -1719,7 +1796,10 @@ class AuthViewModel: ObservableObject {
     /// - fatherId/fatherName: للأنثى (دخول النساء ٢٠٢٦-١٠-٢٤) الأب الذي اختارته — يُحمل في طلب الانضمام لا في ملفها
     /// `outsideFamily` (R1، ٢٠٢٦-١١-٢٧): التسجيل «من خارج العائلة» — العائلة نص حرّ في `family_name`، وطلب الانضمام بعلامة
     /// `SignupOriginRules.outsideMarker` تراها الإدارة في «الوارد» (بلا مطابقات بالاسم من شجرة الرجال)
-    func registerNewUser(firstName: String, familyName: String, birthDate: Date?, gender: String, fatherId: UUID? = nil, fatherName: String? = nil, avatarImage: UIImage? = nil, outsideFamily: Bool = false) async {
+    /// - father: خطوة الأب للأنثى «من العائلة» (مواصفة daughter-onboarding ٢-١) — الحقول بـ`DaughterJoinRules.fatherFields`
+    ///   (`father_pick` auto/search/missing)؛ وطلبها المعلّق موجود («تعديل الطلب») ← `set_my_join_father` على السيرفر
+    func registerNewUser(firstName: String, familyName: String, birthDate: Date?, gender: String, fatherId: UUID? = nil, fatherName: String? = nil, avatarImage: UIImage? = nil, outsideFamily: Bool = false,
+                         father: DaughterJoinRules.FatherChoice? = nil) async {
         self.isLoading = true
         self.registrationError = nil
         guard let user = try? await supabase.auth.session.user else {
@@ -1865,7 +1945,9 @@ class AuthViewModel: ObservableObject {
             // بناء تفاصيل الطلب مع المطابقات المحتملة
             // الأب المختار (الأنثى) قبل matched_ids — قارئها يأخذ كل ما بعدها (`fetchMatchedMemberIds`)
             var fatherInfo = ""
-            if isFemale, let fatherId {
+            if isFemale, !outsideFamily, let father {
+                fatherInfo = DaughterJoinRules.fatherFields(father)
+            } else if isFemale, let fatherId {
                 let cleanFather = (fatherName ?? "")
                     .replacingOccurrences(of: "|", with: " ")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1895,11 +1977,20 @@ class AuthViewModel: ObservableObject {
             // سينتظر موافقة لا يمكن أن تصل. نعرض خطأً ونُبقيه في شاشة التسجيل ليعيد المحاولة.
             guard profileVerified, let requestOutcome else {
                 Log.error("[REGISTER] ⛔️ تسجيل غير مكتمل — profileVerified=\(profileVerified), joinRequest=\(requestOutcome != nil)")
-                // حدّ طلبات الانضمام (`rate_limited`) أو بلا اتصال بنصّه، وإلا الرسالة العامة
-                self.registrationError = AdminRequestSource.failureText ?? L10n.t(
+                // حدّ طلبات الانضمام (`rate_limited`) أو بلا اتصال بنصّه، و«الأب المختار غير موجود» من حارس السيرفر
+                // (`bad_father`، §١-٥)، وإلا الرسالة العامة
+                self.registrationError = AdminRequestSource.failureText ?? Self.joinFatherMessage(lastJoinRequestHint) ?? L10n.t(
                     "تعذّر إكمال طلب الانضمام. تأكد من اتصالك بالإنترنت وحاول مرة أخرى.",
                     "Couldn't complete your join request. Check your internet connection and try again."
                 )
+                self.isLoading = false
+                return
+            }
+
+            // «تعديل الطلب» للأنثى «من العائلة»: الطلب المعلّق نفسه يبقى، وحقول الأب تُعاد كتابتها على السيرفر
+            if requestOutcome == .existing, isFemale, !outsideFamily, let father,
+               let message = await setMyJoinFather(father) {
+                self.registrationError = message
                 self.isLoading = false
                 return
             }

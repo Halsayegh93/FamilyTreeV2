@@ -252,6 +252,8 @@ check(C.lineageSave(choice: .daughterSon, current: nil, isProfile: true, hasPend
       "mother request with its mother (legacy / daughter_daughter) → still decided here")
 check(C.lineageRequestNeedsInboxCard(#"{"kind":"outside_spouse","relation":"wife"}"#), true, "outside_spouse → inbox card")
 check(C.lineageRequestNeedsInboxCard(#"{"kind":"outside_typed","mother_name":"x"}"#), true, "outside_typed → inbox card")
+check(C.lineageRequestNeedsInboxCard(#"{"v":1,"kind":"daughter_family","edits":0,"items":[]}"#), true,
+      "daughter_family → inbox card (decided from its family box)")
 check(C.lineageRequestNeedsInboxCard(#"{"kind":"daughter_daughter","mother_id":"1"}"#), false, "daughter_daughter → here")
 check(C.lineageRequestNeedsInboxCard(#"{"mother_id":"1","father_name":"x"}"#), false, "legacy daughter's son → here")
 check(C.lineageRequestNeedsInboxCard(nil), false, "no details → here (server answers bad_payload)")

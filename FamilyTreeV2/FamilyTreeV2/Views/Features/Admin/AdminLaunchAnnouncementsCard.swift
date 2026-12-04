@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: - «الإعلانات عند الفتح» في «المناسبات والإعلانات» (إعادة التصميم ٢٠٢٦-١١-٢٦ — spec C.11 البند ٣، الوحدة U14)
 //
-// المالك والمدير. صفّ لكل إعلان لم ينتهِ: مصغّرة الصورة · لمن «الكل»/«32 عضو» · «حتى الخميس 9:00 م · زر «حدّث الآن»»
+// المالك والمدير. صفّ لكل إعلان لم ينتهِ: مصغّرة الصورة · لمن «الكل»/«32 عضو» · «حتى 5 ديسمبر · زر «حدّث الآن»»
 // وحبّة «إيقاف» (تأكيد ← stopped_at = الآن)، ثم «انتهت» (آخر ١٠) سطر عنوان داخل البطاقة بلا أزرار.
 // **لا إنشاء هنا** (spec E.16): الإعلان عند الفتح يُنشأ من «＋ إنشاء» ← «إرسال إشعار» ← «يظهر عند فتح التطبيق؟» وحده.
 // «إيقاف» = المالك والمدير × «يعدّل» القسم (`canStop`)، وأثناء تجربة دور لا كتابة (`DebugAdminProbe.dryRun`).
@@ -84,14 +84,14 @@ struct AdminLaunchAnnouncementsCard: View {
                         .frame(maxWidth: .infinity, minHeight: DS.Hub.rowMinHeight, alignment: .leading)
                 }
                 ForEach(Array(live.enumerated()), id: \.element.id) { index, item in
-                    if index > 0 { AdminRowDivider(inset: Self.textInset) }
+                    if index > 0 { AdminRowDivider(inset: AdminOccasionsRows.dividerInset) }
                     row(item, now: now, live: true)
                 }
                 if !ended.isEmpty {
                     AdminRowDivider()
                     groupLine(L10n.t("انتهت", "Ended"))
                     ForEach(Array(ended.enumerated()), id: \.element.id) { index, item in
-                        if index > 0 { AdminRowDivider(inset: Self.textInset) }
+                        if index > 0 { AdminRowDivider(inset: AdminOccasionsRows.dividerInset) }
                         row(item, now: now, live: false)
                     }
                 }
@@ -100,8 +100,7 @@ struct AdminLaunchAnnouncementsCard: View {
                         .padding(.vertical, DS.Spacing.sm)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .adminCard()
+            .adminOccasionsCard()
         }
     }
 
@@ -137,9 +136,6 @@ struct AdminLaunchAnnouncementsCard: View {
         item.stopped ?? item.ends ?? .distantPast
     }
 
-    /// بداية الفاصل = بداية النص بعد المصغّرة
-    private static var textInset: CGFloat { DS.LaunchCard.rowThumbWidth + DS.Spacing.md }
-
     /// «انتهت» — عنوان مجموعة داخل البطاقة (spec A.5: سطر لا صندوق)
     private func groupLine(_ title: String) -> some View {
         Text(title)
@@ -152,60 +148,85 @@ struct AdminLaunchAnnouncementsCard: View {
     // MARK: الصفّ
 
     private func row(_ item: LaunchAnnouncement, now: Date, live: Bool) -> some View {
-        AdminOccasionsRow(title: audience(item), subtitle: details(item, now: now, live: live)) {
-            thumbnail(item)
-        } trailing: {
-            if live && canStop {
-                if stoppingId == item.id {
-                    AdminStatePill(title: L10n.t("جارٍ الإيقاف", "Stopping"), tone: .off, isBusy: true)
-                } else {
-                    AdminPillButton(title: L10n.t("إيقاف", "Stop"), style: .reject) { stopTarget = item }
-                        .accessibilityHint(L10n.t("يسأل قبل الإيقاف — لن يظهر عند فتح التطبيق",
-                                                  "Asks first — it won't show when the app opens"))
-                }
-            }
-        }
-        .accessibilityElement(children: .contain)
+        AdminLaunchAnnouncementRow(item: item, now: now, live: live, canStop: canStop,
+                                   stopping: stoppingId == item.id, stoppedHere: dryStopped.contains(item.id),
+                                   onStop: { stopTarget = item })
+    }
+}
+
+/// صفّ إعلان «عند الفتح» بترتيب «الوارد» «أ» (٢٠٢٦-١٢-٠١): صورة الإعلان هي المربّع (مصغّرة ٤:٥ في خانة المربّع ٤٠) · لمن
+/// «الكل»/«32 عضو» · «إعلان» ذهبية « · » «حتى 5 ديسمبر · زر «حدّث الآن»» · «إيقاف» تحته (تأكيد)
+struct AdminLaunchAnnouncementRow: View {
+    let item: LaunchAnnouncement
+    let now: Date
+    let live: Bool
+    var canStop: Bool = true
+    var stopping: Bool = false
+    /// أُوقف أثناء تجربة دور (لا كتابة) — يُعرض منتهياً
+    var stoppedHere: Bool = false
+    let onStop: () -> Void
+
+    var body: some View {
+        AdminInboxRow(model: AdminOccasionsRows.model(.make(.announcement), name: audience, detail: details),
+                      position: .single, footer: live && canStop ? stopButton : nil,
+                      leading: AnyView(thumbnail), inCard: true)
+            .accessibilityElement(children: .contain)
     }
 
-    /// مصغّرة ٤:٥ كحلية والصورة ملاءمة داخلها (موقّعة عبر `CachedAsyncImage`)
-    private func thumbnail(_ item: LaunchAnnouncement) -> some View {
-        let width = DS.LaunchCard.rowThumbWidth
-        let shape = RoundedRectangle(cornerRadius: DS.LaunchCard.rowThumbRadius, style: .continuous)
+    private var stopButton: AnyView {
+        if stopping {
+            return AdminOccasionsRows.buttons {
+                AdminStatePill(title: L10n.t("جارٍ الإيقاف", "Stopping"), tone: .off, isBusy: true)
+            }
+        }
+        return AdminOccasionsRows.buttons {
+            AdminPillButton(title: L10n.t("إيقاف", "Stop"), style: .reject, action: onStop)
+                .accessibilityHint(L10n.t("يسأل قبل الإيقاف — لن يظهر عند فتح التطبيق",
+                                          "Asks first — it won't show when the app opens"))
+        }
+    }
+
+    /// صورة الإعلان هي مربّع النوع نفسه: ٤٠×٤٠ بزاوية ١٢ (العيّنة occasions.png `.pic`)، الصورة تملؤه (موقّعة عبر
+    /// `CachedAsyncImage`) على أرضية الإعلان الكحلية قبل وصولها
+    private var thumbnail: some View {
+        let side = DS.Hub.inboxTypeSquare
+        let shape = RoundedRectangle(cornerRadius: DS.Hub.inboxTypeSquareRadius, style: .continuous)
         return ZStack {
             shape.fill(DS.LaunchCard.fill)
             CachedAsyncImage(url: item.imageURL) { image in
-                image.resizable().scaledToFit()
+                image.resizable().scaledToFill()
             } placeholder: {
                 Image(systemName: "photo")
                     .dsGlyph(DS.Glyph.sm)
                     .foregroundColor(DS.Color.textOnPrimary)
             }
+            .frame(width: side, height: side)
         }
-        .frame(width: width, height: width / DS.LaunchCard.aspect)
+        .frame(width: side, height: side)
         .clipShape(shape)
         .accessibilityHidden(true)
     }
 
     /// «الكل» · «32 عضو»
-    private func audience(_ item: LaunchAnnouncement) -> String {
+    private var audience: String {
         guard let ids = item.memberIds, !ids.isEmpty else { return L10n.t("الكل", "Everyone") }
         return AdminAnnounceKit.membersCount(ids.count)
     }
 
-    /// «حتى الخميس 9:00 م · زر «حدّث الآن»» / «تبدأ غداً 9:00 ص · …» / «انتهى 10 نوفمبر» / «أُوقف 10 نوفمبر»
-    private func details(_ item: LaunchAnnouncement, now: Date, live: Bool) -> String {
+    /// «حتى 5 ديسمبر · زر «حدّث الآن»» / «يبدأ 3 ديسمبر · …» / «انتهى 10 نوفمبر» / «أُوقف 10 نوفمبر»
+    private var details: String {
         var parts: [String] = []
         if live {
+            // «حتى 5 ديسمبر» بالشهر مكتوباً بلا ساعة — كالعيّنة والأندرويد (المنتقد ٢٠٢٦-١٢-٠١ الجولة ٢)
             if let s = item.starts, s > now {
-                parts.append(L10n.t("تبدأ \(AdminAnnounceKit.when(s))", "starts \(AdminAnnounceKit.when(s))"))
+                parts.append(L10n.t("يبدأ \(AdminOccasionsText.shortDate(s))", "starts \(AdminOccasionsText.shortDate(s))"))
             }
             if let e = item.ends {
-                parts.append(L10n.t("حتى \(AdminAnnounceKit.when(e))", "until \(AdminAnnounceKit.when(e))"))
+                parts.append(L10n.t("حتى \(AdminOccasionsText.shortDate(e))", "until \(AdminOccasionsText.shortDate(e))"))
             }
         } else if let stopped = item.stopped {
             parts.append(L10n.t("أُوقف \(AdminOccasionsText.shortDate(stopped))", "stopped \(AdminOccasionsText.shortDate(stopped))"))
-        } else if dryStopped.contains(item.id) {
+        } else if stoppedHere {
             parts.append(L10n.t("أُوقف \(AdminOccasionsText.shortDate(now))", "stopped \(AdminOccasionsText.shortDate(now))"))
         } else if let e = item.ends {
             parts.append(L10n.t("انتهى \(AdminOccasionsText.shortDate(e))", "ended \(AdminOccasionsText.shortDate(e))"))

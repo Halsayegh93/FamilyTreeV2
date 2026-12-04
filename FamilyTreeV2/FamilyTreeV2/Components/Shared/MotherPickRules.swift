@@ -77,7 +77,7 @@ enum MotherPickRules {
             var q = p
             let v = NameSearch.words(p.value)
             switch p.label {
-            case text("الوالد", "Father"): q.matches = typed.count > 1 && v.first == typed[1]
+            case text("الأب", "Father"): q.matches = typed.count > 1 && v.first == typed[1]
             case text("الجد", "Grandfather"): q.matches = typed.count > 2 && v.first == typed[2]
             case text("الزوج", "Husband"): q.matches = husband.count >= 2 && v.count >= 2 && Array(v.prefix(2)) == Array(husband.prefix(2))
             case text("الميلاد", "Born"): q.matches = birthYear.map { String($0) == p.value } ?? false
@@ -94,7 +94,7 @@ enum MotherPickRules {
         for part in (fatherName ?? "").split(whereSeparator: { $0.isWhitespace }).map(String.init) {
             if let last = w.last, last == "عبد" { w[w.count - 1] = last + part } else { w.append(part) }
         }
-        if let f = w.first { parts.append(NamePart(label: text("الوالد", "Father"), value: f)) }
+        if let f = w.first { parts.append(NamePart(label: text("الأب", "Father"), value: f)) }
         if w.count > 1 { parts.append(NamePart(label: text("الجد", "Grandfather"), value: w[1])) }
         if let birthYear { parts.append(NamePart(label: text("الميلاد", "Born"), value: String(birthYear))) }
         let h = shortName(husbandName ?? "")

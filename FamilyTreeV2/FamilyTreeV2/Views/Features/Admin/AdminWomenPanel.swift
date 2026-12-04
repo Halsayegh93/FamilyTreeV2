@@ -184,7 +184,8 @@ struct AdminWomenEntry: Identifiable {
     let kind: Kind
     let title: String
     let subtitle: String?
-    let status: (text: String, tint: Color)?
+    /// الحال بترتيب «الوارد» «أ» (٢٠٢٦-١٢-٠١): المربّع على ركن الصورة وكلمة أول السطر الثاني — nil = لا كلمة
+    let statusKind: AdminMemberStatusLook.Kind?
     let needle: String
     /// كلمات البحث محسوبة مرة (لا مع كل حرف)
     let words: [String]
@@ -197,13 +198,13 @@ struct AdminWomenEntry: Identifiable {
     /// من يقرّر «الفرع» في «العائلة» (F5): أبو المرأة، وللخارجي قريبه من العائلة (الزوج، أو أبو الأم/الزوجة) — nil = لا يُعرف
     let anchor: UUID?
 
-    init(kind: Kind, title: String, subtitle: String?, status: (text: String, tint: Color)?, needle: String,
+    init(kind: Kind, title: String, subtitle: String?, statusKind: AdminMemberStatusLook.Kind?, needle: String,
          fact: AdminWomenLogic.Fact = AdminWomenLogic.Fact(), date: Date? = nil, dateLine: String? = nil,
          anchor: UUID? = nil) {
         self.kind = kind
         self.title = title
         self.subtitle = subtitle
-        self.status = status
+        self.statusKind = statusKind
         self.needle = needle
         self.words = NameSearch.words(needle)
         self.fact = fact
@@ -621,10 +622,11 @@ enum AdminWomenRows {
                                    : L10n.t("أُضيفت \(day)", "Added \(day)"))
         }
 
-        func womanStatus(_ w: FamilyMember) -> (String, Color)? {
-            w.isDeceased == true
-                ? (L10n.t("متوفاة", "Deceased"), DS.Color.textTertiary)
-                : (linked[w.id] != nil ? (L10n.t("مسجّلة", "Registered"), DS.Color.success) : nil)
+        /// متوفاة · لها حساب مربوط (موقوف أو مسجّلة) · بدون حساب — كذلك الزوج من خارج العائلة
+        func nodeStatus(_ w: FamilyMember) -> AdminMemberStatusLook.Kind {
+            if w.isDeceased == true { return .deceased }
+            guard let uid = linked[w.id] else { return .treeOnly }
+            return member(uid)?.status == .frozen ? .frozen : .registered
         }
 
         // نساء العائلة — نفس حلقة «النساء» (`AdminMemberCounts.setWomen`)
@@ -640,7 +642,7 @@ enum AdminWomenRows {
                 return L10n.t("غير متزوجة", "Not married")
             }()
             let when = dated(w)
-            out.append(AdminWomenEntry(kind: .woman(w), title: name(w), subtitle: sub, status: womanStatus(w),
+            out.append(AdminWomenEntry(kind: .woman(w), title: name(w), subtitle: sub, statusKind: nodeStatus(w),
                                        needle: ArabicTextNormalizer.normalizeForSearch(name(w)),
                                        fact: L.Fact(deceased: w.isDeceased == true, registered: linked[w.id] != nil,
                                                     married: w.husbandId != nil || w.isMarried == true),
@@ -657,11 +659,10 @@ enum AdminWomenRows {
             let mother = node?.motherId.flatMap { map[$0] }
             let sub = mother.map { L10n.t("أمّه: \(name($0)) · ابن بنت", "Mother: \(name($0)) · daughter's son") }
                 ?? L10n.t("ابن بنت · لم يكمل حسابه", "Daughter's son · account not completed")
-            let status: (String, Color) = s.isDeceased == true
-                ? (L10n.t("متوفى", "Deceased"), DS.Color.textTertiary)
-                : (node == nil ? (L10n.t("أكمل حسابه؟", "Not completed"), DS.Color.warning)
-                               : (L10n.t("في الشجرة", "In the tree"), DS.Color.success))
-            out.append(AdminWomenEntry(kind: .son(s), title: s.fullName, subtitle: sub, status: status,
+            // ابن البنت حساب دائماً: مسجّل (أو موقوف)، و«لم يكمل حسابه» في سطره
+            let status: AdminMemberStatusLook.Kind = s.isDeceased == true ? .deceased
+                : (s.status == .frozen ? .frozen : .registered)
+            out.append(AdminWomenEntry(kind: .son(s), title: s.fullName, subtitle: sub, statusKind: status,
                                        needle: ArabicTextNormalizer.normalizeForSearch(s.fullName),
                                        fact: L.Fact(deceased: s.isDeceased == true, registered: true, outside: true),
                                        anchor: mother?.fatherId))
@@ -672,7 +673,7 @@ enum AdminWomenRows {
             let wife = women.first { $0.husbandId == h.id }
             out.append(AdminWomenEntry(kind: .outsideHusband(h), title: name(h),
                                        subtitle: wife.map { L10n.t("زوج: \(name($0))", "Husband of \(name($0))") },
-                                       status: h.isDeceased == true ? (L10n.t("متوفى", "Deceased"), DS.Color.textTertiary) : nil,
+                                       statusKind: nodeStatus(h),
                                        needle: ArabicTextNormalizer.normalizeForSearch(name(h)),
                                        fact: L.Fact(deceased: h.isDeceased == true, registered: linked[h.id] != nil,
                                                     married: true, outside: true),
@@ -695,7 +696,7 @@ enum AdminWomenRows {
             let husbandInTree = w.husbandId.flatMap { map[$0] == nil ? member($0)?.id : nil }
             let anchor = husbandInTree ?? w.motherId.flatMap { map[$0] }?.fatherId
             let when = dated(w)
-            out.append(AdminWomenEntry(kind: .woman(w), title: name(w), subtitle: sub, status: womanStatus(w),
+            out.append(AdminWomenEntry(kind: .woman(w), title: name(w), subtitle: sub, statusKind: nodeStatus(w),
                                        needle: ArabicTextNormalizer.normalizeForSearch(name(w)),
                                        fact: L.Fact(deceased: w.isDeceased == true, registered: linked[w.id] != nil,
                                                     married: w.husbandId != nil || w.isMarried == true, outside: true),
@@ -724,8 +725,7 @@ struct AdminWomenRow: View {
     let entry: AdminWomenEntry
     /// ترتيب «الأحدث»: «أُضيفت 12 نوفمبر» مكان سطر الزوج
     var showsDate: Bool = false
-    /// نتائج «يحتاج مراجعة» في «العائلة» (إصلاحات المنتقد ٢٠٢٦-١١-٣٠): الصفّ بشكل صفّ الرجل — كلمة الحال رمادية (لا «مسجّلة»
-    /// خضراء)، و«آخر دخول …»/«لم تدخل بعد» مكان السطر الثاني (`reviewLine`)
+    /// نتائج «يحتاج مراجعة» في «العائلة» (إصلاحات المنتقد ٢٠٢٦-١١-٣٠): «آخر دخول …»/«لم تدخل بعد» مكان التفاصيل (`reviewLine`)
     var reviewing: Bool = false
     var reviewLine: String? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -741,11 +741,18 @@ struct AdminWomenRow: View {
         }
     }
 
-    private var subtitle: String? {
+    private var detail: String? {
         reviewLine ?? (showsDate ? entry.dateLine : nil) ?? entry.subtitle
     }
 
+    /// ترتيب «الوارد» «أ» (٢٠٢٦-١٢-٠١، صفّ الرجل نفسه): المربّع على ركن الصورة بلون الحال، والسطر الثاني «مسجّلة · الزوج: …»
+    /// — تفاصيل المرأة سطرها المعتاد (الزوج، أو تاريخ الإضافة، أو سطر الدخول في المراجعة)
+    private var look: AdminMemberStatusLook? {
+        entry.statusKind.map { AdminMemberStatusLook.make($0, female: member.isFemale, note: detail) }
+    }
+
     var body: some View {
+        let large = typeSize > .large
         HStack(spacing: DS.Spacing.md) {
             Group {
                 if member.isDeceased == true {
@@ -755,8 +762,9 @@ struct AdminWomenRow: View {
                     DSMemberAvatar(name: entry.title, avatarUrl: member.avatarUrl, size: DS.Icon.avatar, roleColor: tint)
                 }
             }
-            // الدائرة ٤٠ ثابتة — حرفها لا يخرج منها بالخط الكبير
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            // الدائرة ٤٠ ثابتة — حرفها لا يكبر فلا يخرج منها بالخط الكبير (كصفّ الرجل)، ومربّع الحال على الركن بعيداً عنه
+            .adminMemberInitialFixed()
+            .adminMemberStatusBadge(look)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
                 // الاسم كاملاً بحجمه — سطران إن طال (طلب المالك ٢٠٢٦-١١-٠٨ «ليش الاسم صغر»)
@@ -765,29 +773,29 @@ struct AdminWomenRow: View {
                     .foregroundColor(DS.Color.textPrimary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-                if let sub = subtitle {
-                    Text(verbatim: sub)
-                        .dsFont(reviewLine == nil ? .footnote : .subtitle)
+                if let look {
+                    AdminMemberStatusLine.text(look)
                         .monospacedDigit()
-                        .foregroundColor(reviewLine == nil ? DS.Color.textTertiary : DS.Color.textSecondary)
-                        // «آخر دخول …» يلتفّ بالخط الكبير كسطر صفّ الرجل (لا يُقصّ)
-                        .lineLimit(reviewLine != nil && typeSize > .large ? 3 : 1)
-                        .fixedSize(horizontal: false, vertical: reviewLine != nil && typeSize > .large)
+                        // يلتفّ بالخط الكبير كسطر صفّ الرجل (لا يُقصّ)
+                        .lineLimit(large ? 3 : 1)
+                        .fixedSize(horizontal: false, vertical: large)
+                } else if let sub = detail {
+                    Text(verbatim: sub)
+                        .dsFont(.subtitle)
+                        .monospacedDigit()
+                        .foregroundColor(DS.Color.textTertiary)
+                        .lineLimit(large ? 3 : 1)
+                        .fixedSize(horizontal: false, vertical: large)
                 }
             }
             Spacer(minLength: DS.Spacing.xs)
-            if let s = entry.status {
-                Text(verbatim: s.text)
-                    .dsFont(.chip)
-                    .foregroundColor(reviewing ? DS.Color.textTertiary : s.tint.dsReadableGlyph)
-                    .fixedSize()
-            }
             DSChevron()
         }
         .padding(.vertical, DS.Spacing.sm)
         .frame(maxWidth: .infinity, minHeight: DS.Icon.tapTarget, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        .modifier(AdminMemberRowSpoken(text: look?.spoken(name: entry.title)))
         .accessibilityAddTraits(.isButton)
         .accessibilityHint(L10n.t("يفتح التفاصيل", "Opens the details"))
     }

@@ -322,7 +322,7 @@ enum AdminJoinBoxRules {
 
     static func label(_ kind: ChipKind) -> String {
         switch kind {
-        case .father: return text("الوالد", "Father")
+        case .father: return text("الأب", "Father")
         case .grandfather: return text("الجد", "Grandfather")
         case .birth: return text("الميلاد", "Born")
         case .husband: return text("الزوج", "Husband")
@@ -349,7 +349,7 @@ enum AdminJoinBoxRules {
         static let newDaughter = "بنت جديدة"
         static let addAndLink = "إضافة وربط"
         static let approve = "اعتماد"
-        static let linkMother = "ربط بالوالدة"
+        static let linkMother = "ربط بالأم"
         static let cancel = "إلغاء"
         static let back = "رجوع"
         static let rejectWithReason = "رفض مع سبب"
@@ -358,7 +358,7 @@ enum AdminJoinBoxRules {
         static let familySuggestions = "اقتراحات من شجرة العائلة"
         static let womenSuggestions = "اقتراحات من شجرة النساء"
         static let motherSuggestions = "اقتراحات من شجرة النساء"
-        static let pickFather = "اختيار الوالد من شجرة العائلة"
+        static let pickFather = "اختيار الأب من شجرة العائلة"
         static let noSuggestions = "لا توجد اقتراحات بهذا الاسم."
         static let confirmLine = "سيُربط الحساب بسجل الشجرة — لا يمكن التراجع من التطبيق."
         static let outsideNote = "بعد الاعتماد يُسأل في التطبيق: «هل الأم من العائلة؟»."
@@ -366,13 +366,13 @@ enum AdminJoinBoxRules {
         static let threeName = "الاسم الثلاثي"
         static let family = "العائلة"
         static let birth = "تاريخ الميلاد"
-        static let motherTyped = "اسم الوالدة المكتوب"
-        static let father = "الوالد"
+        static let motherTyped = "اسم الأم المكتوب"
+        static let father = "الأب"
         static let male = "ذكر"
         static let female = "أنثى"
         static let gender = "الجنس"
         static let photo = "الصورة الشخصية"
-        static let motherName = "اسم الوالدة"
+        static let motherName = "اسم الأم"
         static let askMissing = "طلب استكمال البيانات"
         static let sendAsk = "إرسال الطلب إلى العضو"
         static let askPrompt = "حدّد البيانات الناقصة:"
@@ -381,14 +381,14 @@ enum AdminJoinBoxRules {
         static let askConfirmLine = "يصل العضو إشعار بهذا النص، ويبقى الطلب معلّقاً حتى يرسل البيانات."
         static let askSent = "أُرسل طلب استكمال البيانات"
         static let pickSuggestion = "يُرجى اختيار أحد الاقتراحات."
-        static let pickFatherFirst = "يُرجى اختيار الوالد."
+        static let pickFatherFirst = "يُرجى اختيار الأب."
         static let mustTickOne = "يُرجى تحديد حقل واحد على الأقل."
         // جهة العضو
         static let memberAskTitle = "يُرجى استكمال البيانات"
         static let memberAskBody = "طلبت الإدارة استكمال البيانات التالية:"
         static let memberAskButton = "استكمال البيانات"
         static let memberAskRequired = "مطلوب من الإدارة"
-        static let motherNameRequired = "يُرجى كتابة اسم الوالدة الرباعي، بدون اسم العائلة."
+        static let motherNameRequired = "يُرجى كتابة اسم الأم الرباعي، بدون اسم العائلة."
         static let addPhoto = "إضافة صورة شخصية"
 
         static var all: [String] {

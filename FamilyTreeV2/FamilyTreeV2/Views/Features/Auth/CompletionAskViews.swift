@@ -23,8 +23,11 @@ enum CompletionAsk {
         var isLineage: Bool { kind == "lineage" }
         /// طلب ربط الزوج/الزوجة (20261128150000): «اسم الزوج أو الزوجة» يُصحَّح من «استكمال التسجيل»
         var isSpouse: Bool { kind == "spouse" }
+        /// «بيانات الأسرة» للبنت بعد القبول (`kind = family`، daughter-onboarding §١-٤ و) — تفتحه بطاقة «أكمل بيانات أسرتك»
+        /// على المراجعة (`DaughterFamilyStore`)، لا بطاقة «قيد المراجعة» ولا بوابة «أكمل حسابك»
+        var isFamily: Bool { kind == "family" }
         /// طلب انضمام معلّق — بطاقته في «قيد المراجعة»
-        var isJoin: Bool { !isLineage && !isSpouse }
+        var isJoin: Bool { !isLineage && !isSpouse && !isFamily }
         var missing: [AdminJoinBoxRules.MissingField] { AdminJoinBoxRules.parseFields(fields) }
     }
 
