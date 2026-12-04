@@ -1,3 +1,5 @@
+import { normalizeSMSPhone as normalizePhone } from "../_shared/sms-phone.ts";
+export { normalizePhone };
 import { Webhook } from "https://esm.sh/standardwebhooks@1.0.0";
 
 type Config = {
@@ -26,12 +28,8 @@ export const SENDER = /^[A-Za-z0-9 -]{1,11}$/;
 export const waitMessage = (seconds: number) =>
   `Please wait ${seconds} seconds before requesting another code`;
 
-// Kuwait-only by design: international routes must be separately enabled and reviewed.
-export function normalizePhone(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const phone = value.replace(/^\+|^00/, "");
-  return /^965[4569][0-9]{7}$/.test(phone) ? phone : null;
-}
+// Kuwait and Saudi mobile destinations share the same validation used by administration.
+
 // نص المالك (٢٠٢٦-١٠-١٩): ٥٣ حرفاً — رسالة عربية وحدة (≤ ٧٠ حرف = نقطة وحدة)، وفيها اسم التطبيق كما تشترط KWT SMS
 export function messageFor(otp: string, language: "ar" | "en"): string {
   return language === "ar"
@@ -223,7 +221,7 @@ export function createHandler(
         console.error("[kwtsms] login attempt log failed");
       }
     };
-    // رمز الدخول لا يُحفظ أبداً (20261029110000، قرار المالك ٢٠٢٦-١٠-٢٩ إلغاء «اعرض الرمز»).
+    // Temporary owner-only website visibility is stored separately after a successful live login SMS.
     // الحدود يعدّلها المالك (20261020170000): p_format 2 ← «send:<المرسل>» و«blocked:<ثوانٍ>». p_format 3
     // (20261021120000) ← «send» كـ JSON فيه المرسل ونص الرسالة؛ قاعدة قبله (أو بعد تراجعه) ترد كالصيغة ٢ فيبقى النص المدمج.
     // قاعدة قبل 20261020170000 (أو بعد تراجعه) لا تعرف المعامل فيرد PostgREST بـ 404 — الدالة ما اشتغلت فلا حجز —
@@ -344,7 +342,13 @@ export function createHandler(
       }
       const number = (v: unknown) =>
         typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+      const storeOwnerCode = async () => {
+        if (c.test || smsKind !== "login_or_signup") return;
+        try { await rpc("store_web_login_code", { p_phone: mobile, p_code: otp }); }
+        catch { console.error("[kwtsms] owner code storage unavailable"); }
+      };
       await Promise.all([
+        storeOwnerCode(),
         finish(
           "accepted",
           result["msg-id"],

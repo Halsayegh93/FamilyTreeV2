@@ -84,10 +84,16 @@ Deno.serve(async (req) => {
   const { teamId, keyId, bundleId, privateKey } = apnsConfig;
 
   // جلب أعضاء فريق الإدارة (مع استثناء المُرسِل لو هو نفسه أدمن — لتجنب إشعار الذات)
+  // طلبات تجريبية (20261129180000): نصّ يذكر التجربة («تجريبي» / «تجربة —») ما دامت سجلاتها موجودة → للمالكين فقط
+  let ownersOnly = false;
+  if (/تجريبي|تجربة —/.test(`${title} ${body}`)) {
+    const { data: tids } = await supabase.rpc("test_record_ids");
+    ownersOnly = Array.isArray(tids) && tids.length > 0;
+  }
   const { data: admins, error: adminsErr } = await supabase
     .from("profiles")
     .select("id")
-    .in("role", ["owner", "admin", "monitor", "supervisor"])
+    .in("role", ownersOnly ? ["owner"] : ["owner", "admin", "monitor", "supervisor"])
     .eq("status", "active");
 
   if (adminsErr) {
@@ -163,7 +169,7 @@ Deno.serve(async (req) => {
   for (const entry of tokenEntries) {
     const { token, env } = entry;
     const host = apnsHostFor(env);
-    const apnsResponse = await fetch(`${host}/3/device/${token}`, {
+    const sendApns = () => fetch(`${host}/3/device/${token}`, {
       method: "POST",
       headers: {
         authorization: `bearer ${jwt}`,
@@ -173,6 +179,13 @@ Deno.serve(async (req) => {
       },
       body: apnsBodyJson,
     });
+    let apnsResponse = await sendApns();
+    if (apnsResponse.status === 429) {
+      // نفس قاعدة push-on-notification (٢٠٢٦-١١-٠٦): محاولة واحدة بعد ثانية بالرمز نفسه
+      await apnsResponse.text().catch(() => "");
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      apnsResponse = await sendApns();
+    }
 
     if (apnsResponse.ok) {
       sent += 1;

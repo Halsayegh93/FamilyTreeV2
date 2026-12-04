@@ -2,13 +2,14 @@ import SwiftUI
 import Supabase
 import Combine
 
-// MARK: - «حماية رسائل الدخول» في صفحة «إعدادات الإرسال» (السيرفر الحي ٢٠٢٦-١٠-٢٢)
+// MARK: - «حماية رسائل الدخول» — قسم في صفحة «رسائل رمز الدخول» بعد «إعدادات الإرسال» (السيرفر الحي ٢٠٢٦-١٠-٢٢)
 //
 // خمسة مفاتيح من `app_config` (السيرفر يطبّقها على كل طلب رمز): رمز واحد ما دام الأول صالحاً، أقصى رسائل للرقم باليوم،
 // وقفل الرقم بعد عدد طلبات خلال دقائق لمدة محددة. القراءة: `app_config()` (`{values, meta, can_edit…}` — فكّ متسامح:
 // القيم في `values` أو في الجذر، والمدى من `meta.min/max` إن وُجد وإلا مدى ثابت هنا). الحفظ: `set_app_config(p_key, p_value)`
 // للمالك فقط (غيره 42501)، كل مفتاح وحده بعد توقّف الضغط؛ الأخطاء بـ `hint` (`bad_value` نص السيرفر، `unknown_key`).
-// المدير يقرأ فقط. البطاقة نوع مستقل خلف `AnyView` (حارس المكدس). «فك القفل» لرقم في «تفاصيل الرقم».
+// المدير يقرأ فقط. قسم في صفحة الرسائل (v2: صفوف `AdminControlRow`) نوع مستقل خلف `AnyView` (حارس المكدس). «فك القفل» لرقم
+// في «تفاصيل الرقم».
 
 /// مفتاح واحد من «حماية رسائل الدخول»
 struct SmsGuardKey: Identifiable, Equatable {
@@ -26,7 +27,7 @@ struct SmsGuardKey: Identifiable, Equatable {
     static let all: [SmsGuardKey] = [
         SmsGuardKey(id: "sms_one_code_seconds", icon: "key.fill",
                     title: L10n.t("رمز واحد لكل", "One code per"),
-                    note: L10n.t("ما يوصله رمز ثاني ما دام الأول صالح", "No second code while the first one is still valid"),
+                    note: L10n.t("لا يصله رمز آخر ما دام الأول صالحاً", "No second code while the first one is still valid"),
                     range: 0...900, ladder: [0, 60, 120, 180, 300, 600, 900], unit: .minutes, storedInSeconds: true),
         SmsGuardKey(id: "sms_daily_per_number", icon: "calendar",
                     title: L10n.t("أقصى رسائل للرقم باليوم", "Max messages per number per day"),
@@ -113,7 +114,7 @@ final class SmsLoginGuardStore: ObservableObject {
             if ErrorHelper.isCancellation(error) { return nil }
             Log.warning("[KWT SMS] تعذّر حفظ \(key): \(error.localizedDescription)")
             guard let pg = error as? PostgrestError else {
-                return L10n.t("تعذّر الحفظ — تأكد من الاتصال وجرّب مرة ثانية.", "Couldn't save — check the connection and retry.")
+                return L10n.t("تعذّر الحفظ، يرجى التحقق من الاتصال والمحاولة مرة أخرى.", "Couldn't save — check the connection and retry.")
             }
             switch pg.hint {
             case "bad_value":
@@ -123,9 +124,9 @@ final class SmsLoginGuardStore: ObservableObject {
                 return L10n.t("هذا الإعداد غير موجود في السيرفر.", "This setting doesn't exist on the server.")
             default:
                 if pg.code == "42501" || pg.hint == "not_allowed" {
-                    return L10n.t("تعديل الحماية للمالك فقط.", "Only the owner can change the protection.")
+                    return L10n.t("تعديل الحماية ليس ضمن صلاحياتك.", "Changing the protection isn't within your permissions.")
                 }
-                return L10n.t("تعذّر الحفظ — جرّب مرة ثانية.", "Couldn't save — try again.")
+                return L10n.t("تعذّر الحفظ، يرجى المحاولة مرة أخرى.", "Couldn't save — try again.")
             }
         }
     }
@@ -142,57 +143,77 @@ struct SmsLoginGuardCard: View {
     @State private var errors: [String: String] = [:]
 
     var body: some View {
-        let canEdit = authVM.isOwner && store.canEdit != false && store.state == .loaded
+        // مفاتيح فئة sms في `app_config`: «رسائل رمز الدخول» تكفي على السيرفر (`set_app_config`)، و`can_edit` من `app_config()`
+        // يقول «إعدادات التطبيق» وحدها — فلا يُقرأ هنا لغير المالك
+        let canEdit = authVM.canUseSms && store.state == .loaded
         let keys = SmsGuardKey.all.filter { store.values[$0.id] != nil }
-        AdminRowsCard(title: L10n.t("حماية رسائل الدخول", "Sign-in message protection"),
-                      footnote: footnote(canEdit: canEdit, empty: keys.isEmpty)) {
+        SmsSection(title: L10n.t("حماية رسائل الدخول", "Sign-in message protection")) {
             if store.state == .loaded || !store.values.isEmpty {
-                if keys.isEmpty {
-                    DSNoteCard(L10n.t("السيرفر لم يرسل هذه الإعدادات بعد.", "The server hasn't sent these settings yet."),
-                               icon: "exclamationmark.triangle.fill", tint: DS.Color.warning)
+                VStack(alignment: .leading, spacing: 0) {
+                    if keys.isEmpty {
+                        AdminInfoRow(icon: "exclamationmark.triangle.fill", tint: DS.Color.warning,
+                                     title: L10n.t("السيرفر لم يرسل هذه الإعدادات بعد.", "The server hasn't sent these settings yet."))
+                    }
+                    AdminRowsCardBody(dividerInset: AdminRowDivider.iconInset) {
+                        ForEach(keys) { key in
+                            // مفتاح في `locked_keys` للمالك وحده (كل مفاتيح sms_* بعد تقوية السيرفر — المنتقد ٢):
+                            // لا يُعرض تعديل يرفضه السيرفر، والقيمة و«للمالك فقط»
+                            let locked = AppConfigValues.shared.isLocked(key.id, isOwner: authVM.isOwner)
+                            row(key, canEdit: canEdit && !locked, ownerOnly: locked)
+                        }
+                    }
+                    let allLocked = !keys.isEmpty && keys.allSatisfy { AppConfigValues.shared.isLocked($0.id, isOwner: authVM.isOwner) }
+                    if let note = footnote(canEdit: canEdit && !allLocked, ownerOnly: allLocked, empty: keys.isEmpty) {
+                        Text(note)
+                            .dsFont(.subtitle)
+                            .foregroundColor(DS.Color.textTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, DS.Spacing.sm)
+                    }
                 }
-                ForEach(keys) { key in
-                    row(key, canEdit: canEdit)
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .adminCard()
             } else if store.state == .failed {
-                DSNoteCard(L10n.t("تعذّر جلب الحماية الآن — اسحب للتحديث.", "Couldn't load the protection — pull to refresh."),
-                           icon: "wifi.exclamationmark", tint: DS.Color.warning)
+                AdminPageStateCard(.error(L10n.t("تعذّر جلب الحماية الآن", "Couldn't load the protection"),
+                                          message: L10n.t("اسحب للتحديث أو أعد المحاولة.", "Pull to refresh or retry."),
+                                          retry: { Task { await store.refresh() } }))
             } else {
-                DSPageLoader(L10n.t("جاري جلب الحماية…", "Loading protection…"),
-                             size: DS.Icon.loaderArtInline, fillsSpace: false)
+                AdminPageStateCard(.loading(L10n.t("جاري جلب الحماية…", "Loading protection…"), rows: 3))
             }
         }
         .task { await store.refresh() }
     }
 
-    private func footnote(canEdit: Bool, empty: Bool) -> String? {
+    private func footnote(canEdit: Bool, ownerOnly: Bool, empty: Bool) -> String? {
         guard store.state == .loaded, !empty else { return nil }
+        if ownerOnly { return AdminAppLogic.ownerOnlyNote }
         return canEdit ? L10n.t("تُحفظ تلقائياً وتسري على الطلب التالي.", "Saved automatically; applies to the next request.")
                        : AdminPageHeader.readOnlyText
     }
 
     @ViewBuilder
-    private func row(_ key: SmsGuardKey, canEdit: Bool) -> some View {
+    private func row(_ key: SmsGuardKey, canEdit: Bool, ownerOnly: Bool = false) -> some View {
         let stored = drafts[key.id] ?? store.values[key.id] ?? key.range.lowerBound
         let range = store.ranges[key.id] ?? key.range
         let shownRange = key.shown(range.lowerBound)...key.shown(range.upperBound)
         VStack(alignment: .leading, spacing: 0) {
             if canEdit {
-                SmsKVRow(icon: key.icon, label: key.title, note: key.note, tint: DS.Color.primary, combines: false) {
-                    ApprovalHoursStepper(value: key.shown(stored), range: shownRange, step: 1, label: key.title,
-                                         onChange: { save(key, key.stored($0)) }, unit: key.unit,
-                                         ladder: key.ladder.map(key.shown),
-                                         zeroText: key.storedInSeconds ? L10n.t("مطفأ", "Off") : nil)
-                }
+                AdminControlRow(icon: key.icon, tint: DS.Color.sea, title: key.title, subtitle: key.note,
+                                control: AnyView(ApprovalHoursStepper(value: key.shown(stored), range: shownRange, step: 1,
+                                                                      label: key.title,
+                                                                      onChange: { save(key, key.stored($0)) }, unit: key.unit,
+                                                                      ladder: key.ladder.map(key.shown),
+                                                                      zeroText: key.storedInSeconds ? L10n.t("مطفأ", "Off") : nil)))
             } else {
-                SmsKVRow(icon: key.icon, label: key.title, value: readText(key, stored), note: key.note, tint: DS.Color.primary)
+                SmsValueRow(icon: key.icon, title: key.title, subtitle: key.note, value: readText(key, stored),
+                            ownerOnly: ownerOnly)
             }
             if let error = errors[key.id] {
                 Text(error)
-                    .dsFont(.footnote)
+                    .dsFont(.subtitle)
                     .foregroundColor(DS.Color.error)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, DS.Icon.section + DS.Spacing.sm)
+                    .padding(.leading, AdminRowDivider.iconInset)
                     .padding(.bottom, DS.Spacing.sm)
             }
         }

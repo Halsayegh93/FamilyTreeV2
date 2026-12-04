@@ -6,6 +6,8 @@ import SwiftUI
 /// (طلب المالك ٢٠٢٦-١٠-٢٥ «اي شي يخص الاناث يكون بشجرة النساء»)
 struct TreeEditRequestView: View {
     @EnvironmentObject var adminRequestVM: AdminRequestViewModel
+    /// «مكانه في الشجرة» في «طلب حذف» (§11)
+    @EnvironmentObject var memberVM: MemberViewModel
     @Environment(\.dismiss) private var dismiss
     // لون القسم الذي فُتح منه الطلب (الشجرة، الرئيسية، الإدارة…) — الكحلي «إطار» يتبعه
     @Environment(\.dsSection) private var section
@@ -13,10 +15,16 @@ struct TreeEditRequestView: View {
 
     let member: FamilyMember
     let action: TreeEditAction
+    /// المستهدف عقدة في شجرة النساء بلا ملف (صورة زوج البنت من خارج العائلة بلا حساب، 20261127260000):
+    /// الطلب باسم مقدّمه (`member_id`) والمستهدف في `targetMemberId`
+    var targetIsWomenNode: Bool = false
 
     /// مع `.add`: ابن أو أكثر، لكل ابن «متوفّى» — طلب لكل ابن (طلب المالك ٢٠٢٦-١٠-٢٥)
     @State private var sons: [DSAddEntry] = [DSAddEntry()]
     @State private var isSendingSons = false
+    /// «إرسال» → فحص الأسماء: اسم بنت ينتقل تلقائياً لـ«أبناء» في شجرة النساء (`FamilyTreeMenOnly.namesToMove`،
+    /// طلب المالك ٢٠٢٦-١١-٢٧)، و«هو ولد؟ ارجع» يرجع لهذا المربّع كما هو
+    @State private var nameCheck: FamilyTreeNameCheck? = nil
     /// كم طلباً أُرسل — لرسالة النجاح
     @State private var sentCount = 0
     @State private var primaryText: String = ""
@@ -54,7 +62,8 @@ struct TreeEditRequestView: View {
         case .deceased: return L10n.t("طلب تسجيل وفاة", "Mark Deceased Request")
         case .addDeathDate: return L10n.t("طلب إضافة تاريخ وفاة", "Add Death Date Request")
         case .addPhoto: return L10n.t("طلب إضافة صورة", "Add Photo Request")
-        case .delete: return L10n.t("طلب حذف", "Delete Request")
+        // الحذف في شجرة العائلة إخفاء (توحيد ٢٠٢٦-١١-٣٠): «إخفاء من الشجرة» كخانته
+        case .delete: return L10n.t("طلب إخفاء من الشجرة", "Hide From Tree Request")
         case .other: return L10n.t("طلب آخر", "Other Request")
         }
     }
@@ -110,6 +119,12 @@ struct TreeEditRequestView: View {
             onSubmit: { submit() },
             onCancel: { dismiss() }
         ) {
+            // «طلب حذف» (§11): «مكانه في الشجرة» أولاً — «يُحذف» بإطار أحمر متقطّع وتنبيه الأبناء، وزرّ الشجرة الكاملة
+            if action == .delete {
+                AnyView(TreePlaceSection(place: TreePlace(tree: .men, change: .delete(member.id),
+                                                          kindLabel: L10n.t("طلب إخفاء", "Hide Request")),
+                                         index: 0, men: memberVM.allMembers))
+            }
             // قسم واحد بلغة مربّعات العمل («أسلوب واحد»): رأسه نوع الطلب بلونه، ثم العضو، ثم الحقل، ثم الملاحظات
             requestSection
             if action == .add {
@@ -132,8 +147,8 @@ struct TreeEditRequestView: View {
                 Text(sentCount > 1
                      ? L10n.t("وصلت طلباتك (\(sentCount)) للإدارة — كلٌّ يُراجَع وحده، ويُضاف الابن عند قبول طلبه.",
                               "Your \(sentCount) requests reached the admins — each is reviewed on its own.")
-                     : L10n.t("تم إرسال طلبك للإدارة وسيتم مراجعته قريباً.",
-                              "Your request has been sent to admin for review."))
+                     // البند ٦: بلا وعد «قريباً» — ماذا يحدث وأين تتابعه
+                     : MemberCardLogic.sentMessage(manual: action == .other))
             }
             .dsAlert(L10n.t("تعذر الإرسال", "Failed to Send"), isPresented: $showErrorAlert) {
                 Button(L10n.t("حسناً", "OK")) {}
@@ -143,6 +158,9 @@ struct TreeEditRequestView: View {
                     "Failed to send request. Please try again."
                 ))
             }
+            // اسم بنت في «طلب إضافة ابن» → «أبناء» في شجرة النساء تحت الأب نفسه بالاسم
+            .familyTreeMenOnly(isPresented: .constant(false), father: member, typedName: "",
+                               nameCheck: $nameCheck, onSon: sendSons, onMoved: movedToWomenTree)
             .environment(\.layoutDirection, LanguageManager.shared.layoutDirection)
             .onAppear { prefillFromMember() }
     }
@@ -216,20 +234,13 @@ struct TreeEditRequestView: View {
                             placeholder: L10n.t("اكتب الاسم الجديد...", "Enter new name..."),
                             text: $primaryText, tint: actionColor)
         case .editBirth:
-            dateRow(icon: "gift.fill", tint: DS.Color.warning,
+            dateRow(icon: "calendar", tint: DS.Color.warning,
                     title: L10n.t("تاريخ الميلاد الصحيح", "Correct Birth Date"), date: $birthDate)
         case .editPhone:
-            DSFieldBox(L10n.t("الرقم الجديد", "New Phone Number")) {
-                DSPhoneField(
-                    country: $phoneCountry,
-                    digits: $localPhoneDigits,
-                    placeholder: L10n.t("رقم الهاتف", "Phone number"),
-                    compact: true,
-                    bordered: false
-                )
-            }
+            DSPhoneFieldRow(country: $phoneCountry, digits: $localPhoneDigits,
+                            title: L10n.t("الرقم الجديد", "New Phone Number"))
         case .deceased, .addDeathDate:
-            dateRow(icon: "calendar", tint: DS.Color.error,
+            dateRow(icon: "calendar.badge.minus", tint: DS.Color.error,
                     title: L10n.t("تاريخ الوفاة", "Date of Death"), date: $deathDate)
         case .addPhoto:
             // عنوان الحقل بخط عناوين حقول المربّعات، والصورة بلا صندوق حقل حولها (مثل «إضافة ابن»)
@@ -252,18 +263,13 @@ struct TreeEditRequestView: View {
 
     /// صفّ تاريخ يفتح مربّع التاريخ الموحّد بالمنتصف (حتى اليوم) — نفس صفوف التاريخ في «إضافة ابن»
     private func dateRow(icon: String, tint: Color, title: String, date: Binding<Date>) -> some View {
-        Button {
+        // صفّ التاريخ الموحّد (`DSDateFieldRow`) — الطلب يحمل تاريخاً دائماً، فلا «بدون تاريخ»
+        DSDateFieldRow(icon: icon, title: title, hasDate: true,
+                       dateText: DSDateText.display(date.wrappedValue)) {
             dsPresentDatePicker(title: title, initial: date.wrappedValue, allowClear: false) { picked in
                 if let picked { date.wrappedValue = picked }
             }
-        } label: {
-            DSRow(icon: icon, tint: tint, title: title, subtitle: DSDateText.display(date.wrappedValue)) {
-                DSStateIcon("pencil", tint: DS.Color.primary, size: DSBox.fieldIcon)
-            }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityHint(L10n.t("يفتح اختيار التاريخ", "Opens the date picker"))
     }
 
     // MARK: - Notes / Reason
@@ -281,7 +287,7 @@ struct TreeEditRequestView: View {
     private var notesLabel: String {
         switch action {
         case .delete:
-            return L10n.t("سبب الحذف (مطلوب)", "Removal Reason (required)")
+            return L10n.t("سبب الإخفاء (مطلوب)", "Reason for hiding (required)")
         case .other:
             return L10n.t("تفاصيل الطلب (مطلوب)", "Request Details (required)")
         default:
@@ -292,7 +298,7 @@ struct TreeEditRequestView: View {
     private var notesPlaceholder: String {
         switch action {
         case .delete:
-            return L10n.t("اكتب سبب طلب الحذف...", "Write the removal reason...")
+            return L10n.t("اكتب سبب طلب الإخفاء...", "Write the reason for hiding...")
         case .other:
             return L10n.t("اكتب طلبك أو ملاحظتك للإدارة...", "Write your request to admin...")
         default:
@@ -325,7 +331,9 @@ struct TreeEditRequestView: View {
 
         switch action {
         case .add:
-            submitSons(namedSons, notes: cleanNotes)
+            // اسم بنت → شجرة النساء تلقائياً؛ غيره يُرسل هنا (`sendSons`)
+            guard !isSendingSons else { return }
+            nameCheck = FamilyTreeNameCheck(names: namedSons.map(\.trimmedName))
             return
 
         case .editName:
@@ -338,6 +346,12 @@ struct TreeEditRequestView: View {
             )
 
         case .editPhone:
+            // الرقم لصاحب الحساب فقط (المالك «رقمه فقط»، والسيرفر يرفضه عن غيره)
+            guard member.id == adminRequestVM.currentUser?.id else {
+                errorMessage = L10n.t(ErrorHelper.phoneNotSelfMessage, "Only the account owner can change the number.")
+                showErrorAlert = true
+                return
+            }
             guard let normalized = KuwaitPhone.normalizedForStorage(country: phoneCountry, rawLocalDigits: localPhoneDigits) else {
                 errorMessage = L10n.t("رقم الهاتف غير صالح", "Invalid phone number")
                 showErrorAlert = true
@@ -409,12 +423,14 @@ struct TreeEditRequestView: View {
                     newPhotoUrl: url,
                     notes: cleanNotes.isEmpty ? nil : cleanNotes
                 )
-                let sent = await adminRequestVM.submitTreeEditRequest(payload: photoPayload)
+                let sent = await adminRequestVM.submitTreeEditRequest(payload: photoPayload,
+                                                                      aboutRequester: targetIsWomenNode)
                 if sent {
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
                     showSuccessAlert = true
-                } else {
+                } else if !adminRequestVM.lastTreeEditOffline {   // بلا اتصال: الرسالة العلوية وحدها
                     UINotificationFeedbackGenerator().notificationOccurred(.error)
+                    errorMessage = adminRequestVM.lastTreeEditError
                     showErrorAlert = true
                 }
             }
@@ -436,7 +452,8 @@ struct TreeEditRequestView: View {
                 showSuccessAlert = true
             } else {
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
-                showErrorAlert = true
+                errorMessage = adminRequestVM.lastTreeEditError   // بلغة التطبيق: بلا اتصال · حدّ الطلبات · الرقم لصاحبه
+                showErrorAlert = !adminRequestVM.lastTreeEditOffline   // بلا اتصال: الرسالة العلوية وحدها
             }
         }
     }
@@ -444,6 +461,18 @@ struct TreeEditRequestView: View {
     /// «ابن» أو أكثر — طلب لكل ابن بمسار الطلبات نفسه (`newMemberName`: يُضاف تلقائياً عند قبول طلبه). القبول لا يكتب
     /// الوفاة، فالمتوفّى يُكتب في ملاحظة طلبه بوضوح لتسجّل الإدارة وفاته بعد القبول. ما يُرسل يخرج من المربّع —
     /// إن تعذّر طلب بقي هو وما بعده ولا يتكرّر ما أُرسل
+    /// بعد فحص الأسماء — الإرسال كما كان
+    private func sendSons() {
+        submitSons(namedSons, notes: notes.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// أُغلقت شجرة النساء بعد انتقال تلقائي: البنات خرجن من هذا المربّع، والأبناء الباقون ينتظرون «إرسال»
+    private func movedToWomenTree(_ moved: [String]) {
+        let keys = FamilyTreeMenOnly.sonKeys(moved)
+        sons.removeAll { keys.contains(FamilyTreeMenOnly.normalizedFirstName($0.trimmedName)) }
+        if namedSons.isEmpty { dismiss() }
+    }
+
     private func submitSons(_ list: [DSAddEntry], notes: String) {
         guard !list.isEmpty, !isSendingSons else { return }
         isSendingSons = true
@@ -475,8 +504,9 @@ struct TreeEditRequestView: View {
                     errorMessage = sent > 0
                         ? L10n.t("أُرسل \(sent) وتعذّر الباقي — حاول إرسالهم مرة أخرى.",
                                  "\(sent) sent, the rest failed — try sending them again.")
-                        : nil
-                    showErrorAlert = true
+                        : adminRequestVM.lastTreeEditError
+                    // بلا اتصال ولم يُرسل شيء: الرسالة العلوية وحدها
+                    showErrorAlert = sent > 0 || !adminRequestVM.lastTreeEditOffline
                     return
                 }
                 sent += 1

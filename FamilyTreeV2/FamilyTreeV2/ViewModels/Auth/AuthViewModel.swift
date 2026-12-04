@@ -104,9 +104,30 @@ class AuthViewModel: ObservableObject {
     @Published var isAuthenticated: Bool = false
     private var isEndingSession = false
     private var sessionGeneration = UUID()
+    /// دور المشاهد كما ردّ به الخادم آخر مرة (فحص الملف) — قبل تبديل DEBUG (`-tmpAdminRole`). تقرؤه نسخة الأعضاء
+    /// المحفوظة (`MembersCopyGuard` في `MemberViewModel`): نسخة حُفظت بدور آخر تسقط من الذاكرة والقرص (٢٠٢٦-١٢-٠١)
+    struct ServerViewerRole: Equatable {
+        let profileId: UUID
+        let role: String
+    }
+    @Published private(set) var serverViewerRole: ServerViewerRole?
+
     @Published var currentUser: FamilyMember? = nil {
         // «إظهار آخر ظهوري ونشاطي» مطفأ → لا يُرسَل `current_screen` (٢٠٢٦-١٠-٢٩)
-        didSet { MemberActivityTracker.setVisible(currentUser?.activityVisible ?? true) }
+        didSet {
+            #if DEBUG
+            // `-tmpAdminRole` (DEBUG فقط، Core/DebugAdminProbe.swift): الدور يدخل هنا من كل تحديث للملف، فيُبدَّل هنا
+            // ولا يرجع للمالك مع التحديث التالي — للعرض فقط، والكتابة تجريبية (`DebugAdminProbe.isDryRun`)
+            if let role = currentUser?.role, let forced = DebugAdminProbe.forcedRole(over: role), forced != role {
+                currentUser?.role = forced
+            }
+            #endif
+            MemberActivityTracker.setVisible(currentUser?.activityVisible ?? true)
+            // قوائم الأسماء: الإدارة كما كانت، وغيرها متشدّد (`NamePrivacy`)
+            NamePrivacy.isStrict = !canModerate
+            // المراقب والمشرف يقرآن الطلبات محجوبة الرقم والميلاد (`AdminRequestsRead`، السيرفر 20261129100000)
+            AdminRequestsRead.update(for: currentUser?.role)
+        }
     }
     @Published var status: AuthStatus = .checking {
         didSet {
@@ -131,6 +152,8 @@ class AuthViewModel: ObservableObject {
     @Published var otpErrorMessage: String?
     /// ثوانٍ قبل السماح بطلب رمز جديد كما ذكرها خطأ الحجب (٢٠٢٦-١٠-٢٠، الانتظار يضبطه المالك) — nil = لم يُذكر
     @Published var otpRetryAfter: Int?
+    /// «متابعة» رُفضت لأن رمزاً أُرسل لهذا الرقم قبل قليل ← خطوة الرمز بسطر هادئ وعدّاداتها (`OTPRecentCode`، ٢٠٢٦-١٢-٠١)
+    @Published var otpRecentCode: OTPRecentCode.Step?
     @Published var otpStatusMessage: String = ""
     @Published var deleteAccountError: String?
     /// خطأ تسجيل يُعرض للمستخدم في شاشة التسجيل — يُمسح في بداية كل محاولة تسجيل.
@@ -156,18 +179,10 @@ class AuthViewModel: ObservableObject {
     
     // MARK: - صلاحيات الأدوار
 
-    /// المالك — يُقرأ من Info.plist (`OWNER_UUID`) مع fallback للقيمة الافتراضية.
-    /// لنقله إلى build config: أضف `INFOPLIST_KEY_OWNER_UUID = <uuid>` في pbxproj أو xcconfig.
-    static let ownerUUID: UUID? = {
-        if let raw = Bundle.main.object(forInfoDictionaryKey: "OWNER_UUID") as? String,
-           let uuid = UUID(uuidString: raw.trimmingCharacters(in: .whitespacesAndNewlines)) {
-            return uuid
-        }
-        // Default fallback (dev/legacy)
-        return UUID(uuidString: "9849ab4f-fc16-495e-b82d-33811d4b8d3c")
-    }()
+    // المالك بالدور لا بمعرّف ثابت — المالكان اثنان (٢٠٢٦-١١-٠٧)، ونُقل حساب المالك لمعرّف جديد ٢٠٢٦-٠٩-٢٤؛ حُذف
+    // `ownerUUID` الاحتياطي القديم (9849ab4f، لم يعد يُستخدم)
 
-    /// هل المستخدم الحالي مالك التطبيق
+    /// هل المستخدم الحالي أحد مالكي التطبيق
     var isOwner: Bool {
         currentUser?.role == .owner
     }
@@ -210,21 +225,43 @@ class AuthViewModel: ObservableObject {
     /// حذف أعضاء نهائياً — مدير + مالك
     var canDeleteMembers: Bool { isAdmin }
 
-    /// إعدادات التطبيق — المالك فقط
-    var canManageSettings: Bool { isOwner }
+    // البنود الأربعة التي كانت للمالك وحده (قرار المالك ٢٠٢٦-١١-٣٠، الترحيل 20261130210000): تُفتح لأحد الفريق بدوره أو
+    // باستثنائه، والسيرفر يفرضها (`staff_allows`). القرار من الفعلي (`adminCanEdit(_:)` ← `my_admin_permissions()`)، والمالك
+    // دائماً. يبقى للمالك وحده: الأدوار (`canManageRoles`)، «صلاحيات الأعضاء حسب الفئة»، رسالة الاختبار وتغيير مرسل الرسائل،
+    // ومفاتيح `locked_keys`.
 
-    /// قسما «التطبيق» و«الفريق والأمان» وكل مداخلهما (الإعدادات، رسائل الدخول ومحاولاته، الأجهزة، فريق الإدارة
-    /// والأدوار، التسجيل والمنع) — المالك فقط (طلب المالك ٢٠٢٦-١٠-٢٤؛ كان المدير يتصفّحها للقراءة)
-    var canViewSystemSettings: Bool { isOwner }
+    /// «إعدادات التطبيق» (`app.settings`) — أعمدة `app_settings` العامة، `set_app_config` غير المحمي، فرض التحديث، التصنيفات،
+    /// أسماء العوائل، حساب المراجعة
+    var canManageSettings: Bool { canModerate && adminCanEdit(.appSettings) }
 
-    /// «المؤشرات» (الأعداد، الاستخدام، تقرير الموافقات) — المالك والمدير (أُخفيت عن المراقب ٢٠٢٦-١٠-٢٤)
+    /// «رسائل رمز الدخول» (`team.sms`) — صفحة KWT SMS ومحاولات الدخول وإعدادات الإرسال وحمايته وتنبيهات الرصيد وفكّ القفل
+    var canUseSms: Bool { canModerate && adminCanEdit(.teamSms) }
+
+    /// إشعار نظام (رسائل الدخول، «خطأ في التطبيق») يفتح صفحته لمن له خانتها، ولغيره يبقى على «اليوم»
+    func canOpenSystemNotice(kind: String) -> Bool {
+        guard let target = AdminPermissionsLogic.systemNoticeKey(kind: kind) else { return true }
+        switch target.group {
+        case .areas: return AdminArea(rawValue: target.key).map { adminAccess($0).canSee } ?? false
+        case .items: return AdminRoleItem(rawValue: target.key).map { adminAccess($0).canSee } ?? false
+        }
+    }
+
+    /// يكتب هذه الأعمدة من `app_settings`؟ (نسخة من حارس السيرفر `app_settings_staff_guard`)
+    func canWriteAppSettings(_ columns: [String]) -> Bool {
+        guard canModerate else { return false }
+        return AdminPermissionsLogic.canWriteAppSettings(columns: columns, isOwner: isOwner) { key in
+            AdminRoleItem(rawValue: key).map { self.adminCanEdit($0) } ?? false
+        }
+    }
+
+    /// تقرير الموافقات والاستخدام (دوال السيرفر للمالك والمدير). ظهور «المؤشرات» نفسه من الجدول — «العائلة» فيها للمراقب أيضاً
     var canViewInsights: Bool { isAdmin }
 
-    /// أرقام محظورة — المالك فقط
-    var canManageBannedPhones: Bool { isOwner }
+    /// «التسجيل والمنع» (`team.registration`) — الأرقام الممنوعة (غير المالك لا يحظر رقم المالك أو أحد الفريق — السيرفر)
+    var canManageBannedPhones: Bool { canModerate && adminCanEdit(.teamRegistration) }
 
-    /// إدارة الأجهزة — المالك فقط
-    var canManageDevices: Bool { isOwner }
+    /// «الأجهزة» (`team.devices`) — غير المالك لا يمسّ أجهزة المالك ولا أحد الفريق (السيرفر `staff_allows_member`)
+    var canManageDevices: Bool { canModerate && adminCanEdit(.teamDevices) }
 
     /// تعديل بيانات أعضاء آخرين — مجال الشجرة
     var canEditMembers: Bool { canModerateTree }
@@ -258,19 +295,9 @@ class AuthViewModel: ObservableObject {
     private func parseServerDate(_ raw: String?) -> Date? {
         guard let raw, !raw.isEmpty else { return nil }
 
-        let withFraction = ISO8601DateFormatter()
-        withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = withFraction.date(from: raw) { return date }
+        if let date = DateParsing.iso(raw) { return date }
 
-        let withoutFraction = ISO8601DateFormatter()
-        withoutFraction.formatOptions = [.withInternetDateTime]
-        if let date = withoutFraction.date(from: raw) { return date }
-
-        let fallback = DateFormatter()
-        fallback.locale = Locale(identifier: "en_US_POSIX")
-        fallback.timeZone = TimeZone(secondsFromGMT: 0)
-        fallback.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        return fallback.date(from: raw)
+        return DateParsing.sqlDateTimeUTC.date(from: raw)
     }
 
     private func resolveAuthAccess(for profile: FamilyMember) -> AuthStatus {
@@ -318,11 +345,17 @@ class AuthViewModel: ObservableObject {
     /// Task الحالي لـ checkUserProfile — نحتفظ به لنلغي الـ calls المتزامنة المكررة
     private var activeProfileCheckTask: Task<Void, Never>?
 
+    /// صلاحياتي الفعلية من السيرفر (`AdminMyPermissions`) — وصولها يعيد رسم كل ما يقرأ `adminAccess(_:)`
+    private var adminPermissionsWatch: AnyCancellable?
+
     init() {
         activeProfileCheckTask = Task { [weak self] in
             await self?.checkUserProfile()
         }
         armLaunchWatchdog()
+        adminPermissionsWatch = AdminMyPermissions.shared.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
     }
 
     /// مهلة شاشة البداية (ج-٦): إن بقيت الحالة «جاري التحقق» ١٢ ثانية (طلب معلّق بلا رد، أو
@@ -567,8 +600,7 @@ class AuthViewModel: ObservableObject {
         }
         struct RequestRow: Decodable { let id: UUID }
         let rows: [RequestRow] = (try? await supabase
-            .from("admin_requests")
-            .select("id")
+            .adminRequestsSelect("id", push: .init(status: AdminRequestsPush.pending, types: [RequestType.linkRequest.rawValue, RequestType.joinRequest.rawValue], requesterIds: requesters))
             .in("requester_id", values: requesters)
             .in("request_type", values: [RequestType.linkRequest.rawValue, RequestType.joinRequest.rawValue])
             .eq("status", value: ApprovalStatus.pending.rawValue)
@@ -595,12 +627,14 @@ class AuthViewModel: ObservableObject {
     /// طلب ربط واحد معلّق فقط لكل حساب (ب-٤: كان كل إرسال للنموذج — ومنه «تعديل البيانات» —
     /// يضيف صفاً جديداً). الطلب عن الملف نفسه: `member_id = requester_id` كما يشترط حارس السيرفر.
     /// - Returns: `nil` = فشل (لا طلب).
-    private func ensurePendingLinkRequest(profileId: UUID, details: String) async -> LinkRequestOutcome? {
+    /// - source: مسار الإرسال (افتراضياً «التسجيل ← طلب الانضمام»)
+    private func ensurePendingLinkRequest(profileId: UUID, details: String,
+                                          source: RequestSource? = nil) async -> LinkRequestOutcome? {
         struct RequestRow: Decodable { let id: UUID }
+        lastJoinRequestHint = nil
         do {
             let existing: [RequestRow] = try await supabase
-                .from("admin_requests")
-                .select("id")
+                .adminRequestsSelect("id", push: .init(status: AdminRequestsPush.pending, types: [RequestType.linkRequest.rawValue, RequestType.joinRequest.rawValue], requesterIds: [profileId.uuidString]))
                 .eq("requester_id", value: profileId.uuidString)
                 .in("request_type", values: [RequestType.linkRequest.rawValue, RequestType.joinRequest.rawValue])
                 .eq("status", value: ApprovalStatus.pending.rawValue)
@@ -618,15 +652,51 @@ class AuthViewModel: ObservableObject {
                 "status": AnyEncodable(ApprovalStatus.pending.rawValue),
                 "details": AnyEncodable(details)
             ]
-            try await supabase
-                .from("admin_requests")
-                .insert(joinRequestData)
-                .execute()
+            let path = source ?? RequestSource(.registration, RequestSourceStep("person.crop.circle.badge.checkmark", "طلب الانضمام"))
+            try await AdminRequestSource.send(path) { path in
+                try await supabase
+                    .from("admin_requests")
+                    .insert(AdminRequestSource.payload(joinRequestData, path))
+                    .execute()
+            }
             Log.info("[REGISTER] ✅ تم إنشاء طلب الانضمام في admin_requests")
             return .created
         } catch {
+            lastJoinRequestHint = (error as? PostgrestError)?.hint
             Log.error("[REGISTER] ❌ فشل إنشاء طلب الانضمام: \(error.localizedDescription) — memberId=\(profileId.uuidString.prefix(8))")
             return nil
+        }
+    }
+
+    /// `hint` آخر رفض لإدراج طلب الانضمام (حارس السيرفر §١-٥: `bad_father`، `name_required`…) — يُمسح مع كل محاولة
+    private var lastJoinRequestHint: String?
+
+    /// رسائل حقول الأب من الحارس و`set_my_join_father` — nil = ليس خطأ أب (رسالة التسجيل العامة)
+    static func joinFatherMessage(_ hint: String?) -> String? {
+        switch hint {
+        case "bad_father": return L10n.t(DaughterJoinRules.Ar.badFather, "The chosen father isn't in the tree.")
+        case "name_required", "name_too_long": return L10n.t(DaughterJoinRules.Ar.missingShort, "Write the father's full name.")
+        default: return nil
+        }
+    }
+
+    /// «تعديل الطلب» للأنثى «من العائلة» (`set_my_join_father`، مواصفة §١-٤ أ): حقول الأب في طلبها المعلّق نفسه.
+    /// أي فشل (الأب غير صالح، الاسم ناقص، حدّ المحاولات، قيد المراجعة، الطلب غير موجود، الشبكة) يرجع رسالته فيظهر لها
+    /// ويقف التسجيل — لا تكمل الشاشة كأن التعديل نجح (`DaughterJoinRules.editFailure`)
+    private func setMyJoinFather(_ father: DaughterJoinRules.FatherChoice) async -> String? {
+        let params: [String: AnyEncodable] = [
+            "p_father_id": AnyEncodable(father.pick == .missing ? nil : father.fatherId?.uuidString.lowercased()),
+            "p_missing_name": AnyEncodable(father.pick == .missing ? father.missingName : nil),
+            "p_deceased": AnyEncodable(father.pick == .missing && father.deceased),
+            "p_pick": AnyEncodable(father.pick.rawValue)
+        ]
+        do {
+            _ = try await supabase.rpc("set_my_join_father", params: params).execute()
+            return nil
+        } catch {
+            let pg = error as? PostgrestError
+            Log.warning("[REGISTER] set_my_join_father: \(pg?.hint ?? error.localizedDescription)")
+            return DaughterJoinRules.editFailure(hint: pg?.hint, serverMessage: pg?.message)
         }
     }
     
@@ -665,6 +735,7 @@ class AuthViewModel: ObservableObject {
         if access == .fullyAuthenticated, deviceGates.contains(self.status), self.currentUser?.id == profile.id {
             access = self.status
         }
+        self.serverViewerRole = ServerViewerRole(profileId: profile.id, role: profile.role.rawValue)
         self.currentUser = profile
         self.status = access
 
@@ -799,10 +870,13 @@ class AuthViewModel: ObservableObject {
     /// الإقلاع بلا حساب يمرّ به، وكان يمسح الرمز المحفوظ قبل ما تظهر شاشة الدخول)
     func cancelPendingOTP() {
         UserDefaults.standard.removeObject(forKey: Self.pendingOTPKey)
+        otpRecentCode = nil
     }
 
-    private func savePendingOTP() {
-        UserDefaults.standard.set(["phone": phoneNumber, "dial": dialingCode, "at": Date().timeIntervalSince1970],
+    /// `sentAgo`: رمز أُرسل قبل الآن (رفض «رمز واحد لكل رقم») — يُحفظ بوقت إرساله الحقيقي فيصحّ الرجوع لخانته
+    private func savePendingOTP(sentAgo: TimeInterval = 0) {
+        UserDefaults.standard.set(["phone": phoneNumber, "dial": dialingCode,
+                                   "at": Date().timeIntervalSince1970 - max(0, sentAgo)],
                                   forKey: Self.pendingOTPKey)
     }
 
@@ -828,11 +902,30 @@ class AuthViewModel: ObservableObject {
         return elapsed
     }
 
-    func sendOTP(channel: OTPChannel = .sms) async {
+#if DEBUG
+    /// `-tmpOTPWait <ثوانٍ>` (نسخة التطوير فقط، لا تُبنى في الإصدار): طلب الرمز يُرفض بمهلة السيرفر نفسها بلا إرسال —
+    /// لمعاينة خطوة الرمز بعد الحجب على المحاكي
+    private static var debugOTPWait: Int? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-tmpOTPWait"), i + 1 < args.count,
+              let n = Int(args[i + 1]), n > 0 else { return nil }
+        return n
+    }
+
+    private struct DebugOTPWaitError: LocalizedError {
+        let seconds: Int
+        var errorDescription: String? { "Please wait \(seconds) seconds before requesting another code" }
+    }
+#endif
+
+    /// `recentCodeWindow` («متابعة» من خطوة الرقم فقط) = «بين رمز ورمز»: رفضٌ بمهلة ضمنها = رمز أُرسل لهذا الرقم قبل قليل
+    /// ← حالة الإرسال الناجح نفسها وسطر هادئ (`otpRecentCode`). nil (إعادة الإرسال من خطوة الرمز) = كما كان.
+    func sendOTP(channel: OTPChannel = .sms, recentCodeWindow: Int? = nil) async {
         guard !otpRequestInFlight else { return }
         otpRequestInFlight = true
         defer { otpRequestInFlight = false }
         otpRetryAfter = nil
+        otpRecentCode = nil
         let cleanPhone = normalizePhoneDigits(phoneNumber)
         let cleanDialingCode = normalizeDialingCode(dialingCode)
         guard cleanPhone.count >= 6 else {
@@ -872,6 +965,9 @@ class AuthViewModel: ObservableObject {
         // محاولة واحدة فقط — تجنب استهلاك attempts من Twilio Verify
         do {
             Log.info("[OTP] إرسال OTP عبر \(channelEn) لـ \(Log.masked(finalPhone))")
+#if DEBUG
+            if let wait = Self.debugOTPWait { throw DebugOTPWaitError(seconds: wait) }
+#endif
             try await supabase.auth.signInWithOTP(
                 phone: finalPhone,
                 channel: channel.supabaseChannel,
@@ -894,6 +990,21 @@ class AuthViewModel: ObservableObject {
             Log.error("[OTP] ❌ فشل: \(error)")
             self.otpStatusMessage = ""
             self.otpRetryAfter = OTPWaitText.seconds(in: "\(error) \(error.localizedDescription)")
+            // رمز أُرسل لهذا الرقم قبل قليل (المهلة ضمن «بين رمز ورمز»): خطوة الرمز كما بعد الإرسال الناجح، والرمز يُحفظ
+            // بوقت إرساله فيعمل الرجوع لخانته؛ التحقق لا يحتاج جلسة من هذا الجهاز (الرقم + الرمز) فيصحّ بعد إعادة التثبيت
+            if let window = recentCodeWindow,
+               let recent = OTPRecentCode.step(wait: otpRetryAfter, window: window,
+                                               lifetime: Int(Self.pendingOTPLifetime)) {
+                Log.info("[OTP] رمز أُرسل لهذا الرقم قبل \(recent.sentAgo) ث — خطوة الرمز")
+                withAnimation(.spring()) {
+                    self.isOtpSent = true
+                }
+                savePendingOTP(sentAgo: TimeInterval(recent.sentAgo))
+                self.otpErrorMessage = nil
+                self.otpRecentCode = recent
+                self.isLoading = false
+                return
+            }
             self.otpErrorMessage = friendlyOTPErrorMessage(error: error, channel: channel)
             self.isLoading = false
         }
@@ -977,6 +1088,8 @@ class AuthViewModel: ObservableObject {
         )
     }
     
+    private var otpVerifyInFlight = false
+
     func verifyOTP() async {
         let cleanCode = otpCode.trimmingCharacters(in: .whitespacesAndNewlines)
         guard cleanCode.count == 6 else {
@@ -992,8 +1105,23 @@ class AuthViewModel: ObservableObject {
             return
         }
 
+        // التعبئة التلقائية وزرّ التأكيد قد يطلبان معاً: الطلب الثاني بالرمز نفسه يرجع «منتهي» بعد نجاح الأول
+        guard !otpVerifyInFlight else { return }
+        otpVerifyInFlight = true
+        defer { otpVerifyInFlight = false }
+
         self.isLoading = true
         self.otpErrorMessage = nil
+        // الشبكة البطيئة: سطر يقول إن الطلب شغّال بدل زرّ يدور بلا تفسير
+        let slowNotice = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.otpStatusMessage = L10n.t("الاتصال بطيء، لحظات…", "Slow connection, one moment…")
+        }
+        defer {
+            slowNotice.cancel()
+            if otpStatusMessage == L10n.t("الاتصال بطيء، لحظات…", "Slow connection, one moment…") { otpStatusMessage = "" }
+        }
 
         do {
             // التحقق من الرمز عن طريق سوبابيس
@@ -1015,7 +1143,13 @@ class AuthViewModel: ObservableObject {
             
         } catch {
             Log.error("فشل التحقق: \(error.localizedDescription)")
-            self.otpErrorMessage = L10n.t("الرمز غير صحيح أو منتهي. أعد طلب رمز جديد.", "Invalid or expired code. Please request a new one.")
+            if (error as NSError).domain == NSURLErrorDomain || !NetworkMonitor.shared.isConnected {
+                // الرمز ما زال صالحاً: نبقيه ليعيد المحاولة، ولا نقول له إنه غلط
+                self.otpErrorMessage = L10n.t("تعذّر الاتصال. تأكد من الإنترنت واضغط تأكيد الدخول.", "Couldn't connect. Check your internet and tap Verify.")
+            } else {
+                self.otpCode = ""   // تفرّغ المربّعات ليستقبل الحقل الرمز الجديد (`LoginView`)
+                self.otpErrorMessage = L10n.t("الرمز غير صحيح أو منتهي. أعد طلب رمز جديد.", "Invalid or expired code. Please request a new one.")
+            }
         }
         
         self.isLoading = false
@@ -1081,7 +1215,8 @@ class AuthViewModel: ObservableObject {
         // البداية لتجديد الجلسة وثلاثة طلبات للخادم (طلب المالك ٢٠٢٦-١٠-٢٤ «لا يعلق عند الدخول»). إن تغيّر شيء
         // (جُمّد، حُذف رقمه، انتهت الجلسة) ينقله التحقق للشاشة الصحيحة، والسيرفر يحمي البيانات بنفسه.
         if status == .checking, currentUser == nil {
-            restoreActiveMemberFromCache()
+            await restoreActiveMemberFromCache()
+            guard generation == sessionGeneration, !isEndingSession, !Task.isCancelled else { return }
         }
 
         let user: Supabase.User
@@ -1308,10 +1443,14 @@ class AuthViewModel: ObservableObject {
 
     /// العضو المفعّل من كاش حسابه (جلسة محفوظة على الجهاز، بلا شبكة) — للدخول الفوري عند فتح التطبيق.
     /// غير المفعّل (معلّق، مجمّد، بلا رقم…) ينتظر التحقق من الخادم كما كان.
-    private func restoreActiveMemberFromCache() {
+    /// الكاش (~٢٨٠٠ عضو، ~٣ ميغابايت) يُقرأ ويُفكّ على طابور الكاش لا على الخيط الرئيسي — كان يُقرأ متزامناً عند الإقلاع
+    /// (فحص «App hanging» عند الفتح ٢٠٢٦-١١-٢٨)
+    private func restoreActiveMemberFromCache() async {
         guard let storedUser = supabase.auth.currentUser else { return }
         CacheManager.shared.beginAccount(storedUser.id)
-        guard let cached = CacheManager.shared.load([FamilyMember].self, for: .members),
+        let session = CacheManager.shared.session
+        guard let cached = await CacheManager.shared.loadAsync([FamilyMember].self, for: .members, in: session),
+              status == .checking, currentUser == nil,
               let profile = cached.first(where: { $0.id == storedUser.id }),
               resolveAuthAccess(for: profile) == .fullyAuthenticated else { return }
         Log.info("[AUTH] دخول فوري من الكاش — التحقق يكمل بالخلفية")
@@ -1386,13 +1525,29 @@ class AuthViewModel: ObservableObject {
         }
     }
 
+    /// نتيجة «امنع الرقم»: مُنع، أو رقم محمي (المالك أو أحد الفريق — `hint = protected_phone` من
+    /// `banned_phones_staff_guard`)، أو فشل آخر
+    enum BanOutcome: Equatable {
+        case banned, protectedPhone, failed
+
+        /// رسالة الفشل («لا يمكن منع رقم المالك أو أحد فريق الإدارة» للمحمي)
+        var failureMessage: String {
+            AdminPermissionsLogic.banFailureMessage(hint: self == .protectedPhone ? "protected_phone" : nil)
+        }
+    }
+
     /// حظر رقم هاتف
     func banPhone(_ phone: String, reason: String?) async -> Bool {
-        guard let adminId = currentUser?.id else { return false }
+        await banPhoneOutcome(phone, reason: reason) == .banned
+    }
+
+    /// حظر رقم هاتف — بنتيجته (الرقم المحمي يقول ذلك بدل «قد يكون ممنوعاً بالفعل»)
+    func banPhoneOutcome(_ phone: String, reason: String?) async -> BanOutcome {
+        guard let adminId = currentUser?.id else { return .failed }
         // الكويتي يُحفظ محلياً (٨ أرقام) كما كان، والأجنبي كاملاً برمز دولته — ليطابقه السيرفر
         // (كان يُحفظ أول ٨ أرقام من الأجنبي فلا يُجمَّد صاحبه ولا يُمنع تسجيله)
         let key = KuwaitPhone.banKey(phone)
-        guard key.count >= 8 else { return false }
+        guard key.count >= 8 else { return .failed }
         let normalizedPhone = key.count == 11 && key.hasPrefix("965") ? String(key.dropFirst(3)) : "+" + key
 
         do {
@@ -1406,10 +1561,14 @@ class AuthViewModel: ObservableObject {
                 .execute()
             Log.info("[BAN] تم حظر الرقم: \(Log.masked(normalizedPhone))")
             await fetchBannedPhones()
-            return true
+            return .banned
         } catch {
+            if (error as? PostgrestError)?.hint == "protected_phone" {
+                Log.info("[BAN] رقم محمي (المالك أو الفريق) — لا يُمنع: \(Log.masked(normalizedPhone))")
+                return .protectedPhone
+            }
             Log.error("[BAN] خطأ في حظر الرقم: \(error.localizedDescription)")
-            return false
+            return .failed
         }
     }
 
@@ -1433,12 +1592,17 @@ class AuthViewModel: ObservableObject {
     // MARK: - Sign Out
     
     private func clearLocalSession() {
+        DaughterFamilyStore.shared.clear()
         sessionGeneration = UUID()
         MemberActivityTracker.stop()
         activeProfileCheckTask?.cancel()
         CacheManager.shared.clearAll()
         SharedSessionStore.clear()
         RealtimeManager.shared.unsubscribe()
+        // «متزوجة بلا زوج مربوط» تبدأ منطوية للمستخدم التالي (مثل الأندرويد e82763d)
+        AdminMarriedFold.isOpen = false
+        AdminMyPermissions.shared.clear()
+        serverViewerRole = nil
         lastAuthPhone = ""
         lastAuthDialingCode = ""
         bannedPhones = []
@@ -1488,8 +1652,10 @@ class AuthViewModel: ObservableObject {
     }
     @Published var pendingDeletionRequest: AccountDeletionRequest?
 
-    /// رسالة السيرفر إن كانت عربية، وإلا البديل
+    /// رسالة السيرفر إن كانت عربية، وإلا البديل. قبلها الرفض المعروف (`ErrorHelper.requestMessage`): بلا اتصال
+    /// «لا يوجد اتصال بالإنترنت. حاول مرة أخرى.»، وحدّ الطلبات (`rate_limited`) بنصّ السيرفر — كل نداء يمرّ من هنا
     static func serverMessage(_ error: Error, fallback: String) -> String {
+        if let known = ErrorHelper.requestMessage(error) { return known }
         if let pg = error as? PostgrestError,
            pg.message.range(of: "\\p{Arabic}", options: .regularExpression) != nil,
            L10n.isArabic {
@@ -1628,7 +1794,12 @@ class AuthViewModel: ObservableObject {
     // MARK: - Registration
     
     /// - fatherId/fatherName: للأنثى (دخول النساء ٢٠٢٦-١٠-٢٤) الأب الذي اختارته — يُحمل في طلب الانضمام لا في ملفها
-    func registerNewUser(firstName: String, familyName: String, birthDate: Date?, gender: String, fatherId: UUID? = nil, fatherName: String? = nil, avatarImage: UIImage? = nil) async {
+    /// `outsideFamily` (R1، ٢٠٢٦-١١-٢٧): التسجيل «من خارج العائلة» — العائلة نص حرّ في `family_name`، وطلب الانضمام بعلامة
+    /// `SignupOriginRules.outsideMarker` تراها الإدارة في «الوارد» (بلا مطابقات بالاسم من شجرة الرجال)
+    /// - father: خطوة الأب للأنثى «من العائلة» (مواصفة daughter-onboarding ٢-١) — الحقول بـ`DaughterJoinRules.fatherFields`
+    ///   (`father_pick` auto/search/missing)؛ وطلبها المعلّق موجود («تعديل الطلب») ← `set_my_join_father` على السيرفر
+    func registerNewUser(firstName: String, familyName: String, birthDate: Date?, gender: String, fatherId: UUID? = nil, fatherName: String? = nil, avatarImage: UIImage? = nil, outsideFamily: Bool = false,
+                         father: DaughterJoinRules.FatherChoice? = nil) async {
         self.isLoading = true
         self.registrationError = nil
         guard let user = try? await supabase.auth.session.user else {
@@ -1688,7 +1859,7 @@ class AuthViewModel: ObservableObject {
         
         // بحث تلقائي عن مطابقات في الشجرة بالاسم الكامل أو أجزاء منه — وقبلها ملف شجرة يحمل
         // رقمه ولم يتبنّه السيرفر: مطابقة تربطها الإدارة («ربط بالشجرة»)، لا نقل على الجهاز (ب-٦)
-        let nameMatchedIds = await searchForNameMatches(fullName: fullName, firstName: cleanFirstName)
+        let nameMatchedIds = outsideFamily ? [] : await searchForNameMatches(fullName: fullName, firstName: cleanFirstName)
         let phoneMatchedIds = await phoneMatchedProfileIds(normalizedPhone, excluding: user.id).map(\.uuidString)
         let matchedMemberIds = phoneMatchedIds + nameMatchedIds.filter { !phoneMatchedIds.contains($0) }
 
@@ -1724,7 +1895,7 @@ class AuthViewModel: ObservableObject {
                 updateData.removeValue(forKey: "id")
                 try await supabase
                     .from("profiles")
-                    .update(updateData)
+                    .update(updateData, returning: .minimal)
                     .eq("id", value: user.id.uuidString)
                     .eq("status", value: "pending")
                     .execute()
@@ -1761,7 +1932,7 @@ class AuthViewModel: ObservableObject {
 
                     try await supabase
                         .from("profiles")
-                        .update(["avatar_url": AnyEncodable(urlString)])
+                        .update(["avatar_url": AnyEncodable(urlString)], returning: .minimal)
                         .eq("id", value: user.id.uuidString)
                         .execute()
 
@@ -1774,7 +1945,9 @@ class AuthViewModel: ObservableObject {
             // بناء تفاصيل الطلب مع المطابقات المحتملة
             // الأب المختار (الأنثى) قبل matched_ids — قارئها يأخذ كل ما بعدها (`fetchMatchedMemberIds`)
             var fatherInfo = ""
-            if isFemale, let fatherId {
+            if isFemale, !outsideFamily, let father {
+                fatherInfo = DaughterJoinRules.fatherFields(father)
+            } else if isFemale, let fatherId {
                 let cleanFather = (fatherName ?? "")
                     .replacingOccurrences(of: "|", with: " ")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1782,10 +1955,15 @@ class AuthViewModel: ObservableObject {
                 if !cleanFather.isEmpty { fatherInfo += "|father_name:\(cleanFather)" }
             }
             let matchInfo: String
-            if matchedMemberIds.isEmpty {
-                matchInfo = "طلب انضمام جديد — لا توجد مطابقات بالاسم في الشجرة" + fatherInfo
+            if outsideFamily {
+                // العلامة قبل matched_ids — قارئها يأخذ كل ما بعدها (`fetchMatchedMemberIds`)
+                matchInfo = "طلب انضمام — من خارج العائلة" + SignupOriginRules.outsideMarker
+                    + (matchedMemberIds.isEmpty ? "" : "|matched_ids:\(matchedMemberIds.joined(separator: ","))")
+            } else if matchedMemberIds.isEmpty {
+                matchInfo = "طلب انضمام جديد — لا توجد مطابقات بالاسم في الشجرة" + fatherInfo + SignupOriginRules.familyMarker
             } else {
-                matchInfo = "طلب ربط — وُجدت \(matchedMemberIds.count) مطابقة محتملة" + fatherInfo
+                // «من العائلة» (R1): العلامة قبل matched_ids — قارئها يأخذ كل ما بعدها
+                matchInfo = "طلب ربط — وُجدت \(matchedMemberIds.count) مطابقة محتملة" + fatherInfo + SignupOriginRules.familyMarker
                     + "|matched_ids:\(matchedMemberIds.joined(separator: ","))"
             }
             
@@ -1799,10 +1977,20 @@ class AuthViewModel: ObservableObject {
             // سينتظر موافقة لا يمكن أن تصل. نعرض خطأً ونُبقيه في شاشة التسجيل ليعيد المحاولة.
             guard profileVerified, let requestOutcome else {
                 Log.error("[REGISTER] ⛔️ تسجيل غير مكتمل — profileVerified=\(profileVerified), joinRequest=\(requestOutcome != nil)")
-                self.registrationError = L10n.t(
+                // حدّ طلبات الانضمام (`rate_limited`) أو بلا اتصال بنصّه، و«الأب المختار غير موجود» من حارس السيرفر
+                // (`bad_father`، §١-٥)، وإلا الرسالة العامة
+                self.registrationError = AdminRequestSource.failureText ?? Self.joinFatherMessage(lastJoinRequestHint) ?? L10n.t(
                     "تعذّر إكمال طلب الانضمام. تأكد من اتصالك بالإنترنت وحاول مرة أخرى.",
                     "Couldn't complete your join request. Check your internet connection and try again."
                 )
+                self.isLoading = false
+                return
+            }
+
+            // «تعديل الطلب» للأنثى «من العائلة»: الطلب المعلّق نفسه يبقى، وحقول الأب تُعاد كتابتها على السيرفر
+            if requestOutcome == .existing, isFemale, !outsideFamily, let father,
+               let message = await setMyJoinFather(father) {
+                self.registrationError = message
                 self.isLoading = false
                 return
             }
@@ -1866,7 +2054,7 @@ class AuthViewModel: ObservableObject {
         let details = "طلب انضمام — العضو موجود في الشجرة: \(existing.fullName) — لا يحتاج ربطاً، الموافقة تفعّله"
             + (typed.isEmpty || typed == existing.fullName ? "" : " (كتب في التسجيل: \(typed))")
         guard let outcome = await ensurePendingLinkRequest(profileId: existing.id, details: details) else {
-            self.registrationError = L10n.t(
+            self.registrationError = AdminRequestSource.failureText ?? L10n.t(
                 "تعذّر إكمال طلب الانضمام. تأكد من اتصالك بالإنترنت وحاول مرة أخرى.",
                 "Couldn't complete your join request. Check your internet connection and try again."
             )
@@ -1888,7 +2076,8 @@ class AuthViewModel: ObservableObject {
 
     // MARK: - Contact
 
-    func sendContactMessage(category: String, message: String, preferredContact: String?) async -> Bool {
+    func sendContactMessage(category: String, message: String, preferredContact: String?,
+                            source: RequestSource? = nil) async -> Bool {
         guard let user = currentUser else {
             Log.error("[Contact] ❌ لا يوجد مستخدم حالي — تم إلغاء الإرسال")
             return false
@@ -1925,36 +2114,52 @@ class AuthViewModel: ObservableObject {
                 "details": AnyEncodable(details)
             ]
             
-            do {
-                var payload = basePayload
-                payload["new_value"] = AnyEncodable(category)
-                
-                try await supabase
-                    .from("admin_requests")
-                    .insert(payload)
-                    .execute()
-                Log.info("[Contact] ✅ تم الحفظ في admin_requests بنجاح")
-            } catch {
-                if ErrorHelper.isMissingColumn(error, column: "new_value") {
-                    Log.warning("[Contact] ⚠️ عمود new_value غير موجود — إعادة المحاولة بدونه")
-                    try await supabase
+            let path = source ?? RequestSource(.contact, RequestSourceStep("paperplane.fill", "رسالة للإدارة"))
+            // الصف المُدرَج — معرّفه يمرّ في إشعار الإدارة (مثل باقي الطلبات) فيفتحه الضغط عليه
+            let inserted: AdminRequest = try await AdminRequestSource.send(path) { path in
+                do {
+                    var payload = AdminRequestSource.payload(basePayload, path)
+                    payload["new_value"] = AnyEncodable(category)
+
+                    let row: AdminRequest = try await supabase
                         .from("admin_requests")
-                        .insert(basePayload)
+                        .insert(payload)
+                        .select()
+                        .single()
                         .execute()
-                    Log.info("[Contact] ✅ تم الحفظ في admin_requests (بدون new_value)")
-                } else {
-                    throw error
+                        .value
+                    Log.info("[Contact] ✅ تم الحفظ في admin_requests بنجاح")
+                    return row
+                } catch {
+                    if ErrorHelper.isMissingColumn(error, column: "new_value") {
+                        Log.warning("[Contact] ⚠️ عمود new_value غير موجود — إعادة المحاولة بدونه")
+                        let row: AdminRequest = try await supabase
+                            .from("admin_requests")
+                            .insert(AdminRequestSource.payload(basePayload, path))
+                            .select()
+                            .single()
+                            .execute()
+                            .value
+                        Log.info("[Contact] ✅ تم الحفظ في admin_requests (بدون new_value)")
+                        return row
+                    } else {
+                        throw error
+                    }
                 }
             }
 
             // 2. إرسال الإيميل عبر contact-email
             Log.info("[Contact] 2️⃣ استدعاء contact-email edge function...")
-            let emailPayload: [String: AnyEncodable] = [
+            var emailPayload: [String: AnyEncodable] = [
                 "category": AnyEncodable(category),
                 "message": AnyEncodable(cleanMessage),
                 "sender_name": AnyEncodable(user.displayFullName),
                 "sender_phone": AnyEncodable(user.phoneNumber)
             ]
+            // وسيلة التواصل الاختيارية تصل للإيميل أيضاً (الدالة تقرأ preferred_contact)
+            if let pc = preferredContact?.trimmingCharacters(in: .whitespacesAndNewlines), !pc.isEmpty {
+                emailPayload["preferred_contact"] = AnyEncodable(pc)
+            }
 
             do {
                 try await supabase.functions.invoke(
@@ -1972,7 +2177,9 @@ class AuthViewModel: ObservableObject {
             await notifyAdminsWithPush(
                 title: "رسالة تواصل",
                 body: "رسالة \(category) جديدة.",
-                kind: "contact_message"
+                kind: "contact_message",
+                requestId: inserted.id,
+                requestType: inserted.requestType
             )
             Log.info("[Contact] ✅ تم إرسال إشعار المشرفين")
 
@@ -1982,7 +2189,8 @@ class AuthViewModel: ObservableObject {
         } catch {
             Log.error("[Contact] ❌ خطأ إرسال رسالة التواصل: \(error.localizedDescription)")
             Log.error("[Contact] ❌ تفاصيل: \(error)")
-            contactMessageError = error.localizedDescription
+            // بلا اتصال · حدّ الطلبات بنصّ السيرفر؛ غيرها = رسالة الشاشة العامة (لا نصّ الخطأ التقني)
+            contactMessageError = ErrorHelper.requestMessage(error)
             self.isLoading = false
             return false
         }

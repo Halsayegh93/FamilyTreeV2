@@ -24,7 +24,13 @@ nonisolated struct PrivacyRequestDetails: Decodable, Sendable {
     }
 
     var kindTitle: String {
-        TreeDataRequestKind(rawValue: kind ?? "")?.shortTitle ?? L10n.t("طلب خصوصية", "Privacy request")
+        // نفس `TreeDataRequestKind.shortTitle` — مكتوبة هنا لأن ذلك النوع معزول على الخيط الرئيسي وهذا الهيكل لا (خطأ البناء ٢٠٢٦-١١-٣٠)
+        switch kind {
+        case "hide":    return L10n.t("إخفاء", "Hide")
+        case "delete":  return L10n.t("حذف", "Delete")
+        case "correct": return L10n.t("تصحيح", "Correct")
+        default:        return L10n.t("طلب خصوصية", "Privacy request")
+        }
     }
 }
 
@@ -37,6 +43,21 @@ nonisolated struct RelativeAddDetails: Decodable, Sendable {
     static func parse(_ details: String?) -> RelativeAddDetails? {
         guard let data = details?.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(RelativeAddDetails.self, from: data)
+    }
+
+    /// صلة القرابة: «زوجة» / «أم» / «أخت» — nil = غير معروفة
+    var relationTitle: String? {
+        switch kind {
+        case "wife": return L10n.t("زوجة", "Wife")
+        case "mother": return L10n.t("أم", "Mother")
+        case "sister": return L10n.t("أخت", "Sister")
+        default: return nil
+        }
+    }
+
+    /// «طلب إضافة زوجة» … — عنوان النوع بصلة القرابة (بدل «إضافة قريبة»)
+    var requestTitle: String {
+        relationTitle.map { L10n.t("طلب إضافة ", "Add ") + $0 } ?? L10n.t("طلب إضافة قريبة", "Add relative")
     }
 
     /// «إضافة زوجة: …» من السيرفر، وإلا من النوع والاسم
@@ -52,6 +73,55 @@ nonisolated struct RelativeAddDetails: Decodable, Sendable {
         guard let n = name?.trimmingCharacters(in: .whitespacesAndNewlines), !n.isEmpty else { return kindText }
         return "\(kindText): \(n)"
     }
+}
+
+/// `details` لطلب `relative_remove`: `{v, rpc, args, kind: son|daughter|wife, tree: main|women, target_id, name,
+/// requester_id, summary}` — `new_value` = معرّف المحذوف
+nonisolated struct RelativeRemoveDetails: Decodable, Sendable {
+    let kind: String?
+    let tree: String?
+    let targetId: String?
+    let name: String?
+    let requesterId: String?
+    let summary: String?
+
+    enum CodingKeys: String, CodingKey {
+        case kind, tree, name, summary
+        case targetId = "target_id", requesterId = "requester_id"
+    }
+
+    static func parse(_ details: String?) -> RelativeRemoveDetails? {
+        guard let data = details?.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(RelativeRemoveDetails.self, from: data)
+    }
+
+    /// صلة القرابة: «ابن» / «بنت» / «زوجة» — nil = غير معروفة
+    var relationTitle: String? {
+        switch kind {
+        case "son": return L10n.t("ابن", "Son")
+        case "daughter": return L10n.t("بنت", "Daughter")
+        case "wife": return L10n.t("زوجة", "Wife")
+        default: return nil
+        }
+    }
+
+    /// «طلب حذف ابن» / «طلب حذف بنت» / «طلب حذف زوجة» (§10)
+    var requestTitle: String {
+        relationTitle.map { L10n.t("طلب حذف ", "Remove ") + $0 } ?? RelativeRemoveDetails.genericTitle
+    }
+
+    /// «حذف ابن» … — صفّ «النوع» في «الوارد»
+    var kindText: String {
+        relationTitle.map { L10n.t("حذف ", "Remove ") + $0 } ?? L10n.t("حذف من الشجرة", "Remove from the tree")
+    }
+
+    var trimmedName: String? {
+        let n = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return n.isEmpty ? nil : n
+    }
+
+    /// العنوان العام للنوع (القوائم والإشعارات حين لا يُعرف النوع)
+    static var genericTitle: String { L10n.t("طلب حذف من الشجرة", "Request to remove from the tree") }
 }
 
 /// صف يُتجاوز إن لم يُقرأ — نوع جديد أو عمود ناقص لا يُسقط القائمة كلها
@@ -89,24 +159,38 @@ extension AdminRequestViewModel {
     /// «إضافة قريبة»: مجال طلبات الشجرة (المالك/المدير/المراقب — `can_handle_admin_request`)
     var canHandleRelativeAdd: Bool { canHandlePrivacyRequests }
 
+    /// «طلب حذف من الشجرة»: المالك والمدير فقط (`can_handle_admin_request` بلا المراقب، مثل `canDeleteMembers`)
+    var canHandleRelativeRemove: Bool { authVM?.isAdmin ?? false }
+
+    /// طلبات الأقارب وحدها (إضافة قريبة، أبناء البنت، حذف من الشجرة) — باب «طلبات الأقارب» في «الوارد»؛ الخصوصية وحذف
+    /// الحساب خارجه (المالك ٢٠٢٦-١١-٣٠ «الخصوصية مو طلبات» — تصل إشعاراً)
+    var relativeRequestsCount: Int {
+        relativeAddRequests.count + lineageRequests.count + relativeRemoveRequests.count
+    }
+
     /// عدد طلبات السياسة الظاهرة في «الوارد»
-    var policyRequestsCount: Int { accountDeleteRequests.count + privacyRequests.count + relativeAddRequests.count }
+    var policyRequestsCount: Int {
+        accountDeleteRequests.count + privacyRequests.count + relativeAddRequests.count + lineageRequests.count
+            + relativeRemoveRequests.count
+    }
 
     func fetchPolicyRequests() async {
         var types: [String] = []
         if canHandleAccountDeletion { types.append(RequestType.accountDelete.rawValue) }
         if canHandlePrivacyRequests { types.append(RequestType.privacyRequest.rawValue) }
-        if canHandleRelativeAdd { types.append(RequestType.relativeAdd.rawValue) }
+        if canHandleRelativeAdd { types.append(RequestType.relativeAdd.rawValue); types.append(DaughterSons.requestType) }
+        if canHandleRelativeRemove { types.append(RequestType.relativeRemove.rawValue) }
         guard !types.isEmpty else {
             accountDeleteRequests = []
             privacyRequests = []
             relativeAddRequests = []
+            lineageRequests = []
+            relativeRemoveRequests = []
             return
         }
         do {
             let rows: [LossyAdminRequest] = try await supabase
-                .from("admin_requests")
-                .select("*, member:members_masked!member_id(*)")
+                .adminRequestsSelect("*, member:members_masked!member_id(*)", push: .init(status: AdminRequestsPush.pending, types: types))
                 .in("request_type", values: types)
                 .eq("status", value: ApprovalStatus.pending.rawValue)
                 .order("created_at", ascending: true)
@@ -116,6 +200,8 @@ extension AdminRequestViewModel {
             accountDeleteRequests = all.filter { $0.requestType == RequestType.accountDelete.rawValue }
             privacyRequests = all.filter { $0.requestType == RequestType.privacyRequest.rawValue }
             relativeAddRequests = all.filter { $0.requestType == RequestType.relativeAdd.rawValue }
+            lineageRequests = all.filter { $0.requestType == DaughterSons.requestType }
+            relativeRemoveRequests = all.filter { $0.requestType == RequestType.relativeRemove.rawValue }
         } catch {
             Log.fetchError("فشل جلب طلبات الحذف والخصوصية", error)
         }
@@ -179,6 +265,23 @@ extension AdminRequestViewModel {
         guard await decideOnServer(request.id, approve: approve, reason: reason) != nil else { return false }
         relativeAddRequests.removeAll { $0.id == request.id }
         if approve { _ = try? await WomenStore.fetch() }
+        return true
+    }
+
+    // MARK: «طلب حذف من الشجرة»
+
+    /// قبول/رفض «طلب حذف من الشجرة» عبر `decide_admin_request` — الموافقة يحذف فيها السيرفر الشخص باسم صاحب الطلب
+    func decideRelativeRemove(_ request: AdminRequest, approve: Bool, reason: String?) async -> Bool {
+        guard canHandleRelativeRemove, NetworkMonitor.shared.requireOnline() else { return false }
+        isLoading = true
+        defer { isLoading = false }
+        // الخطأ (`requester_gone`، `family_links_protected`…) في `errorMessage` من `decideOnServer`
+        guard await decideOnServer(request.id, approve: approve, reason: reason) != nil else { return false }
+        relativeRemoveRequests.removeAll { $0.id == request.id }
+        if approve {
+            Task { await memberVM?.fetchAllMembers(force: true) }
+            _ = try? await WomenStore.fetch()
+        }
         return true
     }
 

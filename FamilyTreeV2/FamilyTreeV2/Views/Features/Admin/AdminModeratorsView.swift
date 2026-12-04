@@ -1,6 +1,14 @@
 import SwiftUI
+import Combine
 
-// MARK: - فريق الإدارة — بشكل «اليوم» (طلب المالك ٢٠٢٦-١٠-٢٠ «كل الصفحات بنفس شكل «اليوم»»، `AdminPageKit`)
+// MARK: - «الفريق والصلاحيات» — مكان واحد (عيّنة تنظيم الإدارة ٢٠٢٦-١١-٣٠، الجزء ٨ — القراران ٢ و٤)
+//
+// ثلاثة أماكن متفرقة (فريق الإدارة، صلاحيات الأعضاء، قواعد الأعضاء) صارت صفحة واحدة: «فريق الإدارة» (صفّ لكل مسؤول بمربّع
+// دوره — الضغط يفتح صفحته (أ) «صلاحيات فلان» وفيها «تغيير الدور» للمالك (قرار المالك ٢٠٢٦-١١-٣٠)، والسحب «إزالة» كما كان) ←
+// «صلاحيات الأدوار» (`AdminRolesEditor`: «حسب القسم · حسب العضو» — يعدّله المالك وحده) ← «قواعد الأعضاء» (المالك: «ما تراه كل فئة من الأعضاء» ‹ · «قواعد الأعضاء» ‹ «حدّ التعديلات · لقطة
+// الشاشة · تنبيه الصورة» — صفحتاهما الموجودتان). المدير يرى الصفحة للاطلاع. الاسم `AdminModeratorsView` باقٍ لكل من يفتحها (الفهرس، «الإحصاءات»، المربّع).
+//
+// قبلها — فريق الإدارة بشكل «اليوم» (طلب المالك ٢٠٢٦-١٠-٢٠ «كل الصفحات بنفس شكل «اليوم»»، `AdminPageKit`):
 //
 // رأس كحلي بعدد كل دور وزرّ «إضافة» للمالك (وشارة «للقراءة» لغيره) ← لكل دور عنوان بعدده ثم أعضاؤه، كل عضو بطاقة
 // بيضاء (الصورة · الاسم · مجال الدور · الرقم · شارة الدور) ← بطاقة «صلاحيات الأدوار» (دورك مميّز — كان صفّا «ما يقدر عليه
@@ -19,12 +27,10 @@ struct AdminModeratorsView: View {
     @State private var showRoleConfirm = false
     @State private var pendingRole: FamilyMember.UserRole = .member
     @State private var showRemoveConfirm = false
-    /// الدور المعروضة تفاصيله في ورقة «يقدر / ما يقدر»
-    @State private var selectedRoleGuide: RoleGuide? = nil
     /// المسؤول المطلوب تغيير دوره — يفتح ورقة اختيار المجال
     @State private var roleChangeTarget: FamilyMember? = nil
-    /// من يستخدم التطبيق فعلاً — يظهر تحت صف «العضو»
-    @State private var usageStats: AppUsageStats? = AppUsageStats.cached
+    /// جدول «صلاحيات الأدوار» والاستثناءات الفردية من السيرفر — مرة لكل فتح للصفحة، ويُمرَّر للصفحتين (أ) و(ب)
+    @StateObject private var permissions = AdminPermissionsStore()
     /// اكتمل أول جلب للأعضاء عند الفتح — قبله «—» في الأرقام وبطاقة تحميل (إن لم يكن الفريق محمّلاً أصلاً)
     @State private var hasLoaded = false
     /// جلب جارٍ (الفتح أو «إعادة المحاولة»)
@@ -57,10 +63,6 @@ struct AdminModeratorsView: View {
         // (بقيت `List` لأجل السحب «إزالة» على صفّ المسؤول)
         return AdminPage(header: header(team), lead: leadCard(team), layout: .list,
                          content: AnyView(teamContent(team)))
-        // تفاصيل الدور — مربّع عرض بمنتصف الشاشة (يُغلق أيضاً بالضغط خارجه)
-        .dsCenterBox(item: $selectedRoleGuide, onBackgroundTap: { selectedRoleGuide = nil }) { guide in
-            roleDetailBox(guide)
-        }
         // «إضافة»: المنتقي الموحّد (قائمة أعضاء طويلة — مربّع طويل) ثم ورقة الدور نفسها لمن اختير
         .dsTallBox(isPresented: $showAddSheet, onDismiss: { pickerSearch = "" }) {
             DSMemberPickerBox(
@@ -128,7 +130,6 @@ struct AdminModeratorsView: View {
             .environmentObject(authVM)
             .environmentObject(memberVM)
         }
-        .task { usageStats = await AppUsageStats.fetch() }
         .onAppear {
             Task { await loadTeam() }
         }
@@ -164,28 +165,11 @@ struct AdminModeratorsView: View {
 
     // MARK: - الرأس الكحلي
 
-    /// ٣ أرقام حيّة من الأعضاء المحمّلين أصلاً (بلا طلبات جديدة للسيرفر): عدد كل دور —
-    /// المالك ضمن «المدراء» كما في بطاقتهم. «—» قبل اكتمال أول تحميل. «إضافة» للمالك فقط كما كانت.
+    /// «الفريق والصلاحيات» · «إضافة» للمالك (بيت الإضافة الوحيد) · «للاطلاع فقط» لغيره
     private func header(_ team: [FamilyMember]) -> AdminPageHeader {
-        let pending = isInitialLoading(team) || loadFailed(team)
-        func value(_ roles: Set<FamilyMember.UserRole>) -> String {
-            pending ? "—" : "\(team.filter { roles.contains($0.role) }.count)"
-        }
-        return AdminPageHeader(
-            title: L10n.t("فريق الإدارة", "Admin Team"),
-            subtitle: isOwner
-                ? L10n.t("اضغط على أي عضو لتغيير دوره", "Tap a member to change their role")
-                : L10n.t("تغيير الأدوار للمالك", "The owner assigns roles"),
-            glyph: "person.3.fill",
+        AdminPageHeader(
+            title: L10n.t("الفريق والصلاحيات", "Team and permissions"),
             readOnly: !isOwner,
-            kpis: [
-                AdminPageKPI(value([.owner, .admin]), L10n.t("المدراء", "Admins"),
-                             icon: RoleGuide.forRole(.admin)?.icon ?? "person.fill"),
-                AdminPageKPI(value([.monitor]), L10n.t("المراقبون", "Monitors"),
-                             icon: RoleGuide.forRole(.monitor)?.icon ?? "person.fill", tint: DS.Hub.kpiMine),
-                AdminPageKPI(value([.supervisor]), L10n.t("المشرفون", "Supervisors"),
-                             icon: RoleGuide.forRole(.supervisor)?.icon ?? "person.fill", tint: DS.Hub.kpiMine)
-            ],
             actions: isOwner ? [AdminPageAction(symbol: "plus", label: L10n.t("إضافة", "Add"),
                                                 tap: .action { showAddSheet = true })] : [])
     }
@@ -212,71 +196,73 @@ struct AdminModeratorsView: View {
         return nil
     }
 
+    /// «فريق الإدارة» (بطاقة صفوف) ← «صلاحيات الأدوار» ← «قواعد الأعضاء» (المالك)
     @ViewBuilder
     private func teamContent(_ team: [FamilyMember]) -> some View {
         if !team.isEmpty {
-            let groups = roleGroups(team)
-            ForEach(Array(groups.enumerated()), id: \.element.id) { offset, group in
-                // رقم أول صف في البطاقة — الصفوف تتوالى عبر البطاقات بالترتيب الظاهر
-                groupRows(group, firstRow: groups.prefix(offset).reduce(0) { $0 + $1.members.count })
+            AdminSectionLabel(title: L10n.t("فريق الإدارة", "Admin team"))
+                // العنوان يظهر مع الصفوف (بعد التحميل) — فتبدأ الصفوف بعده
+                .onAppear(perform: startRowsCascade)
+                .adminPageRow(top: DS.Hub.stackSpacing, bottom: DSNoticeMetrics.headerGap)
+            ForEach(Array(team.enumerated()), id: \.element.id) { i, member in
+                moderatorRow(member: member, position: DSGroupPosition(index: i, count: team.count))
+                    .dsCardCascade(i, appeared: rowsAppeared)
+                    .adminPageRow(top: 0, bottom: 0)
             }
-
-            // قسم الصلاحيات
-            rolesGuideSection
+        }
+        // محرّر «مين يشوف وش» — يعدّله المالك وحده، والمدير يقرؤه
+        AnyView(AdminRolesEditor(canEdit: authVM.canManageRoles, store: permissions))
+            .adminPageRow(top: DS.Hub.stackSpacing, bottom: DS.Spacing.xs)
+        if isOwner {
+            AnyView(memberRulesSection)
                 .adminPageRow(top: DS.Hub.stackSpacing, bottom: DS.Spacing.xs)
         }
     }
 
-    // MARK: - بطاقات الأدوار
-
-    /// مجموعة دور في بطاقة — أيقونة الدور ولونه من `RoleGuide` (نفس «تغيير الدور»)
-    private struct RoleGroup: Identifiable {
-        let id: String
-        let title: String
-        let icon: String
-        let tint: Color
-        let members: [FamilyMember]
-    }
-
-    private func roleGroups(_ team: [FamilyMember]) -> [RoleGroup] {
-        func group(_ id: String, _ title: String, _ role: FamilyMember.UserRole,
-                   _ members: [FamilyMember]) -> RoleGroup {
-            let guide = RoleGuide.forRole(role)
-            return RoleGroup(id: id, title: title,
-                             icon: guide?.icon ?? "person.fill",
-                             tint: guide?.color ?? role.color,
-                             members: members)
+    /// «قواعد الأعضاء» (المالك — كانتا «صلاحيات الأعضاء» و«قواعد الأعضاء» في مكانين): صفّا باب إلى صفحتيهما الموجودتين
+    private var memberRulesSection: some View {
+        VStack(alignment: .leading, spacing: DS.Hub.sectionHeadingGap) {
+            AdminSectionLabel(title: L10n.t("قواعد الأعضاء", "Member rules"))
+            AdminSectionCard(spacing: 0) {
+                AdminRowsCardBody {
+                    rulesDoor(L10n.t("ما تراه كل فئة من الأعضاء", "What each member category sees")) {
+                        AnyView(AdminTeamGroupPage())
+                    }
+                    // «قواعد الأعضاء» (كانت «حدّ التعديلات الذاتية»): الحدّ ولقطة الشاشة وتنبيه الصورة — «اعتماد الأخبار» انتقل
+                    // إلى «الأقسام والقوائم» (إصلاحات المنتقد ٢٠٢٦-١١-٣٠)
+                    rulesDoor(L10n.t("قواعد الأعضاء", "Member rules"),
+                              subtitle: L10n.t("حدّ التعديلات · لقطة الشاشة · تنبيه الصورة",
+                                               "Edit limit · Screenshots · Photo reminder")) {
+                        AnyView(AdminAppGroupHost(tile: .rules).adminArea(.app))
+                    }
+                }
+            }
         }
-        return [
-            // المالك يظهر ضمن المدراء — بدون قسم خاص
-            group("admins", L10n.t("المدراء", "Admins"), .admin,
-                  team.filter { $0.role == .admin || $0.role == .owner }),
-            group("monitors", L10n.t("المراقبون", "Monitors"), .monitor,
-                  team.filter { $0.role == .monitor }),
-            group("supervisors", L10n.t("المشرفون", "Supervisors"), .supervisor,
-                  team.filter { $0.role == .supervisor })
-        ]
-        .filter { !$0.members.isEmpty }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// دور واحد: عنوانه بعدده ثم أعضاؤه — كل عضو بطاقة بيضاء (السحب على صفّه نفسه كما كان)
-    @ViewBuilder
-    private func groupRows(_ group: RoleGroup, firstRow: Int) -> some View {
-        AdminSectionLabel(title: group.title, trailing: membersCountText(group.members.count))
-            // العنوان يظهر مع الصفوف (بعد التحميل) — فتبدأ الصفوف بعده
-            .onAppear(perform: startRowsCascade)
-            .adminPageRow(top: DS.Hub.stackSpacing, bottom: 0)
-
-        ForEach(Array(group.members.enumerated()), id: \.element.id) { i, member in
-            moderatorRow(member: member)
-                // نمط الأخبار والديوانيات: أول ٧ صفوف تصعد تباعاً (عبر الأدوار)، والباقي مع السابع
-                .dsCardCascade(firstRow + i, appeared: rowsAppeared)
-                .adminPageRow()
-        }
-    }
-
-    private func membersCountText(_ n: Int) -> String {
-        L10n.t("\(n) عضو", n == 1 ? "1 member" : "\(n) members")
+    private func rulesDoor(_ title: String, subtitle: String? = nil, page: @escaping () -> AnyView) -> some View {
+        AdminTapWrap(tap: .page(page), feel: .row, label: AnyView(
+            HStack(spacing: DS.Spacing.sm) {
+                VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
+                    Text(title)
+                        .dsFont(.body)
+                        .foregroundColor(DS.Color.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let subtitle {
+                        Text(subtitle)
+                            .dsFont(.subtitle)
+                            .foregroundColor(DS.Color.textTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: DS.Spacing.xs)
+                DSChevron()
+            }
+            .padding(.vertical, DS.Spacing.xs)
+            .frame(minHeight: subtitle == nil ? DS.Hub.rowMinHeight : DS.Hub.rowMinHeightTwoLines)
+            .contentShape(Rectangle())
+        ), accessibilityLabel: [title, subtitle].compactMap { $0 }.joined(separator: L10n.t("، ", ", ")))
     }
 
     /// الصفوف تبدأ بعد عنوان أول بطاقة وخلفيتها (٢)، فيبقى كل صف بعد عنوان بطاقته وخلفيتها:
@@ -291,89 +277,47 @@ struct AdminModeratorsView: View {
 
     // MARK: - Moderator Row
 
-    /// بطاقة المسؤول: الصورة (بلون دوره) + الاسم + مجال الدور + الرقم من اليسار، وشارة الدور (و«أنت») في الطرف،
-    /// وسهم لمن يقدر المالك تغيير دوره
-    private func moderatorRow(member: FamilyMember) -> some View {
-        // المالك يظهر بنفس اسم المدير ولونه ومجاله — لا يتميّز عنه بصرياً (كما كان)
-        let shownRole: FamilyMember.UserRole = member.role == .owner ? .admin : member.role
-        let roleColor = shownRole.color
+    /// صفّ المسؤول (العيّنة): مربّع دوره بلونه ← «الاسم (أنت)» (أول أربعة أجزاء) ← «الدور · يرى كل شيء دائماً» للمالك، أو
+    /// «الدور · مجاله القصير» من أدلّة الأدوار (`RoleGuide.shortMandate`) ← رقمه للمالك (كما كان)، وسهم لمن تُفتح صفحته.
+    /// الضغط يفتح صفحته (أ) «صلاحيات فلان» (المالك: كل الفريق غير المالكين؛ غيره: نفسه للاطلاع)، و«تغيير الدور» فيها وفي
+    /// الضغط المطوّل، والسحب «إزالة» — للمالك وحده كما كانا
+    private func moderatorRow(member: FamilyMember, position: DSGroupPosition) -> some View {
         let isSelf = member.id == authVM.currentUser?.id
         let canChange = isOwner && !isSelf && member.role != .owner
+        let opensPage = member.role != .owner && (canChange || isSelf)
+        let look = Self.roleLook(member.role)
+        let short = AdminHiddenMembersLogic.shortName(member.displayFullName, parts: 4)
+        let name = isSelf ? L10n.t("\(short) (أنت)", "\(short) (you)") : short
+        let detail = member.role == .owner ? L10n.t("يرى كل شيء دائماً", "Always sees everything")
+                                           : (RoleGuide.forRole(member.role)?.shortMandate ?? "")
+        let model = AdminInboxRowModel(name: name, avatarName: "", typeIcon: "checkmark.shield.fill", typeFill: look.fill,
+                                       typeWord: look.word, typeInk: look.ink, time: "", ask: detail)
+        // رقم الهاتف للمالك كما كان قبل العيّنة (المدير يطّلع بلا أرقام)
+        let phone = isOwner ? member.phoneNumber.flatMap { $0.isEmpty ? nil : KuwaitPhone.display($0) } : nil
 
-        return HStack(spacing: DS.Spacing.md) {
-            DSMemberAvatar(name: member.firstName, avatarUrl: member.avatarUrl, size: DS.Icon.avatar, roleColor: roleColor)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                // الاسم والمجال يلتفّان والصفّ يطول مع «حجم النص» في الجهاز (كانا يُقصّان «…» بالخط الكبير)
-                Text(member.displayFullName)
-                    .dsFont(.hubRow)
-                    .foregroundColor(DS.Color.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if let scope = RoleGuide.forRole(shownRole)?.mandate {
-                    Text(scope)
-                        .dsFont(.footnote)
-                        .foregroundColor(DS.Color.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                if let phone = member.phoneNumber, !phone.isEmpty {
-                    HStack(spacing: DS.Spacing.xs) {
-                        Image(systemName: "phone.fill")
-                            .dsGlyph(DS.Glyph.micro, weight: .semibold)
-                            .accessibilityHidden(true)
-                        Text(Self.isolatedLTR(KuwaitPhone.display(phone)))
-                            .dsFont(.footnote)
-                            .monospacedDigit()
-                    }
-                    .foregroundColor(DS.Color.textTertiary)
-                }
-            }
-
-            Spacer(minLength: 0)
-
-            VStack(alignment: .trailing, spacing: DS.Spacing.xs) {
-                DSStatusChip(text: member.roleName, tint: roleColor)
-                if isSelf {
-                    DSStatusChip(text: L10n.t("أنت", "You"), tint: DS.Color.info)
-                }
-            }
-            .fixedSize()
-
-            if canChange {
-                DSChevron()
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, DS.Hub.cardPadding)
-        .padding(.vertical, DS.Spacing.md)
-        .adminCard(padding: nil)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            // تغيير الدور: اختيار مجال من ورقة واحدة — بدل ترقية/تنزيل بالسحب
-            guard isOwner, member.id != authVM.currentUser?.id, member.role != .owner else { return }
-            roleChangeTarget = member
-        }
+        let row = AdminInboxRow(model: model, position: position, trailing: opensPage ? AnyView(DSChevron()) : nil,
+                                footer: phone.map { AnyView(Self.phoneLine($0)) })
+            .contentShape(Rectangle())
+        let memberId = member.id
+        let store = permissions
+        return AdminTapWrap(tap: opensPage ? .page { AnyView(AdminMemberPermissionsPage(memberId: memberId, store: store)) } : .none,
+                            feel: .row, label: AnyView(row))
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(canChange ? .isButton : [])
-        .accessibilityHint(canChange ? L10n.t("يفتح «تغيير الدور»", "Opens Change Role") : "")
+        .accessibilityAddTraits(opensPage ? .isButton : [])
+        .accessibilityHint(opensPage ? L10n.t("يفتح صلاحياته", "Opens their permissions") : "")
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            // لا يمكن تعديل نفسك + فقط المدير يقدر يتحكم
-            if isOwner && member.id != authVM.currentUser?.id && member.role != .owner {
-                // إزالة الصلاحية
+            // لا يمكن تعديل نفسك + فقط المالك يقدر يتحكم
+            if canChange {
                 Button(role: .destructive) {
                     memberToChange = member
                     showRemoveConfirm = true
                 } label: {
                     Label(L10n.t("إزالة", "Remove"), systemImage: "minus.circle.fill")
                 }
-
-                // تغيير الدور صار من ورقة «تغيير الدور» بالضغط على الصف
             }
         }
         .contextMenu {
-            if isOwner && member.id != authVM.currentUser?.id && member.role != .owner {
+            if canChange {
                 Button {
                     roleChangeTarget = member
                 } label: {
@@ -389,158 +333,27 @@ struct AdminModeratorsView: View {
         }
     }
 
-    /// الأرقام تبقى بترتيبها من اليسار داخل سطر عربي
-    private static func isolatedLTR(_ text: String) -> String {
-        "\u{2066}\(text)\u{2069}"
-    }
-
-    // MARK: - دليل الأدوار — صف لكل دور (تحديث الأدوار 2026-09-21)
-    //
-    // بدل جدول ✓/✕ طويل: لكل دور صف فيه رمزه ولونه ومجاله وعدد من يحملونه، والضغط يفتح
-    // «يقدر» و«ما يقدر» بكلام واضح — ليعرف المالك ما الذي يمنحه بالضبط.
-
-    private var rolesGuideSection: some View {
-        AdminSectionCard(title: L10n.t("صلاحيات الأدوار", "Role permissions")) {
-            // ١) خريطة المجالات
-            HStack(spacing: DS.Spacing.xs) {
-                ForEach(Array(RoleDomain.all.enumerated()), id: \.offset) { _, domain in
-                    domainTile(domain)
-                }
-            }
-
-            // ٢) صف لكل دور — الضغط يفتح تفاصيله
-            AdminRowsCardBody {
-                ForEach(Array(RoleGuide.all.enumerated()), id: \.offset) { _, guide in
-                    Button { selectedRoleGuide = guide } label: {
-                        roleCompactRow(guide)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint(L10n.t("يعرض المسموح وغير المسموح", "Shows what's allowed and what isn't"))
-                }
-            }
+    /// سطر الرقم تحت المجال — يبقى بترتيبه من اليسار داخل سطر عربي
+    private static func phoneLine(_ phone: String) -> some View {
+        HStack(spacing: DS.Spacing.xs) {
+            Image(systemName: "phone.fill")
+                .dsGlyph(DS.Glyph.micro, weight: .semibold)
+                .accessibilityHidden(true)
+            Text(verbatim: "\u{2066}\(phone)\u{2069}")
+                .dsFont(.subtitle)
+                .monospacedDigit()
         }
+        .foregroundColor(DS.Color.textTertiary)
     }
 
-    /// مجال عمل: أيقونته بدائرة بلونه + اسمه + أدواره
-    private func domainTile(_ domain: RoleDomain) -> some View {
-        VStack(spacing: DS.Spacing.xs) {
-            DSStateIcon(domain.icon, tint: domain.color, size: DS.Icon.section, mapsChrome: false)
-            Text(domain.title)
-                .dsFieldFont(.badge)
-                .foregroundColor(DS.Color.fieldLabel)
-                .multilineTextAlignment(.center)
-                .lineLimit(2, reservesSpace: true)
-                .minimumScaleFactor(0.8)
-            Text(domain.roles.joined(separator: " · "))
-                .dsFont(.micro)
-                .foregroundColor(DS.Color.fieldValue)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, DS.Spacing.sm)
-        .padding(.horizontal, DS.Spacing.xs)
-        // البطاقة الواحدة (صندوق فوق بطاقة القسم)
-        .dsCard(padding: nil, fill: DS.Color.background)
-        .accessibilityElement(children: .combine)
-    }
-
-    /// صف الدور بإطار صفوف المربّعات: رمزه بلونه + اسمه + مجاله + عدد من يحملونه + سهم
-    private func roleCompactRow(_ guide: RoleGuide) -> some View {
-        let count = holdersCount(for: guide.title)
-        // «دورك» مميّز (كان صفّ «نطاقي» للمالك والمدير) — المالك يرى دوره «المالك»
-        let isMine = authVM.currentUser.flatMap { RoleGuide.forRole($0.role) }?.title == guide.title
-        return HStack(spacing: DS.Spacing.md) {
-            AdminIconSquare(symbol: guide.icon, tint: guide.color)
-
-            VStack(alignment: .leading, spacing: DS.Spacing.xxs) {
-                HStack(spacing: DS.Spacing.xsm) {
-                    Text(guide.title)
-                        .dsFont(.hubRow)
-                        .foregroundColor(DS.Color.textPrimary)
-                    if isMine {
-                        DSStatusChip(text: L10n.t("دورك", "Your role"), tint: DS.Color.info, size: .mini)
-                    }
-                }
-                Text(guide.mandate)
-                    .dsFont(.footnote)
-                    .foregroundColor(DS.Color.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-                // العضو: عدد الأحياء في الشجرة لا يعني أنهم يستخدمون التطبيق
-                if guide.title == L10n.t("العضو", "Member"), let usage = usageStats {
-                    Text(L10n.t("يستخدمون التطبيق: \(usage.active)",
-                                "Using the app: \(usage.active)"))
-                        .dsFont(.caption)
-                        .foregroundColor(DS.Color.success)
-                }
-            }
-
-            Spacer(minLength: 0)
-
-            if let count, count > 0 {
-                AdminValueChip(text: "\(count)", tint: guide.color)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(membersCountText(count))
-            }
-            DSChevron()
-        }
-        .padding(.vertical, DS.Spacing.sm + 2)
-        .frame(minHeight: DS.Icon.tapTarget)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-    }
-
-    /// عدد من يحملون هذا الدور
-    private func holdersCount(for title: String) -> Int? {
-        let all = memberVM.allMembers.filter { $0.isDeceased != true }
-        switch title {
-        case L10n.t("المالك", "Owner"):      return all.filter { $0.role == .owner }.count
-        case L10n.t("المدير", "Admin"):      return all.filter { $0.role == .admin }.count
-        case L10n.t("المراقب", "Monitor"):   return all.filter { $0.role == .monitor }.count
-        case L10n.t("المشرف", "Supervisor"): return all.filter { $0.role == .supervisor }.count
-        // الأعضاء العاديون الأحياء فقط (طلب المالك) — كل من في الشجرة،
-        // سواء فعّل حسابه أو لا. الأحياء كلهم = هذا العدد + فريق الإدارة.
-        case L10n.t("العضو", "Member"):      return all.filter { $0.role == .member && $0.isDeceased != true }.count
-        default: return nil
-        }
-    }
-
-    /// تفاصيل الدور — مربّع عرض بمنتصف الشاشة بتصميم المربّعات الموحّد:
-    /// الرأس يحمل رمز الدور واسمه ومجاله، ثم قسما «يقدر» و«ما يقدر»، و«إغلاق» أسفله
-    private func roleDetailBox(_ guide: RoleGuide) -> some View {
-        DSComposer(
-            title: guide.title,
-            subtitle: guide.mandate,
-            icon: guide.icon,
-            tint: DS.Color.actionNavy,
-            actionTitle: "",
-            showsAction: false,
-            cancelTitle: L10n.t("إغلاق", "Close"),
-            canSubmit: false,
-            onSubmit: {},
-            onCancel: { selectedRoleGuide = nil }
-        ) {
-            guideSection(title: L10n.t("مسموح", "Allowed"), lines: guide.can, allowed: true, index: 0)
-
-            if !guide.cannot.isEmpty {
-                guideSection(title: L10n.t("غير مسموح", "Not allowed"), lines: guide.cannot, allowed: false, index: 1)
-            }
-        }
-    }
-
-    /// قسم «مسموح» أو «غير مسموح» — الأسطر داخل صندوق صف المربّعات
-    private func guideSection(title: String, lines: [String], allowed: Bool, index: Int) -> some View {
-        DSComposerSection(title: title,
-                          icon: allowed ? "checkmark.circle.fill" : "xmark.circle.fill",
-                          tint: allowed ? DS.Color.success : DS.Color.textTertiary,
-                          index: index) {
-            VStack(alignment: .leading, spacing: DS.Spacing.sm) {
-                ForEach(lines, id: \.self) { line in
-                    RoleScopeLineRow(text: line, allowed: allowed)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .dsRowBox()
+    /// كلمة الدور ولونه (مربّع ثابت بالوضعين، وكلمة تتبدّل مع الداكن)
+    private static func roleLook(_ role: FamilyMember.UserRole) -> (word: String, fill: Color, ink: Color) {
+        switch role {
+        case .owner:      return (L10n.t("مالك", "Owner"), DS.Color.ownerRoleFill, DS.Color.ownerRole)
+        case .admin:      return (L10n.t("مدير", "Admin"), DS.Color.adminRoleFill, DS.Color.adminRole)
+        case .monitor:    return (L10n.t("مراقب", "Monitor"), DS.Color.monitorRoleFill, DS.Color.monitorRole)
+        case .supervisor: return (L10n.t("مشرف", "Supervisor"), DS.Color.supervisorRoleFill, DS.Color.supervisorRole)
+        case .member, .pending: return (L10n.t("عضو", "Member"), DS.Color.slateFill, DS.Color.slate)
         }
     }
 
@@ -608,7 +421,7 @@ struct ChangeRoleSheet: View {
             Button(L10n.t("إلغاء", "Cancel"), role: .cancel) {}
         } message: {
             Text(L10n.t(
-                "\(member.firstName) يصير «\(roleTitle(selected))» — \(RoleGuide.forRole(selected)?.mandate ?? "")",
+                "\(member.firstName) يصبح «\(roleTitle(selected))» — \(RoleGuide.forRole(selected)?.mandate ?? "")",
                 "\(member.firstName) becomes «\(roleTitle(selected))» — \(RoleGuide.forRole(selected)?.mandate ?? "")"
             ))
         }

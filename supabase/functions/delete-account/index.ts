@@ -2,6 +2,7 @@ import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { handleCors, validatePost, json } from "../_shared/cors.ts";
 import { authenticateRequest, createServiceClient } from "../_shared/auth.ts";
 import { deleteAccountWorkflow, type DeletionFile } from "../_shared/delete-account-workflow.ts";
+import { adminDeleteCallerRefusal, adminDeleteRequestRefusal } from "../_shared/account-delete-policy.ts";
 
 // عضوية معتمدة = حساب مفعّل بدور من أدوار العائلة (نفس is_approved_member في السيرفر)
 const APPROVED_ROLES = ["member", "supervisor", "monitor", "admin", "owner"];
@@ -69,11 +70,16 @@ serve(async (req) => {
     let targetProfileId = auth.profileId;
     let requestId: string | null = null;
     if (body.request_id) {
-      if (auth.role !== "owner" && auth.role !== "admin") return json(403, { ok: false, message: "not_allowed" });
+      // المنفّذ مالك/مدير مفعّل (المجمّد أو غير المفعّل يُرفض — تشديد ٢٠٢٦-١١-٢٩)
+      const callerRefusal = adminDeleteCallerRefusal(auth);
+      if (callerRefusal) return json(403, { ok: false, message: callerRefusal });
       const { data: r, error: rErr } = await client.from("admin_requests")
-        .select("id,member_id,request_type,status").eq("id", body.request_id).maybeSingle();
+        .select("id,member_id,requester_id,request_type,status").eq("id", body.request_id).maybeSingle();
       if (rErr) throw rErr;
       if (!r || r.request_type !== "account_delete") return json(404, { ok: false, message: "request_not_found" });
+      // الطلب قدّمه العضو عن نفسه فقط — طلب من شخص عن عضو آخر لا يُنفَّذ
+      const requestRefusal = adminDeleteRequestRefusal(r);
+      if (requestRefusal) return json(403, { ok: false, message: requestRefusal });
       if (r.status !== "pending") return json(409, { ok: false, message: "already_handled" });
       const { data: target } = await client.from("profiles").select("id,role").eq("id", r.member_id).maybeSingle();
       if (!target) return json(404, { ok: false, message: "member_not_found" });

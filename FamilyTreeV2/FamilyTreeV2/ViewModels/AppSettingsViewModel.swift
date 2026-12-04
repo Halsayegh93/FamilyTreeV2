@@ -10,6 +10,10 @@ struct AppSettings: Codable {
     var newsRequiresApproval: Bool
     var allowNewRegistrations: Bool
     var maintenanceMode: Bool
+    /// سبب الصيانة الظاهر للأعضاء (`maintenance_message`، ≤ ٢٠٠ حرف، ٢٠٢٦-١١-٢٨) — nil/فارغ = السطر الافتراضي
+    var maintenanceMessage: String? = nil
+    /// يوقف إشعارات الجوال عن التطبيق كله (السيرفر يمنع الإرسال) — الإشعار يبقى داخل التطبيق
+    var notificationsPaused: Bool? = nil
     var maxDevicesPerUser: Int
     var pollsEnabled: Bool?
     var diwaniyasEnabled: Bool?
@@ -57,6 +61,8 @@ struct AppSettings: Codable {
         case newsRequiresApproval = "news_requires_approval"
         case allowNewRegistrations = "allow_new_registrations"
         case maintenanceMode = "maintenance_mode"
+        case maintenanceMessage = "maintenance_message"
+        case notificationsPaused = "notifications_paused"
         case maxDevicesPerUser = "max_devices_per_user"
         case pollsEnabled = "polls_enabled"
         case diwaniyasEnabled = "diwaniyas_enabled"
@@ -94,7 +100,9 @@ class AppSettingsViewModel: ObservableObject {
     private let supabase = SupabaseConfig.client
     weak var authVM: AuthViewModel?
     private var canModerate: Bool { authVM?.canModerate ?? false }
-    private var canManageSettings: Bool { authVM?.canManageSettings ?? false }
+    /// يكتب هذه الأعمدة؟ كل عمود بخانته على السيرفر (`app_settings_staff_guard`، ٢٠٢٦-١١-٣٠): رسائل الدخول `team.sms`، التسجيل
+    /// `team.registration`، عدد الأجهزة `team.devices`، والباقي `app.settings` — المالك كلها
+    private func canWrite(_ columns: [String]) -> Bool { authVM?.canWriteAppSettings(columns) ?? false }
 
     @Published var settings = AppSettings(
         id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
@@ -151,8 +159,8 @@ class AppSettingsViewModel: ObservableObject {
 
     /// تحديث إعداد واحد في السيرفر
     func updateSetting<T: Encodable>(_ key: String, value: T, updatedBy: UUID?) async {
-        guard canManageSettings else {
-            Log.warning("[AUTH] Unauthorized updateSetting attempt — owner only")
+        guard canWrite([key]) else {
+            Log.warning("[AUTH] Unauthorized updateSetting attempt — not within permissions (\(key))")
             return
         }
         isSaving = true
@@ -180,12 +188,58 @@ class AppSettingsViewModel: ObservableObject {
         isSaving = false
     }
 
+    // MARK: - وضع الصيانة وسببه (طلب المالك ٢٠٢٦-١١-٢٨)
+
+    /// يكتب الصيانة (إن مُرّرت) وسببها معاً في تحديث واحد — «يُحفظ مع المفتاح». للمالك وحده.
+    /// يطلب الصف المحدّث ويعدّه (صفر صفوف = لم يُحفظ، كالحدود). false = لم يُحفظ (الإعدادات تُعاد من السيرفر).
+    func updateMaintenance(on: Bool?, message: String?, updatedBy: UUID?) async -> Bool {
+        guard canWrite(["maintenance_mode", "maintenance_message"]) else {
+            Log.warning("[AUTH] Unauthorized updateMaintenance attempt — owner only")
+            return false
+        }
+        nonisolated struct Row: Decodable { let id: UUID }
+        isSaving = true
+        defer { isSaving = false }
+        var updateData: [String: AnyEncodable] = [
+            "maintenance_message": AnyEncodable(MaintenanceLogic.sanitized(message)),
+            "updated_at": AnyEncodable(DateHelper.now)
+        ]
+        if let on { updateData["maintenance_mode"] = AnyEncodable(on) }
+        if let updatedBy {
+            updateData["updated_by"] = AnyEncodable(updatedBy.uuidString)
+        }
+        do {
+            let rows: [Row]
+            do {
+                rows = try await supabase.from("app_settings").update(updateData)
+                    .eq("id", value: settings.id.uuidString).select("id").execute().value
+            } catch where on != nil && error.localizedDescription.contains("maintenance_message") {
+                // قبل ترحيل 20261128100000 (لا عمود للسبب): المفتاح وحده كما كان
+                updateData["maintenance_message"] = nil
+                rows = try await supabase.from("app_settings").update(updateData)
+                    .eq("id", value: settings.id.uuidString).select("id").execute().value
+            }
+            await fetchSettings()
+            guard !rows.isEmpty else {
+                Log.warning("وضع الصيانة: لم يُحدَّث أي صف (صلاحية)")
+                return false
+            }
+            Log.info("تم حفظ وضع الصيانة وسببه")
+            return true
+        } catch {
+            Log.error("خطأ في حفظ وضع الصيانة: \(error.localizedDescription)")
+            errorMessage = error.localizedDescription
+            await fetchSettings()
+            return false
+        }
+    }
+
     // MARK: - تنبيه رصيد رسائل الدخول (KWT SMS، ٢٠٢٦-١٠-٢٠)
 
     /// يحفظ العتبتين والفاصلين معاً في تحديث واحد — السيرفر يشترط «عاجل ≤ منخفض» على الصف كله، فكتابة
     /// كل عمود وحده قد تُرفض في المنتصف. للمالك وحده. false = لم يُحفظ (الإعدادات تُعاد من السيرفر).
     func updateSmsAlerts(low: Int, urgent: Int, lowHours: Int, urgentHours: Int, updatedBy: UUID?) async -> Bool {
-        guard canManageSettings else {
+        guard canWrite(["sms_low_threshold", "sms_urgent_threshold", "sms_low_repeat_hours", "sms_urgent_repeat_hours"]) else {
             Log.warning("[AUTH] Unauthorized updateSmsAlerts attempt — owner only")
             return false
         }
@@ -235,7 +289,7 @@ class AppSettingsViewModel: ObservableObject {
     /// قيمة خارج المدى يرفضها السيرفر (23514). false = لم يُحفظ. القراءة بعدها من `sms_admin_overview()`.
     func updateSmsLimits(waitSeconds: Int, perNumberHour: Int, allHour: Int, retentionDays: Int,
                          updatedBy: UUID?) async -> Bool {
-        guard canManageSettings else {
+        guard canWrite(["sms_wait_seconds", "sms_per_number_hour", "sms_all_hour", "login_attempts_retention_days"]) else {
             Log.warning("[AUTH] Unauthorized updateSmsLimits attempt — owner only")
             return false
         }
@@ -291,7 +345,7 @@ class AppSettingsViewModel: ObservableObject {
     /// حفظ اسم فرع مخصّص — nil أو فارغ = حذف المفتاح (يرجع الاسم الافتراضي). للمالك وحده.
     /// تحديث متفائل: الاسم يظهر فوراً ويُعاد السابق إن فشل الحفظ.
     func updateBranchName(_ name: String?, for branchId: UUID, updatedBy: UUID?) async {
-        guard canManageSettings else {
+        guard canWrite(["branch_names"]) else {
             Log.warning("[AUTH] Unauthorized updateBranchName attempt — owner only")
             return
         }
@@ -329,9 +383,14 @@ class AppSettingsViewModel: ObservableObject {
         isSaving = false
     }
 
+    /// أعمدة «استعادة الإعدادات الافتراضية» — يكتبها من له خاناتها كلها (التسجيل والأجهزة معها)
+    static let resetColumns = ["news_requires_approval", "allow_new_registrations", "maintenance_mode", "notifications_paused",
+                               "max_devices_per_user", "polls_enabled", "diwaniyas_enabled", "projects_enabled",
+                               "albums_enabled", "women_tree_enabled"]
+
     /// إعادة تعيين جميع الإعدادات للقيم الافتراضية
     func resetToDefaults(updatedBy: UUID?) async {
-        guard canManageSettings else {
+        guard canWrite(Self.resetColumns) else {
             Log.warning("[AUTH] Unauthorized resetToDefaults attempt — owner only")
             return
         }
@@ -341,6 +400,7 @@ class AppSettingsViewModel: ObservableObject {
                 "news_requires_approval": AnyEncodable(true),
                 "allow_new_registrations": AnyEncodable(true),
                 "maintenance_mode": AnyEncodable(false),
+                "notifications_paused": AnyEncodable(false),
                 "max_devices_per_user": AnyEncodable(3),
                 "polls_enabled": AnyEncodable(true),
                 "diwaniyas_enabled": AnyEncodable(true),

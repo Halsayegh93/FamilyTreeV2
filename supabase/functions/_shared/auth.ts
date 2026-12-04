@@ -25,6 +25,28 @@ export async function authenticateRequest(req: Request, allowedRoles?: string[],
   return { user: { id: user.id }, profileId, role: profile?.role ?? null, status: profile?.status ?? null };
 }
 
+/**
+ * صلاحية فريق الإدارة من السيرفر (`public.staff_allows`، الترحيل 20261130210000) بجلسة المستخدم نفسه (JWT الطلب)،
+ * لا بمفتاح الخدمة — فالقرار قرار قاعدة البيانات (الدور + الصلاحية الفردية + القسم). null = تعذّر السؤال (أغلق).
+ */
+export async function staffAllows(req: Request, key: string, level: "read" | "edit"): Promise<boolean | null> {
+  const url = Deno.env.get("SUPABASE_URL") ?? "";
+  const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+  const authorization = req.headers.get("authorization") ?? "";
+  if (!url || !anonKey || !/^Bearer\s+\S+$/i.test(authorization)) return null;
+  try {
+    const client = createClient(url, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { headers: { Authorization: authorization } },
+    });
+    const { data, error } = await client.rpc("staff_allows", { p_key: key, p_level: level });
+    if (error) return null;
+    return data === true;
+  } catch {
+    return null;
+  }
+}
+
 export async function parseBody<T>(req: Request): Promise<T | Response> {
   try { return (await req.json()) as T; }
   catch { return json(400, { ok: false, message: "Invalid JSON body" }); }

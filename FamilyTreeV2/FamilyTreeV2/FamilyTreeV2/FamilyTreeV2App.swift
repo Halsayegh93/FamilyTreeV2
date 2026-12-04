@@ -18,6 +18,14 @@ struct FamilyTreeV2App: App {
 
     // Deep link handling is done via NotificationCenter → TreeView
 
+    init() {
+        // بلاغات الأعطال أولاً — قبل أي شيء آخر ليُلتقط أي عطل عند الإقلاع
+        CrashReporting.start()
+        #if DEBUG
+        DebugPerfBench.runIfRequested()
+        #endif
+    }
+
     private var preferredScheme: ColorScheme? {
         switch appearanceMode {
         case "light":
@@ -29,12 +37,14 @@ struct FamilyTreeV2App: App {
         }
     }
 
-    /// تاب الإدارة ثم «طلبات المراجعة» — نفس «فتح» الطلب من الإشعار («مسار الموافقات»)
-    private static func openAdminReview() {
+    /// تاب الإدارة ثم «طلبات المراجعة» — نفس «فتح» الطلب من الإشعار («مسار الموافقات»)، وعلى الطلب نفسه إن عُرف
+    /// (`AdminAllRequestsView(focusId:)`)
+    private static func openAdminReview(requestId: String? = nil) {
         NotificationCenter.default.post(name: .openAdminRequests, object: nil)
+        var info: [String: String] = ["kind": NotificationKind.adminRequest.rawValue]
+        if let requestId { info["request_id"] = requestId }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-            NotificationCenter.default.post(name: .openAdminReviewForKind, object: nil,
-                                            userInfo: ["kind": NotificationKind.adminRequest.rawValue])
+            NotificationCenter.default.post(name: .openAdminReviewForKind, object: nil, userInfo: info)
         }
     }
 
@@ -49,7 +59,14 @@ struct FamilyTreeV2App: App {
             }
             return
         }
-        guard AdminNotices.smsKinds.contains(kind) else { return }
+        // «طلب تغيير الصورة الشخصية» ← مربّع تغيير الصورة (`PhotoReminderGate`، ما دام الطلب مفتوحاً)
+        if kind == NotificationKind.photoChangeRequest.rawValue {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                NotificationCenter.default.post(name: .openPhotoChangeRequest, object: nil)
+            }
+            return
+        }
+        guard AdminNotices.ownerSystemKinds.contains(kind) else { return }
         NotificationCenter.default.post(name: .openAdminRequests, object: nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
             NotificationCenter.default.post(name: .openAdminReviewForKind, object: nil, userInfo: ["kind": kind])
@@ -80,6 +97,9 @@ struct FamilyTreeV2App: App {
                 // — خط واحد في التطبيق كله (طلب المالك ٢٠٢٦-١٠-٠٧)
                 .font(DS.Font.body)
                 .preferredColorScheme(preferredScheme)
+                #if DEBUG
+                .debugAdminProbeRoot()   // أعلام -tmp* لفحص لوحة الإدارة (Core/DebugAdminProbe.swift): سطر الإقلاع والشارة ومقياس المكدس
+                #endif
                 // preferredColorScheme وحده لا يصل للشيتات والتنبيهات المقدَّمة من UIKit،
                 // فنفرض النمط على النافذة نفسها ليشمل كل ما يُعرض فوقها.
                 .onChange(of: appearanceMode) { _ in applyWindowStyle() }
@@ -89,7 +109,8 @@ struct FamilyTreeV2App: App {
                     KeyboardDismisser.shared.install()
                     // لمسة إصبع من قرصة الشجرة على صورة شخص لا تُحسب ضغطة (طلب المالك ٢٠٢٦-١٠-٠٩)
                     TreeTapGuard.install()
-                    // بلا اتصال: شاشة البداية فوق التطبيق حتى يرجع (طلب المالك ٢٠٢٦-١٠-٠٨)
+                    // بلا اتصال: التطبيق يعمل على آخر بيانات محفوظة وسطر «بدون اتصال» تحت عنوان رأس التبويب؛ الغطاء على
+                    // شاشة الدخول والتسجيل وحدها (`OfflineHold`، قرار المالك ٢٠٢٦-١٢-٠١)
                     OfflineHold.shared.install(authVM: appState.authVM)
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .networkRestoredAfterHold)) { _ in
@@ -111,7 +132,9 @@ struct FamilyTreeV2App: App {
                         async let d: () = self.appState.notificationVM.verifyDeviceAuthorization()
                         async let p: () = self.appState.authVM.checkUserProfile()
                         async let t: () = self.appState.notificationVM.reRegisterPushTokenIfNeeded()
-                        _ = await (d, p, t)
+                        // صلاحياتي في الإدارة (عضو الفريق) — يصله تغيير المالك عند الرجوع للتطبيق (المنتقد ٢)
+                        async let perms: () = AdminMyPermissions.shared.refresh(for: self.appState.authVM.currentUser)
+                        _ = await (d, p, t, perms)
                     }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .didReceiveAPNSToken)) { note in
@@ -155,13 +178,19 @@ struct FamilyTreeV2App: App {
                         return
                     }
 
-                    // باقي أنواع الطلبات: موافقة كاملة تطبّق التعديل (لا تغيير الحالة فقط)
+                    // باقي أنواع الطلبات: موافقة كاملة تطبّق التعديل (لا تغيير الحالة فقط) — والإخفاء وبلاغ الخبر/التعليق
+                    // لا يُقبلان من الإشعار: يُفتح «الوارد» على الطلب نفسه (مربّعه بتأكيده الثاني، الدفعة ٢)
                     Task {
-                        let ok = await self.appState.adminRequestVM.approveFromPush(requestId: requestId, requestType: requestType)
-                        if ok {
+                        let outcome = await self.appState.adminRequestVM.pushApprove(requestId: requestId, requestType: requestType)
+                        switch outcome {
+                        case .approved:
                             async let n: () = self.appState.notificationVM.fetchNotifications(force: true)
                             async let m: () = self.appState.memberVM.fetchAllMembers(force: true)
                             _ = await (n, m)
+                        case .openInInbox:
+                            Self.openAdminReview(requestId: idString)
+                        case .stays:
+                            break
                         }
                     }
                 }
@@ -224,7 +253,7 @@ struct FamilyTreeV2App: App {
                     Log.info("[DeepLink] فتح عضو: \(member.firstName)")
 
                     // حساب صلة القرابة
-                    let result = KinshipCalculator.calculate(
+                    let result = await KinshipCalculator.familyTree(
                         from: currentUser,
                         to: member,
                         lookup: appState.memberVM._memberById
@@ -241,7 +270,8 @@ struct FamilyTreeV2App: App {
                         userInfo: [
                             "memberId": member.id,
                             "relationship": result.relationship,
-                            "pathIds": pathIds
+                            "pathIds": pathIds,
+                            "viaMother": result.viaMother
                         ]
                     )
                     }

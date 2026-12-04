@@ -24,6 +24,10 @@ struct AdminAppSettingsView: View {
 
     /// المالك يعدّل، باقي المدراء يتصفّحون فقط.
     private var canEdit: Bool { authVM.canManageSettings }
+    /// «نماذج الردود»: المالك والمدير وحدهما (حارس السيرفر على `approval_templates`) — وبصلاحية الصفحة
+    var canEditTemplates: Bool {
+        AdminPermissionsLogic.canEditApprovalTemplates(viewerRole: authVM.currentUser?.role.rawValue, pageEditable: canEdit)
+    }
 
     var body: some View {
         approvalsPage
@@ -90,7 +94,7 @@ struct AdminAppSettingsView: View {
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, DS.Spacing.sm + 2)
+        .padding(.vertical, DS.Spacing.smd)
     }
 
     /// «الاعتماد المباشر»: شرائح الأنواع (اختيار متعدد) — المختار يبدأ عند المدير مباشرة
@@ -195,7 +199,7 @@ struct AdminAppSettingsView: View {
         key: String
     ) -> some View {
         AdminControlRow(icon: icon, tint: color, title: title, subtitle: subtitle, control: AnyView(
-            Toggle("", isOn: Binding(
+            Toggle(title, isOn: Binding(
                 get: { isOn },
                 set: { newVal in
                     Task {
@@ -226,9 +230,10 @@ extension AdminAppSettingsView {
             .task {
                 await appSettingsVM.fetchSettings()
             }
-            // «مسار الموافقات ٢»: نماذج الردود — المالك يضيف ويحذف، والمدير يقرأ
+            // «مسار الموافقات ٢»: نماذج الردود — تُعدَّل للمالك والمدير وحدهما (`approval_templates`، المنتقد ٢)
+            // وبصلاحية الصفحة نفسها، وغيرهما يقرأ
             .dsCenterBox(isPresented: $templatesOpen) {
-                ApprovalTemplatesBox(adminRequestVM: adminRequestVM, canEdit: canEdit) { templatesOpen = false }
+                ApprovalTemplatesBox(adminRequestVM: adminRequestVM, canEdit: canEditTemplates) { templatesOpen = false }
             }
     }
 

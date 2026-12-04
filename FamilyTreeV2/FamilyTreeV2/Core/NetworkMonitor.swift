@@ -15,11 +15,8 @@ final class NetworkMonitor: ObservableObject {
     /// وصلت أول قراءة للشبكة — قبلها `isConnected` افتراضي (true) لا حقيقي
     @Published private(set) var hasStatus: Bool = false
 
-    /// فلاج عام لإظهار alert "لا يوجد اتصال" — أي ViewModel يستدعي
-    /// `requireOnline()` يضبط هذا الفلاج، وRootView يعرض الـalert.
-    @Published var showOfflineAlert: Bool = false
-
-    /// تحقّق سريع قبل أي عملية كتابة. لو offline: يضبط alert + يرجع false.
+    /// تحقّق سريع قبل أي عملية كتابة. لو offline: رسالة علوية «لا يوجد اتصال بالإنترنت / حاول مرة أخرى.» (`DSTopNotice`،
+    /// طلب المالك ٢٠٢٦-١٢-٠١ «خلها رسالة علوية» — كانت تنبيهاً في المنتصف بزرّ «حسناً») + يرجع false.
     /// مثال:
     /// ```swift
     /// guard NetworkMonitor.shared.requireOnline() else { return }
@@ -27,7 +24,8 @@ final class NetworkMonitor: ObservableObject {
     @discardableResult
     func requireOnline() -> Bool {
         guard isConnected else {
-            showOfflineAlert = true
+            // واحدة في كل مرة: ضغطة ثانية تعيد مهلة الرسالة الظاهرة ولا تكدّس غيرها
+            DSTopNotice.showOffline()
             return false
         }
         return true

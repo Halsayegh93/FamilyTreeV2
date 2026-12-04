@@ -18,7 +18,8 @@ struct AdminFamilyNamesView: View {
     @State private var renameText = ""
     @State private var deleting: FamilyNameOption?
 
-    private var canManage: Bool { authVM.canManageSettings || authVM.isAdmin }
+    /// «إعدادات التطبيق» (`app.settings`) — السيرفر يكتب `family_names` بها وحدها (الترحيل 20261130210000)
+    private var canManage: Bool { authVM.canManageSettings }
 
     /// لون مجال «الشجرة والأعضاء»
     private let tint = DS.Color.composerProject
@@ -212,7 +213,7 @@ struct AdminFamilyNamesView: View {
                     } label: {
                         Label(option.isActive ? L10n.t("إخفاء من الاختيار", "Hide from the picker")
                                               : L10n.t("إظهار في الاختيار", "Show in the picker"),
-                              systemImage: option.isActive ? "eye.slash" : "eye")
+                              systemImage: option.isActive ? "eye.slash.fill" : "eye.fill")
                     }
 
                     Button(role: .destructive) { deleting = option } label: {
